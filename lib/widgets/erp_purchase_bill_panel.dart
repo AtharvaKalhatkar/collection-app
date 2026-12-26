@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1681,16 +1683,21 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       ),
                     ),
                   )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(6),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowHeight: 28,
-                        dataRowMinHeight: 38,
-                        dataRowMaxHeight: 62,
-                        columnSpacing: 8,
-                        horizontalMargin: 6,
+                : LayoutBuilder(
+                    builder: (context, tableBox) {
+                      final itemColWidth = math
+                          .max(330.0, tableBox.maxWidth - 820.0)
+                          .clamp(330.0, 520.0);
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.all(6),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: DataTable(
+                            headingRowHeight: 28,
+                            dataRowMinHeight: 40,
+                            dataRowMaxHeight: 80,
+                            columnSpacing: 8,
+                            horizontalMargin: 6,
                         border: TableBorder.all(
                           color: const Color(0xFFCBD5E1),
                           width: 0.7,
@@ -1761,14 +1768,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                               DataCell(Text('${idx + 1}', style: const TextStyle(fontSize: 11.5))),
                               DataCell(
                                 SizedBox(
-                                  width: 205,
+                                  width: itemColWidth,
                                   child: Column(
+                                    mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         row.displayName,
-                                        maxLines: 1,
+                                        maxLines: 2,
+                                        softWrap: true,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                                       ),
@@ -2049,6 +2058,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         }),
                       ),
                     ),
+                  );
+                    },
                   ),
           ),
 

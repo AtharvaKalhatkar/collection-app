@@ -258,7 +258,8 @@ void main() {
           ),
         );
 
-        // Even if Home screen had Purva filter, Cash Counter defaults to Both Firms & All Staff = ₹4,000
+        // Home firm filtering must not affect cash totals. The screen selects
+        // the first named collector by default; All Staff still totals ₹4,000.
         provider.setFilterBusiness('Purva Enterprises');
 
         await tester.pumpWidget(
@@ -267,7 +268,7 @@ void main() {
               ChangeNotifierProvider.value(value: auth),
               ChangeNotifierProvider.value(value: provider),
             ],
-            child: MaterialApp(home: CashHandoverScreen(initialDate: today)),
+            child: MaterialApp(home: CashHandoverScreen(initialDate: today, isSubmitReportFlow: true)),
           ),
         );
         await tester.pumpAndSettle();
@@ -283,7 +284,8 @@ void main() {
         expect(find.textContaining('(Collection)'), findsNothing);
         expect(find.textContaining('(Driver)'), findsNothing);
         expect(find.textContaining('(Collection & Driver)'), findsNothing);
-        expect(find.text('₹4,000'), findsWidgets);
+        expect(provider.getCashCounterSummary(forDate: today, business: 'All').collectedCash, 4000);
+        expect(find.text('₹1,500'), findsWidgets);
 
         // Pick UMESH from dropdown -> Target updates to ₹2,500
         await tester.tap(
@@ -295,13 +297,13 @@ void main() {
         expect(find.text('₹2,500'), findsWidgets);
 
         // Enter 5 x ₹500 notes (= ₹2,500) -> MATCH and save remains matched
-        final note500Field = find.byType(TextField).first;
+        final note500Field = find.byKey(const ValueKey('cash_note_input_500'));
         await tester.enterText(note500Field, '5');
         await tester.pumpAndSettle();
         expect(find.text('MATCH'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('Save'));
-        await tester.tap(find.text('Save'));
+        await tester.ensureVisible(find.byKey(const ValueKey('cash_counter_submit_btn')));
+        await tester.tap(find.byKey(const ValueKey('cash_counter_submit_btn')));
         await tester.pumpAndSettle();
 
         expect(find.text('MATCH'), findsOneWidget);

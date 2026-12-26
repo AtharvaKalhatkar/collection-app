@@ -1,4 +1,5 @@
 import '../data/tally_stock_names_data.dart';
+import '../services/order_catalog_service.dart';
 import '../utils/gowardhan_ghee_helper.dart';
 import '../utils/pack_hierarchy_helper.dart';
 
@@ -601,8 +602,9 @@ class CatalogProduct {
         : (variant.scheme.isNotEmpty
               ? (useVariantFree ? variant.freeProductName : null)
               : freeProductName);
-    final bool shouldClearFree =
-        isolateMultiVariant ? !useVariantFree : (variant.scheme.isNotEmpty && !useVariantFree);
+    final bool shouldClearFree = isolateMultiVariant
+        ? !useVariantFree
+        : (variant.scheme.isNotEmpty && !useVariantFree);
     return copyWith(
       packing: variant.label,
       unitsPerCase: variant.unitsPerCase > 0
@@ -876,11 +878,15 @@ class OrderItem {
     required int cases,
     required int units,
     required int unitsPerCase,
+    bool preserveLooseUnits = false,
   }) {
     final safeCases = cases < 0 ? 0 : cases;
     final safeUnits = units < 0 ? 0 : units;
     final upc = unitsPerCase > 0 ? unitsPerCase : 1;
     final total = (safeCases * upc) + safeUnits;
+    if (preserveLooseUnits) {
+      return (cases: safeCases, units: safeUnits, totalUnits: total);
+    }
     if (upc > 1 && safeUnits >= upc) {
       return (cases: total ~/ upc, units: total % upc, totalUnits: total);
     }
@@ -950,6 +956,7 @@ class OrderItem {
   final double rate;
   final double gstPercent;
   final double discountPercent;
+  final double backendSchemePercent;
   final double schemePerCase;
   final double gheeMarginPerKg;
   final int pcsPerPatti;
@@ -967,6 +974,34 @@ class OrderItem {
   final String? variantLabel;
   final bool isFreeGift;
   final String? comboParentKey;
+  final bool customRateLock;
+
+  static String _formatCompactSchemeRupee(double val) {
+    if ((val - val.roundToDouble()).abs() < 0.005) {
+      return '₹${val.round()}';
+    }
+    return '₹${val.toStringAsFixed(2)}';
+  }
+
+  /// Human-readable summary of any scheme, case rate, margin, or free-gift
+  /// tag applied by the salesman to this line item (empty when none).
+  String get schemeShareSummary {
+    if (isFreeGift) return 'Free';
+    final pctLabel = formatDiscountPercent(discountPercent);
+    if (gheeMarginPerKg > 0) {
+      final marginText =
+          'Margin ${_formatCompactSchemeRupee(gheeMarginPerKg)}/kg';
+      return pctLabel.isNotEmpty ? '$marginText ($pctLabel)' : marginText;
+    }
+    if (schemePerCase > 0) {
+      final caseText = 'Scheme: ${_formatCompactSchemeRupee(schemePerCase)}/CS';
+      return pctLabel.isNotEmpty ? '$caseText ($pctLabel)' : caseText;
+    }
+    if (pctLabel.isNotEmpty) {
+      return 'Scheme: $pctLabel';
+    }
+    return '';
+  }
 
   OrderItem({
     required this.productId,
@@ -978,6 +1013,7 @@ class OrderItem {
     required this.rate,
     this.gstPercent = 0.0,
     this.discountPercent = 0.0,
+    this.backendSchemePercent = 0.0,
     this.schemePerCase = 0.0,
     this.gheeMarginPerKg = 0.0,
     this.pcsPerPatti = 0,
@@ -995,6 +1031,7 @@ class OrderItem {
     this.variantLabel,
     this.isFreeGift = false,
     this.comboParentKey,
+    this.customRateLock = false,
   });
 
   static String cartKeyFor(
@@ -1016,7 +1053,7 @@ class OrderItem {
 
   String get baseCartKey => cartKeyFor(productId, variantLabel);
 
-  String get displayName => formatOfficialTallyStockItemName(
+  String get displayName => OrderCatalogService.formatLineItemName(
     productId: productId,
     productName: productName,
     variantLabel: variantLabel,
@@ -1037,6 +1074,7 @@ class OrderItem {
           rate: rate,
           gstPercent: gstPercent,
           discountPercent: discountPercent,
+          backendSchemePercent: backendSchemePercent,
           schemePerCase: schemePerCase,
           gheeMarginPerKg: gheeMarginPerKg,
           pcsPerPatti: pcsPerPatti,
@@ -1054,6 +1092,7 @@ class OrderItem {
           variantLabel: variantLabel,
           isFreeGift: isFreeGift,
           comboParentKey: comboParentKey,
+          customRateLock: customRateLock,
         );
 
   double get unitPrice => rate;
@@ -1130,8 +1169,12 @@ class OrderItem {
     return rate * (effectiveUnits > 0 ? effectiveUnits : quantity);
   }
 
+  double get effectiveDiscountPercent => discountPercent > 0.0001
+      ? discountPercent.clamp(0.0, 100.0).toDouble()
+      : backendSchemePercent.clamp(0.0, 100.0).toDouble();
+
   double get discountAmount =>
-      grossSubtotal * (discountPercent.clamp(0.0, 100.0) / 100.0);
+      grossSubtotal * (effectiveDiscountPercent / 100.0);
 
   double get taxableSubtotal => grossSubtotal - discountAmount;
 
@@ -1152,6 +1195,7 @@ class OrderItem {
     'rate': rate,
     if (gstPercent > 0) 'gstPercent': gstPercent,
     if (discountPercent > 0) 'discountPercent': discountPercent,
+    if (backendSchemePercent > 0) 'backendSchemePercent': backendSchemePercent,
     if (schemePerCase > 0) 'schemePerCase': schemePerCase,
     if (gheeMarginPerKg > 0) 'gheeMarginPerKg': gheeMarginPerKg,
     if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
@@ -1171,6 +1215,7 @@ class OrderItem {
     if (isFreeGift) 'isFreeGift': true,
     if (comboParentKey != null && comboParentKey!.isNotEmpty)
       'comboParentKey': comboParentKey,
+    if (customRateLock) 'customRateLock': true,
     'subtotal': subtotal,
   };
 
@@ -1189,6 +1234,10 @@ class OrderItem {
         ((json['discountPercent'] as num?)?.toDouble() ??
                 (json['schemePercent'] as num?)?.toDouble() ??
                 0.0)
+            .clamp(0.0, 100.0)
+            .toDouble(),
+    backendSchemePercent:
+        ((json['backendSchemePercent'] as num?)?.toDouble() ?? 0.0)
             .clamp(0.0, 100.0)
             .toDouble(),
     schemePerCase: ((json['schemePerCase'] as num?)?.toDouble() ?? 0.0)
@@ -1215,12 +1264,14 @@ class OrderItem {
     variantLabel: json['variantLabel'] as String?,
     isFreeGift: json['isFreeGift'] as bool? ?? false,
     comboParentKey: json['comboParentKey'] as String?,
+    customRateLock: json['customRateLock'] as bool? ?? false,
   );
 
   OrderItem copyWith({
     double? rate,
     double? gstPercent,
     double? discountPercent,
+    double? backendSchemePercent,
     double? schemePerCase,
     double? gheeMarginPerKg,
     int? pcsPerPatti,
@@ -1238,6 +1289,7 @@ class OrderItem {
     String? variantLabel,
     bool? isFreeGift,
     String? comboParentKey,
+    bool? customRateLock,
   }) => OrderItem(
     productId: productId,
     productName: productName,
@@ -1248,6 +1300,7 @@ class OrderItem {
     rate: rate ?? this.rate,
     gstPercent: gstPercent ?? this.gstPercent,
     discountPercent: discountPercent ?? this.discountPercent,
+    backendSchemePercent: backendSchemePercent ?? this.backendSchemePercent,
     schemePerCase: schemePerCase ?? this.schemePerCase,
     gheeMarginPerKg: gheeMarginPerKg ?? this.gheeMarginPerKg,
     pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
@@ -1265,6 +1318,7 @@ class OrderItem {
     variantLabel: variantLabel ?? this.variantLabel,
     isFreeGift: isFreeGift ?? this.isFreeGift,
     comboParentKey: comboParentKey ?? this.comboParentKey,
+    customRateLock: customRateLock ?? this.customRateLock,
   );
 }
 
@@ -1674,6 +1728,10 @@ class SalesOrderModel {
                   ? qtyParts.join(' ')
                   : '${it.quantity} ${it.unit}';
             }();
+      final schemeTag = it.schemeShareSummary;
+      if (schemeTag.isNotEmpty) {
+        return '${idx + 1}. ${it.displayName} - $qtyStr [$schemeTag]';
+      }
       return '${idx + 1}. ${it.displayName} - $qtyStr';
     }
 
@@ -1716,6 +1774,10 @@ class SalesOrderModel {
       for (var i = 0; i < firmItems.length; i++) {
         buffer.writeln(formatLine(i, firmItems[i]));
       }
+    }
+    if (notes != null && notes!.trim().isNotEmpty) {
+      buffer.writeln();
+      buffer.writeln('Note: ${notes!.trim()}');
     }
     return buffer.toString().trim();
   }
@@ -1790,7 +1852,7 @@ class ParentChildComboChild {
   final String? childVariantLabel;
   final String childProductName;
   final int childQty;
-  final String childUnit; // 'PCS' or 'CS'
+  final String childUnit; // 'PCS', 'PATTI' or 'CS'
   final bool isFree;
 
   const ParentChildComboChild({
@@ -1840,11 +1902,23 @@ class ParentChildComboChild {
         childVariantLabel: json['childVariantLabel'] as String?,
         childProductName: json['childProductName'] as String? ?? '',
         childQty: ((json['childQty'] as num?)?.toInt() ?? 1).clamp(1, 999999),
-        childUnit: (json['childUnit'] as String? ?? 'PCS').toUpperCase() == 'CS'
-            ? 'CS'
-            : 'PCS',
+        childUnit: ParentChildComboRule.normalizeUnit(
+          json['childUnit'] as String? ?? 'PCS',
+        ),
         isFree: json['isFree'] as bool? ?? true,
       );
+}
+
+enum ComboQuantityScope {
+  loose('Loose Patti / PCS only'),
+  cases('Cases only'),
+  both('Cases + loose units');
+
+  const ComboQuantityScope(this.label);
+  final String label;
+
+  static ComboQuantityScope fromJson(Object? value) =>
+      values.firstWhere((s) => s.name == value, orElse: () => both);
 }
 
 /// Parent -> Child combo product rule configured in Stock & Catalog.
@@ -1855,7 +1929,8 @@ class ParentChildComboRule {
   final String? parentVariantLabel;
   final String parentProductName;
   final int triggerQty;
-  final String triggerUnit; // 'PCS' or 'CS'
+  final String triggerUnit; // 'PCS', 'PATTI' or 'CS'
+  final ComboQuantityScope quantityScope;
   final bool enabled;
   final List<ParentChildComboChild> children;
 
@@ -1867,9 +1942,23 @@ class ParentChildComboRule {
     required this.parentProductName,
     this.triggerQty = 1,
     this.triggerUnit = 'CS',
+    this.quantityScope = ComboQuantityScope.both,
     this.enabled = true,
     required this.children,
   });
+
+  static String normalizeUnit(String raw) => switch (raw.toUpperCase()) {
+    'CS' => 'CS',
+    'PATTI' || 'PT' => 'PATTI',
+    _ => 'PCS',
+  };
+
+  static int unitsFor(String unit, int unitsPerCase, int pcsPerPatti) =>
+      switch (normalizeUnit(unit)) {
+        'CS' => unitsPerCase > 0 ? unitsPerCase : 1,
+        'PATTI' => pcsPerPatti > 0 ? pcsPerPatti : 1,
+        _ => 1,
+      };
 
   bool matchesParent({
     required String productId,
@@ -1902,17 +1991,26 @@ class ParentChildComboRule {
   computeGrants({
     required int parentTotalUnits,
     required int parentUnitsPerCase,
+    int? parentCases,
+    int? parentLooseUnits,
+    int parentPcsPerPatti = 0,
     required CatalogProduct? Function(String id) lookupProduct,
   }) {
     if (!enabled || parentTotalUnits <= 0 || triggerQty <= 0) {
       return const [];
     }
     final safeParentUpc = parentUnitsPerCase > 0 ? parentUnitsPerCase : 1;
-    final triggerInParentUnits = triggerUnit.toUpperCase() == 'CS'
-        ? triggerQty * safeParentUpc
-        : triggerQty;
+    // Scoped rules require the entered split. Never infer loose units from a
+    // total: a case and the same quantity entered loose are different offers.
+    final eligibleUnits = switch (quantityScope) {
+      ComboQuantityScope.loose => (parentLooseUnits ?? 0).clamp(0, parentTotalUnits),
+      ComboQuantityScope.cases => ((parentCases ?? 0) * safeParentUpc).clamp(0, parentTotalUnits),
+      ComboQuantityScope.both => parentTotalUnits,
+    };
+    final triggerInParentUnits = triggerQty *
+        unitsFor(triggerUnit, safeParentUpc, parentPcsPerPatti);
     if (triggerInParentUnits <= 0) return const [];
-    final multiplier = parentTotalUnits ~/ triggerInParentUnits;
+    final multiplier = eligibleUnits ~/ triggerInParentUnits;
     if (multiplier <= 0) return const [];
 
     final out =
@@ -1936,9 +2034,8 @@ class ParentChildComboRule {
       final resolved = prod?.resolveVariant(variant);
       final rawUpc = resolved?.unitsPerCase ?? 24;
       final upc = rawUpc > 0 ? rawUpc : 1;
-      final perTriggerChildUnits = child.childUnit.toUpperCase() == 'CS'
-          ? child.childQty * upc
-          : child.childQty;
+      final perTriggerChildUnits = child.childQty *
+          unitsFor(child.childUnit, upc, resolved?.pcsPerPatti ?? 0);
       final total = multiplier * perTriggerChildUnits;
       if (total <= 0) continue;
       out.add((
@@ -1963,6 +2060,7 @@ class ParentChildComboRule {
     String? parentProductName,
     int? triggerQty,
     String? triggerUnit,
+    ComboQuantityScope? quantityScope,
     bool? enabled,
     List<ParentChildComboChild>? children,
   }) => ParentChildComboRule(
@@ -1975,6 +2073,7 @@ class ParentChildComboRule {
     parentProductName: parentProductName ?? this.parentProductName,
     triggerQty: triggerQty ?? this.triggerQty,
     triggerUnit: triggerUnit ?? this.triggerUnit,
+    quantityScope: quantityScope ?? this.quantityScope,
     enabled: enabled ?? this.enabled,
     children: children ?? this.children,
   );
@@ -1988,33 +2087,166 @@ class ParentChildComboRule {
     'parentProductName': parentProductName,
     'triggerQty': triggerQty,
     'triggerUnit': triggerUnit,
+    'quantityScope': quantityScope.name,
     'enabled': enabled,
     'children': children.map((c) => c.toJson()).toList(),
   };
 
-  factory ParentChildComboRule.fromJson(Map<String, dynamic> json) =>
-      ParentChildComboRule(
-        id: json['id'] as String? ?? '',
-        firm: json['firm'] as String? ?? 'Purva Enterprises',
-        parentProductId: json['parentProductId'] as String? ?? '',
-        parentVariantLabel: json['parentVariantLabel'] as String?,
-        parentProductName: json['parentProductName'] as String? ?? '',
-        triggerQty: ((json['triggerQty'] as num?)?.toInt() ?? 1).clamp(
-          1,
-          999999,
-        ),
-        triggerUnit:
-            (json['triggerUnit'] as String? ?? 'CS').toUpperCase() == 'PCS'
-            ? 'PCS'
-            : 'CS',
-        enabled: json['enabled'] as bool? ?? true,
-        children: (json['children'] as List<dynamic>? ?? const [])
-            .whereType<Map>()
-            .map(
-              (c) =>
-                  ParentChildComboChild.fromJson(Map<String, dynamic>.from(c)),
-            )
-            .where((c) => c.childProductId.trim().isNotEmpty)
-            .toList(),
-      );
+  factory ParentChildComboRule.fromJson(
+    Map<String, dynamic> json,
+  ) => ParentChildComboRule(
+    id: json['id'] as String? ?? '',
+    firm: json['firm'] as String? ?? 'Purva Enterprises',
+    parentProductId: json['parentProductId'] as String? ?? '',
+    parentVariantLabel: json['parentVariantLabel'] as String?,
+    parentProductName: json['parentProductName'] as String? ?? '',
+    triggerQty: ((json['triggerQty'] as num?)?.toInt() ?? 1).clamp(1, 999999),
+    triggerUnit: normalizeUnit(json['triggerUnit'] as String? ?? 'CS'),
+    quantityScope: ComboQuantityScope.fromJson(json['quantityScope']),
+    enabled: json['enabled'] as bool? ?? true,
+    children: (json['children'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map(
+          (c) => ParentChildComboChild.fromJson(Map<String, dynamic>.from(c)),
+        )
+        .where((c) => c.childProductId.trim().isNotEmpty)
+        .toList(),
+  );
+}
+
+/// Per-product/variant % scheme configured from "Design Scheme" under a company.
+/// [applyOn] is `'PCS'` (applies to every unit, loose or case) or `'CV'` (applies
+/// only to full cases / cartons; loose pieces do not get the scheme).
+class ProductSchemeRule {
+  final String id;
+  final String firm;
+  final String company;
+  final String productId;
+  final String? variantLabel;
+  final String productName;
+  final double percent;
+  final String applyOn; // 'PCS' | 'CV'
+
+  const ProductSchemeRule({
+    required this.id,
+    required this.firm,
+    required this.company,
+    required this.productId,
+    this.variantLabel,
+    required this.productName,
+    required this.percent,
+    this.applyOn = 'PCS',
+  });
+
+  static String normalizeApplyOn(String? raw) =>
+      (raw ?? '').trim().toUpperCase() == 'CV' ? 'CV' : 'PCS';
+
+  static String ruleKey(String firm, String productId, [String? variantLabel]) {
+    final cleanVar = (variantLabel ?? '').trim().toLowerCase();
+    return '${firm.trim().toLowerCase()}::${productId.trim().toLowerCase()}::$cleanVar';
+  }
+
+  String get normalizedApplyOn => normalizeApplyOn(applyOn);
+  bool get isCaseOnly => normalizedApplyOn == 'CV';
+
+  bool matchesProduct({
+    required String targetFirm,
+    required String targetProductId,
+    String? targetVariantLabel,
+  }) {
+    if (firm.trim().toLowerCase() != targetFirm.trim().toLowerCase()) {
+      return false;
+    }
+    if (productId.trim().toLowerCase() !=
+        targetProductId.trim().toLowerCase()) {
+      return false;
+    }
+    final ruleVar = (variantLabel ?? '').trim().toLowerCase();
+    if (ruleVar.isEmpty) return true;
+    return ruleVar == (targetVariantLabel ?? '').trim().toLowerCase();
+  }
+
+  /// Computes the effective percentage discount on the total line so that:
+  /// - `'PCS'` rules apply [percent] uniformly across cases & loose pieces.
+  /// - `'CV'` rules apply [percent] strictly on full cases ([cases] * [unitsPerCase]),
+  ///   giving `0.0` for loose-piece-only lines and a proportional % on mixed lines.
+  double effectivePercentFor({
+    required int cases,
+    required int units,
+    required int unitsPerCase,
+    bool previewWhenEmpty = false,
+  }) {
+    if (percent <= 0) return 0.0;
+    if (!isCaseOnly) return percent;
+    final safeCases = cases < 0 ? 0 : cases;
+    final safeUnits = units < 0 ? 0 : units;
+    if (safeCases == 0 && safeUnits == 0) {
+      return previewWhenEmpty ? percent : 0.0;
+    }
+    if (safeCases <= 0) return 0.0;
+    if (safeUnits <= 0) return percent;
+    final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final caseUnits = safeCases * safeUpc;
+    final totalUnits = caseUnits + safeUnits;
+    if (totalUnits <= 0) return 0.0;
+    return double.parse(
+      (percent * (caseUnits / totalUnits)).toStringAsFixed(2),
+    );
+  }
+
+  ProductSchemeRule copyWith({
+    String? id,
+    String? firm,
+    String? company,
+    String? productId,
+    String? variantLabel,
+    bool clearVariantLabel = false,
+    String? productName,
+    double? percent,
+    String? applyOn,
+  }) => ProductSchemeRule(
+    id: id ?? this.id,
+    firm: firm ?? this.firm,
+    company: company ?? this.company,
+    productId: productId ?? this.productId,
+    variantLabel: clearVariantLabel
+        ? null
+        : (variantLabel ?? this.variantLabel),
+    productName: productName ?? this.productName,
+    percent: percent ?? this.percent,
+    applyOn: applyOn ?? this.applyOn,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'firm': firm,
+    'company': company,
+    'productId': productId,
+    if (variantLabel != null && variantLabel!.trim().isNotEmpty)
+      'variantLabel': variantLabel!.trim(),
+    'productName': productName,
+    'percent': percent,
+    'applyOn': normalizedApplyOn,
+  };
+
+  factory ProductSchemeRule.fromJson(Map<String, dynamic> json) {
+    final firm = json['firm'] as String? ?? 'Purva Enterprises';
+    final productId = json['productId'] as String? ?? '';
+    final variantLabel = json['variantLabel'] as String?;
+    final rawId = (json['id'] as String? ?? '').trim();
+    return ProductSchemeRule(
+      id: rawId.isNotEmpty
+          ? rawId
+          : ProductSchemeRule.ruleKey(firm, productId, variantLabel),
+      firm: firm,
+      company: json['company'] as String? ?? '',
+      productId: productId,
+      variantLabel: variantLabel,
+      productName: json['productName'] as String? ?? '',
+      percent: ((json['percent'] as num?)?.toDouble() ?? 0.0)
+          .clamp(0.0, 100.0)
+          .toDouble(),
+      applyOn: normalizeApplyOn(json['applyOn'] as String?),
+    );
+  }
 }

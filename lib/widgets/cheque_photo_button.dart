@@ -6,10 +6,12 @@ import 'cheque_camera_capture.dart';
 class ChequePhotoButton extends StatefulWidget {
   final void Function(String photo, ChequeOcrResult result) onScanned;
   final ValueChanged<bool> onBusyChanged;
+  final bool allowUpload;
   const ChequePhotoButton({
     super.key,
     required this.onScanned,
     required this.onBusyChanged,
+    this.allowUpload = false,
   });
 
   @override
@@ -24,7 +26,7 @@ class _ChequePhotoButtonState extends State<ChequePhotoButton> {
     setState(() => _busy = true);
     widget.onBusyChanged(true);
     try {
-      final photo = await captureChequePhoto(context);
+      final photo = await captureChequePhoto(context, cameraOnly: !widget.allowUpload);
       if (photo == null || !mounted) return;
       final result = await ChequeOcrService.extract(photo);
       if (!mounted) return;
@@ -67,6 +69,6 @@ class _ChequePhotoButtonState extends State<ChequePhotoButton> {
             child: CircularProgressIndicator(strokeWidth: 2),
           )
         : const Icon(Icons.camera_alt_outlined),
-    label: Text(_busy ? 'Reading cheque…' : 'Capture cheque photo'),
+    label: Text(_busy ? 'Reading cheque…' : widget.allowUpload ? 'Capture / upload cheque' : 'Capture cheque photo'),
   );
 }

@@ -1,6 +1,81 @@
 class MarathiSearchHelper {
   static Map<String, String> _explicitDisplayNames = {};
   static Map<String, String> _reverseExplicitDisplayNames = {};
+  static final _documents = <String, _SearchDocument>{};
+  static final _queries = <String, MarathiSearchQuery>{};
+  static final _englishDisplayCache = <String, String>{};
+  static final _nonLatin = RegExp(r'[^a-z0-9]');
+  static final _searchSeparators = RegExp(r'[^a-z0-9\u0900-\u097f]+');
+  static final _spaces = RegExp(r'\s+');
+  static final _invisible = RegExp(r'[\u200B-\u200D\uFEFF]');
+  static final _nativeDigits = RegExp(r'[०-९]');
+
+  static V _remember<V>(Map<String, V> cache, String key, V value, int limit) {
+    if (cache.length >= limit) cache.remove(cache.keys.first);
+    cache[key] = value;
+    return value;
+  }
+
+  static String _searchText(String text) => text
+      .toLowerCase()
+      .replaceAll(_invisible, '')
+      .replaceAllMapped(_nativeDigits, (m) => '${m[0]!.codeUnitAt(0) - 0x0966}')
+      .replaceAll(_searchSeparators, ' ')
+      .trim()
+      .replaceAll(_spaces, ' ');
+
+  /// Compile once before scanning a list. Cached documents are keyed by text,
+  /// so renamed parties never reuse stale names or identifiers.
+  static MarathiSearchQuery prepareQuery(String query) {
+    final key = _searchText(query);
+    // Punctuation alone must not turn into a query that matches every record.
+    final cacheKey = key.isEmpty && query.trim().isNotEmpty ? '\u0000' : key;
+    return _queries[cacheKey] ??
+        _remember(
+          _queries,
+          cacheKey,
+          MarathiSearchQuery._(key, query.trim().isEmpty),
+          128,
+        );
+  }
+
+  static _SearchDocument _document(String target) {
+    final cached = _documents[target];
+    if (cached != null) return cached;
+    final clean = _searchText(target);
+    final words = <String>{clean};
+    final names = <String>{clean};
+    final sources = <String>{target};
+    final nativeAlias =
+        _reverseExplicitDisplayNames[normalizeDisplayNameKey(target)];
+    if (nativeAlias != null) sources.add(nativeAlias);
+    for (final source in sources) {
+      final display = _searchText(toEnglishDisplay(source));
+      if (display.isNotEmpty) {
+        words.add(display);
+        names.add(display);
+      }
+      if (!hasDevanagari(source)) continue;
+      final native = _searchText(source);
+      words.add(native);
+      names.add(native);
+      words.add(_searchText(toLatinPhonetic(native)));
+      for (final entry in _dictionary.entries) {
+        if (native.contains(entry.key)) words.addAll(entry.value);
+      }
+    }
+    final normalized = words
+        .map(normalize)
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList();
+    return _remember(
+      _documents,
+      target,
+      _SearchDocument(clean, words.toList(), normalized, names.toList()),
+      8192,
+    );
+  }
 
   static String normalizeDisplayNameKey(String text) => text
       .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
@@ -26,6 +101,9 @@ class MarathiSearchHelper {
     }
     _explicitDisplayNames = forward;
     _reverseExplicitDisplayNames = reverse;
+    _documents.clear();
+    _queries.clear();
+    _englishDisplayCache.clear();
   }
 
   static String toProperEnglishName(String text) =>
@@ -815,6 +893,17 @@ class MarathiSearchHelper {
     'विक्री': 'Vikri',
     'दुकान': 'Dukan',
     'सुपरमार्केट': 'Supermarket',
+    'माल': 'Maal',
+    'समर्थ': 'Samarth',
+    'परिवार': 'Parivar',
+    'मित्र': 'Mitra',
+    'समृद्धी': 'Samruddhi',
+    'शक्ती': 'Shakti',
+    'भक्ती': 'Bhakti',
+    'प्रगती': 'Pragati',
+    'उन्नती': 'Unnati',
+    'संकल्प': 'Sankalp',
+    'राणूबाईमळा': 'Ranubaimala',
     'सिटी': 'City',
     'सारा': 'Sara',
     'सारासिटी': 'Saracity',
@@ -1070,10 +1159,7 @@ class MarathiSearchHelper {
         continue;
       }
       // Handle `ज्ञ` (`ज + ् + ञ` = Marathi `dny`) cleanly
-      if (c == 'ज' &&
-          i + 2 < n &&
-          chars[i + 1] == '्' &&
-          chars[i + 2] == 'ञ') {
+      if (c == 'ज' && i + 2 < n && chars[i + 1] == '्' && chars[i + 2] == 'ञ') {
         i += 2;
         if (i + 1 < n && chars[i + 1] == '्') {
           tokens.add((
@@ -1274,6 +1360,16 @@ class MarathiSearchHelper {
 
   /// Converts Marathi/Devanagari shop, route, or address names into clean readable English.
   static String toEnglishDisplay(String text) {
+    return _englishDisplayCache[text] ??
+        _remember(
+          _englishDisplayCache,
+          text,
+          _toEnglishDisplayUncached(text),
+          8192,
+        );
+  }
+
+  static String _toEnglishDisplayUncached(String text) {
     final explicitName = toProperEnglishName(text);
     if (explicitName != text && !hasDevanagari(explicitName)) {
       return explicitName;
@@ -1296,6 +1392,887 @@ class MarathiSearchHelper {
 
   static String formatDisplay(String text, {required bool englishMode}) =>
       englishMode ? toEnglishDisplay(text) : toMarathiDisplay(text);
+
+  /// Preferred canonical English -> Marathi spellings for business terms, names,
+  /// surnames, and towns used on Maharashtra retail shop signboards.
+  static const Map<String, String> _englishToMarathiCanonical = {
+    // Connectors & abbreviations
+    'and': 'आणि',
+    '&': 'अँड',
+
+    // Core business & shop terms
+    'kirana': 'किराणा',
+    'kirna': 'किराणा',
+    'maal': 'माल',
+    'mal': 'माल',
+    'provision': 'प्रोव्हिजन',
+    'provisions': 'प्रोव्हिजन्स',
+    'store': 'स्टोअर',
+    'stores': 'स्टोअर्स',
+    'super': 'सुपर',
+    'supermarket': 'सुपरमार्केट',
+    'market': 'मार्केट',
+    'mart': 'मार्ट',
+    'mall': 'मॉल',
+    'mini': 'मिनी',
+    'mega': 'मेगा',
+    'big': 'बिग',
+    'trader': 'ट्रेडर',
+    'traders': 'ट्रेडर्स',
+    'trading': 'ट्रेडिंग',
+    'general': 'जनरल',
+    'generals': 'जनरल्स',
+    'enterprise': 'एंटरप्रायझ',
+    'enterprises': 'एंटरप्रायजेस',
+    'agency': 'एजन्सी',
+    'agencies': 'एजन्सीज',
+    'distributor': 'डिस्ट्रीब्युटर',
+    'distributors': 'डिस्ट्रीब्युटर्स',
+    'supplier': 'सप्लायर',
+    'suppliers': 'सप्लायर्स',
+    'company': 'कंपनी',
+    'co': 'कंपनी',
+    'corporation': 'कॉर्पोरेशन',
+    'associates': 'असोसिएट्स',
+    'solutions': 'सोल्युशन्स',
+    'services': 'सर्व्हिसेस',
+    'shop': 'शॉप',
+    'shops': 'शॉप्स',
+    'shopee': 'शॉपी',
+    'shoppy': 'शॉपी',
+    'shoppee': 'शॉपी',
+    'shopping': 'शॉपिंग',
+    'variety': 'व्हरायटी',
+    'varieties': 'व्हरायटीज',
+    'bazar': 'बाजार',
+    'bazaar': 'बाजार',
+    'dairy': 'डेअरी',
+    'milk': 'दूध',
+    'dudh': 'दूध',
+    'doodh': 'दूध',
+    'bakery': 'बेकरी',
+    'bakers': 'बेकर्स',
+    'cake': 'केक',
+    'cakes': 'केक्स',
+    'sweet': 'स्वीट',
+    'sweets': 'स्वीट्स',
+    'farsan': 'फरसाण',
+    'namkeen': 'नमकीन',
+    'medical': 'मेडिकल',
+    'medicals': 'मेडिकल्स',
+    'medico': 'मेडिको',
+    'pharmacy': 'फार्मसी',
+    'pharma': 'फार्मा',
+    'chemist': 'केमिस्ट',
+    'chemists': 'केमिस्ट्स',
+    'hotel': 'हॉटेल',
+    'restaurant': 'रेस्टॉरंट',
+    'cafe': 'कॅफे',
+    'tea': 'टी',
+    'stall': 'स्टॉल',
+    'mess': 'मेस',
+    'parlour': 'पार्लर',
+    'misal': 'मिसळ',
+    'wadewale': 'वडेवाले',
+    'cold': 'कोल्ड',
+    'drinks': 'ड्रिंक्स',
+    'colddrinks': 'कोल्ड्रिंक्स',
+    'ice': 'आईस',
+    'cream': 'क्रीम',
+    'icecream': 'आईस्क्रीम',
+    'amul': 'अमूल',
+    'national': 'नॅशनल',
+    'smart': 'स्मार्ट',
+    'modern': 'मॉडर्न',
+    'royal': 'रॉयल',
+    'quality': 'क्वालिटी',
+    'new': 'न्यू',
+    'navin': 'नवीन',
+    'wholesale': 'होलसेल',
+    'retail': 'रिटेल',
+    'brothers': 'ब्रदर्स',
+    'sons': 'सन्स',
+    'family': 'फॅमिली',
+    'daily': 'डेली',
+    'needs': 'नीड्स',
+    'fresh': 'फ्रेश',
+    'pure': 'प्युअर',
+    'food': 'फूड',
+    'foods': 'फूड्स',
+    'dryfruits': 'ड्रायफ्रुट्स',
+    'masale': 'मसाले',
+    'mills': 'मिल्स',
+    'oil': 'ऑईल',
+    'ghee': 'तूप',
+    'sales': 'सेल्स',
+    'sale': 'सेल',
+    'discount': 'डिस्काउंट',
+    'plus': 'प्लस',
+    'care': 'केअर',
+    'health': 'हेल्थ',
+    'life': 'लाईफ',
+    'choice': 'चॉईस',
+    'prime': 'प्राईम',
+    'star': 'स्टार',
+    'gold': 'गोल्ड',
+    'golden': 'गोल्डन',
+    'silver': 'सिल्व्हर',
+    'diamond': 'डायमंड',
+    'friends': 'फ्रेंड्स',
+    'express': 'एक्सप्रेस',
+    'city': 'सिटी',
+    'saracity': 'सारासिटी',
+    'sara': 'सारा',
+    'world': 'वर्ल्ड',
+    'zone': 'झोन',
+    'hub': 'हब',
+    'home': 'होम',
+    'house': 'हाऊस',
+    'depot': 'डेपो',
+    'sunrise': 'सनराईज',
+    'river': 'रिव्हर',
+    'nectar': 'नेक्टर',
+    'urban': 'अर्बन',
+    'happy': 'हॅप्पी',
+    'center': 'सेंटर',
+    'centre': 'सेंटर',
+    'corner': 'कॉर्नर',
+    'point': 'पॉईंट',
+    'plaza': 'प्लाझा',
+    'palace': 'पॅलेस',
+    'collection': 'कलेक्शन',
+    'selection': 'सिलेक्शन',
+    'emporium': 'एम्पोरियम',
+    'stationery': 'स्टेशनरी',
+    'cosmetic': 'कॉस्मेटिक',
+    'cosmetics': 'कॉस्मेटिक्स',
+    'hardware': 'हार्डवेअर',
+    'electrical': 'इलेक्ट्रिकल',
+    'electricals': 'इलेक्ट्रिकल्स',
+    'electronics': 'इलेक्ट्रॉनिक्स',
+    'mobile': 'मोबाईल',
+    'mobiles': 'मोबाईल्स',
+    'garments': 'गार्मेंट्स',
+    'fashion': 'फॅशन',
+    'fancy': 'फॅन्सी',
+    'footwear': 'फूटवेअर',
+    'shoes': 'शूज',
+    'jewellers': 'ज्वेलर्स',
+    'kapad': 'कापड',
+    'agro': 'ॲग्रो',
+    'krishi': 'कृषी',
+    'kendra': 'केंद्र',
+    'bhandar': 'भांडार',
+    'seva': 'सेवा',
+    'sansar': 'संसार',
+    'suvidha': 'सुविधा',
+    'vastu': 'वस्तू',
+    'vikri': 'विक्री',
+    'dukan': 'दुकान',
+    'bhusar': 'भुसार',
+    'yard': 'यार्ड',
+    'gifts': 'गिफ्ट्स',
+    'gift': 'गिफ्ट',
+    'toys': 'टॉईज',
+    'books': 'बुक्स',
+    'sports': 'स्पोर्ट्स',
+    'steel': 'स्टील',
+    'furniture': 'फर्निचर',
+    'beauty': 'ब्युटी',
+    'salon': 'सलून',
+    'xerox': 'झेरॉक्स',
+    'print': 'प्रिंट',
+    'digital': 'डिजिटल',
+    'online': 'ऑनलाईन',
+
+    // Address & location terms
+    'road': 'रोड',
+    'marg': 'मार्ग',
+    'chowk': 'चौक',
+    'nagar': 'नगर',
+    'gaon': 'गाव',
+    'wadi': 'वाडी',
+    'pur': 'पूर',
+    'peth': 'पेठ',
+    'aali': 'आळी',
+    'galli': 'गल्ली',
+    'colony': 'कॉलनी',
+    'society': 'सोसायटी',
+    'complex': 'कॉम्प्लेक्स',
+    'apartment': 'अपार्टमेंट',
+    'bangla': 'बंगला',
+    'phata': 'फाटा',
+    'naka': 'नाका',
+    'stand': 'स्टँड',
+    'bus': 'बस',
+    'station': 'स्टेशन',
+    'mandir': 'मंदिर',
+    'highschool': 'हायस्कूल',
+    'college': 'कॉलेज',
+    'school': 'शाळा',
+    'hospital': 'हॉस्पिटल',
+    'bank': 'बँक',
+    'main': 'मेन',
+    'near': 'जवळ',
+    'opposite': 'समोर',
+    'opp': 'समोर',
+    'behind': 'मागे',
+    'beside': 'शेजारी',
+    'front': 'पुढे',
+
+    // Deities, common outlet prefixes, personal names & surnames
+    'shree': 'श्री',
+    'shri': 'श्री',
+    'sree': 'श्री',
+    'sri': 'श्री',
+    'sai': 'साई',
+    'saikrupa': 'साईकृपा',
+    'sairam': 'साईराम',
+    'sainath': 'साईनाथ',
+    'om': 'ओम',
+    'omkar': 'ओंकार',
+    'onkar': 'ओंकार',
+    'hari': 'हरी',
+    'hariom': 'हरिओम',
+    'ram': 'राम',
+    'rama': 'रामा',
+    'ramdev': 'रामदेव',
+    'ramdas': 'रामदास',
+    'ramkrishna': 'रामकृष्ण',
+    'sitaram': 'सीताराम',
+    'rajeshwar': 'राजेश्वर',
+    'rameshwar': 'रामेश्वर',
+    'nageshwar': 'नागेश्वर',
+    'nagnath': 'नागनाथ',
+    'navnath': 'नवनाथ',
+    'gorakshnath': 'गोरक्षनाथ',
+    'bhairavnath': 'भैरवनाथ',
+    'siddheshwar': 'सिद्धेश्वर',
+    'yogeshwar': 'योगेश्वर',
+    'kundeshwar': 'कुंडेश्वर',
+    'dnyaneshwar': 'ज्ञानेश्वर',
+    'dnyanesh': 'ज्ञानेश',
+    'ganesh': 'गणेश',
+    'ganpati': 'गणपती',
+    'gajanan': 'गजानन',
+    'vinayak': 'विनायक',
+    'siddhivinayak': 'सिद्धिविनायक',
+    'vighnaharta': 'विघ्नहर्ता',
+    'morya': 'मोरया',
+    'krishna': 'कृष्णा',
+    'krishnakala': 'कृष्णकला',
+    'radha': 'राधा',
+    'radhakrishna': 'राधाकृष्ण',
+    'balaji': 'बालाजी',
+    'vyankatesh': 'व्यंकटेश',
+    'tirupati': 'तिरुपती',
+    'hanuman': 'हनुमान',
+    'maruti': 'मारुती',
+    'bajrang': 'बजरंग',
+    'mahadev': 'महादेव',
+    'shambho': 'शंभो',
+    'shivshambho': 'शिवशंभो',
+    'shiv': 'शिव',
+    'shivaji': 'शिवाजी',
+    'sambhaji': 'संभाजी',
+    'chhatrapati': 'छत्रपती',
+    'chatrapati': 'छत्रपती',
+    'shivam': 'शिवम',
+    'shankar': 'शंकर',
+    'swaraj': 'स्वराज',
+    'swarajya': 'स्वराज्य',
+    'datta': 'दत्त',
+    'dattatray': 'दत्तात्रय',
+    'dattatraya': 'दत्तात्रय',
+    'dattakrupa': 'दत्तकृपा',
+    'vitthal': 'विठ्ठल',
+    'vithal': 'विठ्ठल',
+    'vitthalkrupa': 'विठ्ठलकृपा',
+    'pandurang': 'पांडुरंग',
+    'rakhumai': 'रखुमाई',
+    'rukmini': 'रुक्मिणी',
+    'govind': 'गोविंद',
+    'gopal': 'गोपाळ',
+    'madhav': 'माधव',
+    'keshav': 'केशव',
+    'vasudev': 'वासुदेव',
+    'narayan': 'नारायण',
+    'krupa': 'कृपा',
+    'kripa': 'कृपा',
+    'mata': 'माता',
+    'mauli': 'माऊली',
+    'aai': 'आई',
+    'aaimata': 'आईमाता',
+    'laxmi': 'लक्ष्मी',
+    'lakshmi': 'लक्ष्मी',
+    'mahalaxmi': 'महालक्ष्मी',
+    'mahalakshmi': 'महालक्ष्मी',
+    'bhagyalaxmi': 'भाग्यलक्ष्मी',
+    'bhagyalakshmi': 'भाग्यलक्ष्मी',
+    'dhanlaxmi': 'धनलक्ष्मी',
+    'rajlaxmi': 'राजलक्ष्मी',
+    'bhavani': 'भवानी',
+    'bhawani': 'भवानी',
+    'tulja': 'तुळजा',
+    'tuljai': 'तुळजाई',
+    'tuljabhavani': 'तुळजाभवानी',
+    'tulsi': 'तुलसी',
+    'renuka': 'रेणुका',
+    'kalika': 'कालिका',
+    'durga': 'दुर्गा',
+    'amba': 'अंबा',
+    'ambika': 'अंबिका',
+    'yamai': 'यमाई',
+    'jogeshwari': 'जोगेश्वरी',
+    'ashapuri': 'आशापुरी',
+    'saptashrungi': 'सप्तशृंगी',
+    'annapurna': 'अन्नपूर्णा',
+    'gayatri': 'गायत्री',
+    'saraswati': 'सरस्वती',
+    'swami': 'स्वामी',
+    'samarth': 'समर्थ',
+    'swamikrupa': 'स्वामीकृपा',
+    'sadguru': 'सद्गुरू',
+    'guru': 'गुरु',
+    'gurukrupa': 'गुरुकृपा',
+    'gurudatta': 'गुरुदत्त',
+    'sant': 'संत',
+    'santkrupa': 'संतकृपा',
+    'arihant': 'अरिहंत',
+    'waghjai': 'वाघजाई',
+    'vaghjai': 'वाघजाई',
+    'waghai': 'वाघाई',
+    'malhar': 'मल्हार',
+    'mallinathji': 'मल्लिनाथजी',
+    'purabji': 'पुरबजी',
+    'jay': 'जय',
+    'jai': 'जय',
+    'shakti': 'शक्ती',
+    'bhakti': 'भक्ती',
+    'pragati': 'प्रगती',
+    'unnati': 'उन्नती',
+    'samruddhi': 'समृद्धी',
+    'sankalp': 'संकल्प',
+    'parivar': 'परिवार',
+    'mitra': 'मित्र',
+    'aapla': 'आपला',
+
+    // Common surnames & first names
+    'kalhatkar': 'कल्हाटकर',
+    'deshpande': 'देशपांडे',
+    'patil': 'पाटील',
+    'deshmukh': 'देशमुख',
+    'kulkarni': 'कुलकर्णी',
+    'jadhav': 'जाधव',
+    'shinde': 'शिंदे',
+    'pawar': 'पवार',
+    'more': 'मोरे',
+    'bhosale': 'भोसले',
+    'chavan': 'चव्हाण',
+    'sonawane': 'सोनवणे',
+    'gaikwad': 'गायकवाड',
+    'mane': 'माने',
+    'sawant': 'सावंत',
+    'kadam': 'कदम',
+    'kale': 'काळे',
+    'shelke': 'शेळके',
+    'chaudhary': 'चौधरी',
+    'choudhary': 'चौधरी',
+    'agrawal': 'अग्रवाल',
+    'oswal': 'ओसवाल',
+    'jain': 'जैन',
+    'gupta': 'गुप्ता',
+    'sharma': 'शर्मा',
+    'patel': 'पटेल',
+    'shah': 'शहा',
+    'gandhi': 'गांधी',
+    'kaveri': 'कावेरी',
+    'anandi': 'आनंदी',
+    'aarti': 'आरती',
+    'pooja': 'पूजा',
+    'meera': 'मीरा',
+    'geeta': 'गीता',
+    'seeta': 'सीता',
+    'priya': 'प्रिया',
+    'sneha': 'स्नेहा',
+    'kavya': 'काव्या',
+    'shruti': 'श्रुती',
+    'vaishnavi': 'वैष्णवी',
+    'atharva': 'अथर्व',
+    'aditya': 'आदित्य',
+    'akash': 'आकाश',
+    'anand': 'आनंद',
+    'aryan': 'आर्यन',
+    'prakash': 'प्रकाश',
+    'vishal': 'विशाल',
+    'rahul': 'राहुल',
+    'tushar': 'तुषार',
+    'nilesh': 'निलेश',
+    'nikhil': 'निखिल',
+    'satish': 'सतीश',
+    'santosh': 'संतोष',
+    'pranjal': 'प्रांजल',
+    'prathamesh': 'प्रथमेश',
+    'vaibhav': 'वैभव',
+    'yuvraj': 'युवराज',
+    'yash': 'यश',
+    'yashwant': 'यशवंत',
+    'sahil': 'साहिल',
+    'sahara': 'सहारा',
+    'sangam': 'संगम',
+    'shubham': 'शुभम',
+    'sagar': 'सागर',
+    'rohan': 'रोहन',
+    'rohit': 'रोहित',
+    'sachin': 'सचिन',
+    'sandeep': 'संदीप',
+    'sanjay': 'संजय',
+    'sanket': 'संकेत',
+    'saurabh': 'सौरभ',
+    'siddharth': 'सिद्धार्थ',
+    'sunil': 'सुनील',
+    'suraj': 'सूरज',
+    'suresh': 'सुरेश',
+    'swapnil': 'स्वप्निल',
+    'tanmay': 'तन्मय',
+    'tejas': 'तेजस',
+    'umesh': 'उमेश',
+    'vijay': 'विजय',
+    'vikas': 'विकास',
+    'vikram': 'विक्रम',
+    'vilas': 'विलास',
+    'vinod': 'विनोद',
+    'vivek': 'विवेक',
+    'yogesh': 'योगेश',
+    'mahesh': 'महेश',
+    'manish': 'मनीष',
+    'manoj': 'मनोज',
+    'mayur': 'मयूर',
+    'mohan': 'मोहन',
+    'mukesh': 'मुकेश',
+    'pankaj': 'पंकज',
+    'pradeep': 'प्रदीप',
+    'pramod': 'प्रमोद',
+    'prasad': 'प्रसाद',
+    'prashant': 'प्रशांत',
+    'pravin': 'प्रवीण',
+    'raj': 'राज',
+    'raja': 'राजा',
+    'rajesh': 'राजेश',
+    'rajendra': 'राजेंद्र',
+    'rakesh': 'राकेश',
+    'ramesh': 'रमेश',
+    'abhishek': 'अभिषेक',
+    'akshay': 'अक्षय',
+    'amar': 'अमर',
+    'amit': 'अमित',
+    'amol': 'अमोल',
+    'anil': 'अनिल',
+    'ankush': 'अंकुश',
+    'arun': 'अरुण',
+    'ashok': 'अशोक',
+    'avinash': 'अविनाश',
+    'chetan': 'चेतन',
+    'deepak': 'दीपक',
+    'dilip': 'दिलीप',
+    'dinesh': 'दिनेश',
+    'gaurav': 'गौरव',
+    'hemant': 'हेमंत',
+    'kailas': 'कैलास',
+    'kiran': 'किरण',
+
+    // Pune / Chakan / Khed towns & routes
+    'chakan': 'चाकण',
+    'khed': 'खेड',
+    'rajgurunagar': 'राजगुरुनगर',
+    'alandi': 'आळंदी',
+    'bhosari': 'भोसरी',
+    'pune': 'पुणे',
+    'moshi': 'मोशी',
+    'pimpri': 'पिंपरी',
+    'chinchwad': 'चिंचवड',
+    'talegaon': 'तळेगाव',
+    'manchar': 'मंचर',
+    'narayangaon': 'नारायणगाव',
+    'wada': 'वाडा',
+    'ambethan': 'आंबेठाण',
+    'mahalunge': 'महाळुंगे',
+    'mhalunge': 'म्हाळुंगे',
+    'kharabwadi': 'खराबवाडी',
+    'nanekarwadi': 'नाणेकरवाडी',
+    'medankarwadi': 'मेडणकरवाडी',
+    'kuruli': 'कुरुळी',
+    'chimbali': 'चिंबळी',
+    'wafgaon': 'वाफगाव',
+    'kanersar': 'कनेरसर',
+    'shikrapur': 'शिक्रापूर',
+    'wagholi': 'वाघोली',
+    'dehu': 'देहू',
+    'dehuroad': 'देहूरोड',
+    'charholi': 'चऱ्होली',
+    'dighi': 'दिघी',
+    'ranjangaon': 'रांजणगाव',
+    'shirur': 'शिरूर',
+    'hadapsar': 'हडपसर',
+    'kharadi': 'खराडी',
+    'wakad': 'वाकड',
+    'hinjawadi': 'हिंजवडी',
+    'nigdi': 'निगडी',
+    'akurdi': 'आकुर्डी',
+    'ravet': 'रावेत',
+    'sanaswadi': 'सणसवाडी',
+    'koregaon': 'कोरेगाव',
+    'dhanori': 'धानोरी',
+    'lohgaon': 'लोहगाव',
+    'yerwada': 'येरवडा',
+    'markal': 'मरकळ',
+    'kalamb': 'कळंब',
+    'ghodegaon': 'घोडेगाव',
+    'ambegaon': 'आंबेगाव',
+    'dawadi': 'दावडी',
+    'nimgaon': 'निमगाव',
+    'vasuli': 'वासुली',
+    'nighoje': 'निघोजे',
+    'moi': 'मोई',
+    'chandoli': 'चांदोली',
+    'padali': 'पाडळी',
+    'pait': 'पाईट',
+    'kadus': 'कडूस',
+    'pabal': 'पाबळ',
+    'kelgaon': 'केळगाव',
+    'golegaon': 'गोलेगाव',
+    'rohakal': 'रोहकल',
+  };
+
+  static const Map<String, String> _englishLettersMarathi = {
+    'a': 'ए',
+    'b': 'बी',
+    'c': 'सी',
+    'd': 'डी',
+    'e': 'ई',
+    'f': 'एफ',
+    'g': 'जी',
+    'h': 'एच',
+    'i': 'आय',
+    'j': 'जे',
+    'k': 'के',
+    'l': 'एल',
+    'm': 'एम',
+    'n': 'एन',
+    'o': 'ओ',
+    'p': 'पी',
+    'q': 'क्यू',
+    'r': 'आर',
+    's': 'एस',
+    't': 'टी',
+    'u': 'यू',
+    'v': 'व्ही',
+    'w': 'डब्ल्यू',
+    'x': 'एक्स',
+    'y': 'वाय',
+    'z': 'झी',
+  };
+
+  static Map<String, String>? _cachedEnglishToMarathiLookup;
+
+  static Map<String, String> get _englishToMarathiLookup {
+    if (_cachedEnglishToMarathiLookup != null) {
+      return _cachedEnglishToMarathiLookup!;
+    }
+    final map = <String, String>{};
+    // Seed from _displayWordMap without overriding canonical entries.
+    for (final entry in _displayWordMap.entries) {
+      final enKey = entry.value.trim().toLowerCase();
+      if (enKey.isNotEmpty) {
+        map.putIfAbsent(enKey, () => entry.key);
+      }
+    }
+    // Canonical business/name entries always win.
+    map.addAll(_englishToMarathiCanonical);
+    _cachedEnglishToMarathiLookup = map;
+    return map;
+  }
+
+  static String? _tryCompoundEnglishToMarathi(String lower) {
+    if (lower.length < 6) return null;
+    final lookup = _englishToMarathiLookup;
+    for (int cut = 3; cut <= lower.length - 3; cut++) {
+      final left = lower.substring(0, cut);
+      final right = lower.substring(cut);
+      final leftMr = lookup[left];
+      final rightMr = lookup[right];
+      if (leftMr != null && rightMr != null) {
+        return '$leftMr$rightMr';
+      }
+    }
+    return null;
+  }
+
+  /// Phonetic English/Hinglish -> Marathi Devanagari transliterator for words
+  /// outside the canonical dictionary.
+  static String _englishWordToDevanagari(String rawWord) {
+    final w = rawWord.toLowerCase();
+    if (w.isEmpty) return '';
+    if (!RegExp(r'[a-z]').hasMatch(w)) return rawWord;
+
+    const standaloneVowels = {
+      'aa': 'आ',
+      'ee': 'ई',
+      'ii': 'ई',
+      'oo': 'ऊ',
+      'uu': 'ऊ',
+      'ai': 'ऐ',
+      'au': 'औ',
+      'ou': 'औ',
+      'ae': 'ॲ',
+      'a': 'अ',
+      'i': 'इ',
+      'u': 'उ',
+      'e': 'ए',
+      'o': 'ओ',
+    };
+
+    const vowelMatras = {
+      'aa': 'ा',
+      'ee': 'ी',
+      'ii': 'ी',
+      'oo': 'ू',
+      'uu': 'ू',
+      'ai': 'ै',
+      'au': 'ौ',
+      'ou': 'ौ',
+      'ae': 'ॅ',
+      'a': '',
+      'i': 'ि',
+      'u': 'ु',
+      'e': 'े',
+      'o': 'ो',
+    };
+
+    // Multi-char consonants matched longest-first.
+    const consonants = <MapEntry<String, String>>[
+      MapEntry('ksh', 'क्ष'),
+      MapEntry('dny', 'ज्ञ'),
+      MapEntry('chh', 'छ'),
+      MapEntry('kh', 'ख'),
+      MapEntry('gh', 'घ'),
+      MapEntry('ch', 'च'),
+      MapEntry('jh', 'झ'),
+      MapEntry('th', 'थ'),
+      MapEntry('dh', 'ध'),
+      MapEntry('ph', 'फ'),
+      MapEntry('bh', 'भ'),
+      MapEntry('sh', 'श'),
+      MapEntry('zh', 'झ'),
+      MapEntry('ny', 'न्य'),
+      MapEntry('k', 'क'),
+      MapEntry('g', 'ग'),
+      MapEntry('j', 'ज'),
+      MapEntry('t', 'त'),
+      MapEntry('d', 'द'),
+      MapEntry('n', 'न'),
+      MapEntry('p', 'प'),
+      MapEntry('f', 'फ'),
+      MapEntry('b', 'ब'),
+      MapEntry('m', 'म'),
+      MapEntry('y', 'य'),
+      MapEntry('r', 'र'),
+      MapEntry('l', 'ल'),
+      MapEntry('v', 'व'),
+      MapEntry('w', 'व'),
+      MapEntry('s', 'स'),
+      MapEntry('h', 'ह'),
+      MapEntry('c', 'क'),
+      MapEntry('q', 'क'),
+      MapEntry('z', 'झ'),
+      MapEntry('x', 'क्स'),
+    ];
+
+    const nasalTargets = {
+      'k',
+      'g',
+      'c',
+      'j',
+      't',
+      'd',
+      'p',
+      'b',
+      's',
+      'h',
+      'v',
+      'y',
+    };
+
+    String? matchVowelAt(int idx) {
+      for (final v in const [
+        'aa',
+        'ee',
+        'ii',
+        'oo',
+        'uu',
+        'ai',
+        'au',
+        'ou',
+        'ae',
+        'a',
+        'e',
+        'i',
+        'o',
+        'u',
+      ]) {
+        if (w.startsWith(v, idx)) return v;
+      }
+      return null;
+    }
+
+    MapEntry<String, String>? matchConsonantAt(int idx) {
+      // Soft 'c' before e/i/y -> 'स'
+      if (w[idx] == 'c' &&
+          !w.startsWith('ch', idx) &&
+          idx + 1 < w.length &&
+          'eiy'.contains(w[idx + 1])) {
+        return const MapEntry('c', 'स');
+      }
+      for (final entry in consonants) {
+        if (w.startsWith(entry.key, idx)) return entry;
+      }
+      return null;
+    }
+
+    final out = StringBuffer();
+    int i = 0;
+    while (i < w.length) {
+      final v = matchVowelAt(i);
+      if (v != null) {
+        // Standalone vowel at word start or after another vowel.
+        var devV = standaloneVowels[v]!;
+        // Word-final 'i' after vowel is usually 'ई' (e.g. 'sai', 'aai')
+        if (v == 'i' && i + 1 == w.length && i > 0) {
+          devV = 'ई';
+        }
+        out.write(devV);
+        i += v.length;
+        continue;
+      }
+
+      final c = matchConsonantAt(i);
+      if (c != null) {
+        final nextIdx = i + c.key.length;
+        // Handle nasal anusvara ('n' or 'm' immediately followed by a consonant, not doubled)
+        if ((c.key == 'n' || c.key == 'm') &&
+            nextIdx < w.length &&
+            w[nextIdx] != c.key &&
+            nasalTargets.contains(w[nextIdx]) &&
+            i > 0) {
+          out.write('ं');
+          i = nextIdx;
+          continue;
+        }
+        // Collapse doubled identical consonants cleanly (e.g., 'tt', 'kk', 'ss')
+        if (c.key.length == 1 &&
+            nextIdx < w.length &&
+            w[nextIdx] == c.key &&
+            !'aeiou'.contains(c.key)) {
+          // Proceed from the second letter
+          i++;
+          continue;
+        }
+
+        out.write(c.value);
+        if (nextIdx >= w.length) {
+          // Word-final consonant: implicit schwa in Marathi (no trailing halant).
+          i = nextIdx;
+          continue;
+        }
+        final nextV = matchVowelAt(nextIdx);
+        if (nextV != null) {
+          var matra = vowelMatras[nextV]!;
+          final afterV = nextIdx + nextV.length;
+          // At the very end of a multi-syllable word:
+          // - 'a' usually lengthens to 'ा' (e.g., 'kirana', 'radha', 'geeta')
+          // - 'i' usually uses long 'ी' (e.g., 'kaveri', 'devi', 'rani')
+          // - 'u' usually uses long 'ू' (e.g., 'raju', 'nandu')
+          if (afterV == w.length && i > 0) {
+            if (nextV == 'a') {
+              matra = 'ा';
+            } else if (nextV == 'i') {
+              matra = 'ी';
+            } else if (nextV == 'u') {
+              matra = 'ू';
+            }
+          }
+          out.write(matra);
+          i = afterV;
+        } else {
+          // Consonant cluster (halant), except when 'n'/'m' acts as anusvara.
+          final nextC = matchConsonantAt(nextIdx);
+          if (nextC != null &&
+              (nextC.key == 'n' || nextC.key == 'm') &&
+              nextIdx + nextC.key.length < w.length &&
+              nasalTargets.contains(w[nextIdx + nextC.key.length])) {
+            out.write('ं');
+            i = nextIdx + nextC.key.length;
+          } else {
+            out.write('्');
+            i = nextIdx;
+          }
+        }
+        continue;
+      }
+
+      out.write(w[i]);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /// Converts an English / Latin shop, route, or person name into accurate
+  /// Marathi Devanagari text.
+  static String toMarathiTransliteration(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return '';
+    if (hasDevanagari(trimmed)) return trimmed;
+
+    final reverseAlias =
+        _reverseExplicitDisplayNames[normalizeDisplayNameKey(trimmed)];
+    if (reverseAlias != null && hasDevanagari(reverseAlias)) {
+      return reverseAlias;
+    }
+
+    final lookup = _englishToMarathiLookup;
+    final tokenRegex = RegExp(r"[A-Za-z0-9&']+|[^A-Za-z0-9&']+");
+    final out = StringBuffer();
+
+    for (final match in tokenRegex.allMatches(trimmed)) {
+      final token = match.group(0)!;
+      if (token == '&') {
+        out.write(lookup['&'] ?? 'अँड');
+        continue;
+      }
+      if (!RegExp(r'[A-Za-z]').hasMatch(token)) {
+        out.write(token);
+        continue;
+      }
+
+      final cleanLower = token.toLowerCase().replaceAll("'", '');
+      if (lookup.containsKey(cleanLower)) {
+        out.write(lookup[cleanLower]!);
+        continue;
+      }
+      if (token.length == 1 && _englishLettersMarathi.containsKey(cleanLower)) {
+        out.write(_englishLettersMarathi[cleanLower]!);
+        continue;
+      }
+      final compound = _tryCompoundEnglishToMarathi(cleanLower);
+      if (compound != null) {
+        out.write(compound);
+        continue;
+      }
+      out.write(_englishWordToDevanagari(cleanLower));
+    }
+
+    return out.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
 
   static const Map<String, String> _consonants = {
     'क': 'k',
@@ -1419,7 +2396,7 @@ class MarathiSearchHelper {
         .replaceAll('oo', 'u')
         .replaceAll('sh', 's')
         .replaceAll('aa', 'a')
-        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+        .replaceAll(_nonLatin, '');
   }
 
   /// Checks if [target] matches [query] using:
@@ -1428,53 +2405,81 @@ class MarathiSearchHelper {
   /// 3. Phonetic transliteration
   /// 4. Normalized phonetic fuzzy match
   static bool matches(String target, String query) {
-    if (query.trim().isEmpty) return true;
-    final cleanQuery = query.trim().toLowerCase();
-    final cleanTarget = target.trim().toLowerCase();
-
-    // 1. Direct match (covers Marathi-to-Marathi and exact English matches)
-    if (cleanTarget.contains(cleanQuery)) return true;
-
-    // Collect all search representations of target
-    final targetWords = <String>[cleanTarget];
-
-    // Add dictionary mappings
-    for (final entry in _dictionary.entries) {
-      if (cleanTarget.contains(entry.key)) {
-        targetWords.addAll(entry.value);
-      }
-    }
-
-    // Add algorithmic transliterations (both phonetic & readable English display)
-    final latin = toLatinPhonetic(cleanTarget);
-    targetWords.add(latin);
-    targetWords.addAll(latin.split(RegExp(r'\s+')));
-    final displayEn = toEnglishDisplay(cleanTarget).toLowerCase();
-    if (displayEn.isNotEmpty) {
-      targetWords.add(displayEn);
-      targetWords.addAll(displayEn.split(RegExp(r'\s+')));
-    }
-
-    // Build normalized versions
-    final normalizedTargets = targetWords
-        .map(normalize)
-        .where((s) => s.isNotEmpty)
-        .toList();
-    final queryTokens = cleanQuery
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .toList();
-
-    // Every token in query must match at least one token/keyword of target
-    return queryTokens.every((qToken) {
-      final normQ = normalize(qToken);
-      for (final w in targetWords) {
-        if (w.contains(qToken)) return true;
-      }
-      for (final nw in normalizedTargets) {
-        if (nw.contains(normQ)) return true;
-      }
-      return false;
-    });
+    return prepareQuery(query).matches(target);
   }
+}
+
+/// A query can match words across name, route and bill-number fields in any
+/// order. It never alters the original names or accounting identifiers.
+class MarathiSearchQuery {
+  final String text;
+  final bool isEmpty;
+  final List<_SearchToken> _tokens;
+
+  MarathiSearchQuery._(this.text, this.isEmpty)
+    : _tokens = text
+          .split(' ')
+          .where((t) => t.isNotEmpty)
+          .map(_SearchToken.new)
+          .toList();
+
+  bool matches(String target) {
+    if (isEmpty) return true;
+    if (_tokens.isEmpty) return false;
+    final doc = MarathiSearchHelper._document(target);
+    return doc.text.contains(text) || _tokens.every(doc.matches);
+  }
+
+  bool matchesFields(Iterable<String> fields) {
+    if (isEmpty) return true;
+    if (_tokens.isEmpty) return false;
+    final docs = fields
+        .where((f) => f.isNotEmpty)
+        .map(MarathiSearchHelper._document)
+        .toList();
+    return _tokens.every((token) => docs.any((doc) => doc.matches(token)));
+  }
+
+  /// Lower is more relevant: exact name/code, prefix, phrase, then word matches.
+  int? rankFields(Iterable<String> fields) {
+    if (isEmpty) return 0;
+    if (_tokens.isEmpty) return null;
+    final docs = fields
+        .where((f) => f.isNotEmpty)
+        .map(MarathiSearchHelper._document)
+        .toList();
+    if (docs.any((d) => d.names.any((w) => w == text))) return 0;
+    if (docs.any((d) => d.names.any((w) => w.startsWith(text)))) return 1;
+    if (docs.any((d) => d.names.any((w) => w.contains(text)))) return 2;
+    return _tokens.every((t) => docs.any((d) => d.matches(t))) ? 3 : null;
+  }
+}
+
+class _SearchToken {
+  final String text;
+  final List<String> normalized;
+  _SearchToken(this.text)
+    : normalized = {
+        MarathiSearchHelper.normalize(text),
+        if (MarathiSearchHelper.hasDevanagari(text)) ...[
+          MarathiSearchHelper.normalize(
+            MarathiSearchHelper.toLatinPhonetic(text),
+          ),
+          MarathiSearchHelper.normalize(
+            MarathiSearchHelper.toEnglishDisplay(text),
+          ),
+        ],
+      }.where((t) => t.isNotEmpty).toList();
+}
+
+class _SearchDocument {
+  final String text;
+  final List<String> words;
+  final List<String> normalized;
+  final List<String> names;
+  const _SearchDocument(this.text, this.words, this.normalized, this.names);
+
+  bool matches(_SearchToken token) =>
+      words.any((w) => w.contains(token.text)) ||
+      token.normalized.any((q) => normalized.any((w) => w.contains(q)));
 }

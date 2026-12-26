@@ -123,6 +123,10 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
 
     for (final shop in provider.allShops) {
       if (linkedShopIds.contains(shop.id)) continue;
+      final parts = <String>[
+        'Route: ${provider.formatBillingDisplay(shop.routeName)}',
+        if (shop.panNo.trim().isNotEmpty) 'PAN: ${shop.panNo.trim()}',
+      ];
       entries.add(
         _ResolvedLedgerEntry(
           title: provider.formatBillingDisplay(shop.name),
@@ -132,8 +136,8 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
           parentGroup: TallyLedgerGroups.parentOf(
             TallyLedgerGroups.sundryDebtors,
           ),
-          subtitle: 'Route: ${provider.formatBillingDisplay(shop.routeName)}',
-          gstin: '',
+          subtitle: parts.join(' • '),
+          gstin: shop.isGstRegistered ? shop.gstin : '',
           mobile: shop.mobileNumber,
           openingBalance: 0,
           drCr: 'Dr',
@@ -225,7 +229,7 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
         ? _routeFilter
         : 'All Routes';
 
-    final q = _query.trim().toLowerCase();
+    final search = MarathiSearchHelper.prepareQuery(_query);
     final filtered = allEntries.where((e) {
       final activeFirm = widget.firmNotifier?.value ?? _firmFilter;
       if (activeFirm != 'All' &&
@@ -246,7 +250,7 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
         final entryRoute = e.shop?.routeName ?? e.ledger?.routeName ?? '';
         if (entryRoute != activeRouteFilter) return false;
       }
-      if (q.isNotEmpty) {
+      if (!search.isEmpty) {
         final rawNames = [
           e.title,
           e.alias,
@@ -259,9 +263,8 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
           e.ledger?.name ?? '',
           e.ledger?.routeName ?? '',
           e.supplier?.name ?? '',
-        ].join(' ');
-        if (!rawNames.toLowerCase().contains(q) &&
-            !MarathiSearchHelper.matches(rawNames, _query)) {
+        ];
+        if (!search.matchesFields(rawNames)) {
           return false;
         }
       }

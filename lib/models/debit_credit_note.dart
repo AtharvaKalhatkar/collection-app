@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../models/erp_billing_models.dart';
+import 'billing_type.dart';
 
 /// A Debit Note (purchase return / we return goods to supplier) or Credit Note
 /// (sales return / customer returns goods to us).
@@ -16,6 +17,7 @@ class DebitCreditNoteModel {
   final String partyId; // shop id (credit) or '' (debit free-text supplier)
   final String partyName;
   final String partyType; // 'customer' | 'supplier'
+  final BillingType billingType;
   final String? referencePendingBillId; // original sales/purchase bill id (with-ref)
   final String? referenceBillNumber; // display of the referenced bill
   final DateTime noteDate;
@@ -40,6 +42,7 @@ class DebitCreditNoteModel {
     required this.partyId,
     required this.partyName,
     required this.partyType,
+    this.billingType = BillingType.withGst,
     this.referencePendingBillId,
     this.referenceBillNumber,
     required this.noteDate,
@@ -84,6 +87,7 @@ class DebitCreditNoteModel {
     String? partyId,
     String? partyName,
     String? partyType,
+    BillingType? billingType,
     String? referencePendingBillId,
     String? referenceBillNumber,
     DateTime? noteDate,
@@ -108,6 +112,7 @@ class DebitCreditNoteModel {
         partyId: partyId ?? this.partyId,
         partyName: partyName ?? this.partyName,
         partyType: partyType ?? this.partyType,
+        billingType: billingType ?? this.billingType,
         referencePendingBillId:
             referencePendingBillId ?? this.referencePendingBillId,
         referenceBillNumber: referenceBillNumber ?? this.referenceBillNumber,
@@ -134,6 +139,7 @@ class DebitCreditNoteModel {
         'partyId': partyId,
         'partyName': partyName,
         'partyType': partyType,
+        'billingType': billingType.name,
         'referencePendingBillId': referencePendingBillId,
         'referenceBillNumber': referenceBillNumber,
         'noteDate': noteDate.toIso8601String(),
@@ -160,6 +166,7 @@ class DebitCreditNoteModel {
         partyId: json['partyId'] as String? ?? '',
         partyName: json['partyName'] as String? ?? '',
         partyType: json['partyType'] as String? ?? 'customer',
+        billingType: BillingType.fromJson(json['billingType']),
         referencePendingBillId: json['referencePendingBillId'] as String?,
         referenceBillNumber: json['referenceBillNumber'] as String?,
         noteDate: DateTime.tryParse(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../providers/collection_provider.dart';
@@ -39,6 +40,8 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
   String? _selectedRouteId;
   String _searchQuery = '';
   String _statusFilter = 'pending'; // 'pending', 'all', 'paid'
+  final TextEditingController _overdueDaysCtrl = TextEditingController();
+  int? _overdueDaysFilter;
 
   @override
   void initState() {
@@ -50,6 +53,22 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
         LocationTrackingService().ensureFreshPosition();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _overdueDaysCtrl.dispose();
+    super.dispose();
+  }
+
+  int _dueDaysFromDelivery(CollectionProvider provider, PendingBillModel b) {
+    if (b.isPaid || b.balanceDue <= 0.50) return 0;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final deliv = provider.getDispatchForBill(b.id)?.completedAt ?? b.deliveryDate;
+    final delivDay = DateTime(deliv.year, deliv.month, deliv.day);
+    final d = today.difference(delivDay).inDays;
+    return d < 0 ? 0 : d;
   }
 
   Future<void> _pickInvoiceDate() async {
@@ -183,6 +202,16 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
         return false;
       }
       if (_statusFilter == 'paid' && !b.isPaid) return false;
+
+      // Overdue days from delivery filter (exceeded N days while still due)
+      final overdueLimit = _overdueDaysFilter;
+      if (overdueLimit != null) {
+        if (b.isPaid ||
+            b.balanceDue <= 0.50 ||
+            _dueDaysFromDelivery(provider, b) <= overdueLimit) {
+          return false;
+        }
+      }
 
       // Search query
       if (_searchQuery.trim().isNotEmpty) {
@@ -548,6 +577,77 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                               ),
                             ),
                           ],
+                          const SizedBox(width: 6),
+                          SizedBox(
+                            width: 110,
+                            height: 34,
+                            child: TextField(
+                              key: const ValueKey(
+                                'pending_bills_overdue_days_input',
+                              ),
+                              controller: _overdueDaysCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: _overdueDaysFilter != null
+                                    ? AppTheme.balanceDueColor
+                                    : const Color(0xFF0F172A),
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Days',
+                                prefixText: 'Due > ',
+                                prefixStyle: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _overdueDaysFilter != null
+                                      ? AppTheme.balanceDueColor
+                                      : Colors.blueGrey.shade700,
+                                ),
+                                suffixText: 'd',
+                                suffixStyle: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.blueGrey,
+                                ),
+                                suffixIcon: _overdueDaysCtrl.text.isNotEmpty
+                                    ? GestureDetector(
+                                        onTap: () {
+                                          _overdueDaysCtrl.clear();
+                                          setState(
+                                            () => _overdueDaysFilter = null,
+                                          );
+                                        },
+                                        child: const Icon(Icons.close, size: 14),
+                                      )
+                                    : null,
+                                suffixIconConstraints: const BoxConstraints(
+                                  minWidth: 20,
+                                  minHeight: 20,
+                                ),
+                                isDense: true,
+                                filled: true,
+                                fillColor: _overdueDaysFilter != null
+                                    ? const Color(0xFFFEF2F2)
+                                    : Colors.grey.shade100,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 7,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onChanged: (raw) => setState(
+                                () => _overdueDaysFilter = int.tryParse(
+                                  raw.trim(),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -1216,19 +1316,47 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                   ),
                                                   const SizedBox(width: 4),
                                                   Expanded(
-                                                    child: Text(
-                                                      'Del: ${DateFormat('dd MMM yyyy').format(bill.deliveryDate)}',
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        color: Colors
-                                                            .blueGrey
-                                                            .shade800,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
+                                                    child: Builder(
+                                                      builder: (_) {
+                                                        final effDeliv =
+                                                            provider
+                                                                .getDispatchForBill(
+                                                                  bill.id,
+                                                                )
+                                                                ?.completedAt ??
+                                                            bill.deliveryDate;
+                                                        final dueDays =
+                                                            _dueDaysFromDelivery(
+                                                              provider,
+                                                              bill,
+                                                            );
+                                                        final dueSuffix =
+                                                            !bill.isPaid &&
+                                                                dueDays > 0
+                                                            ? ' • ${dueDays}d due'
+                                                            : '';
+                                                        return Text(
+                                                          'Del: ${DateFormat('dd MMM yyyy').format(effDeliv)}$dueSuffix',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 11,
+                                                            color: dueDays >= 7
+                                                                ? AppTheme
+                                                                      .balanceDueColor
+                                                                : Colors
+                                                                      .blueGrey
+                                                                      .shade800,
+                                                            fontWeight:
+                                                                dueDays >= 7
+                                                                ? FontWeight
+                                                                      .w800
+                                                                : FontWeight
+                                                                      .w600,
+                                                          ),
+                                                        );
+                                                      },
                                                     ),
                                                   ),
                                                 ],

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/order_model.dart';
@@ -1145,79 +1144,8 @@ class _OrdersScreenState extends State<OrdersScreen>
     );
   }
 
-  // Format message tailored for Godown and Billing staff with date first
-  String _formatGodownWhatsAppMessage(SalesOrderModel order) {
-    final buffer = StringBuffer();
-    buffer.writeln(
-      '📅 *DATE: ${DateFormat("dd-MMM-yyyy, hh:mm a").format(order.orderDate)}*',
-    );
-    buffer.writeln('📦 *ORDER: ${order.orderNumber}* (${order.firm})');
-    buffer.writeln('🏪 *OUTLET: ${order.shopName}*');
-    buffer.writeln('📍 *ROUTE: ${order.routeName}*');
-    buffer.writeln('👤 *Salesman:* ${order.salesmanName}');
-    buffer.writeln('----------------------------------------');
-    buffer.writeln('📋 *ITEMS TO BILL & DISPATCH:*');
-    for (int i = 0; i < order.items.length; i++) {
-      final it = order.items[i];
-      buffer.writeln('${i + 1}. *${it.displayName}* (${it.packing})');
-      if (it.rate > 0) {
-        buffer.writeln(
-          '   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate)} = ${CurrencyFormatter.format(it.subtotal)}',
-        );
-      } else {
-        buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}*');
-      }
-    }
-    buffer.writeln('----------------------------------------');
-    buffer.writeln('*TOTAL UNITS:* ${order.totalQuantity}');
-    if (order.totalAmount > 0) {
-      buffer.writeln(
-        '*EST. INVOICE AMOUNT:* ${CurrencyFormatter.format(order.totalAmount)}',
-      );
-    }
-    if (order.notes != null && order.notes!.isNotEmpty) {
-      buffer.writeln('📝 Special Instructions: *${order.notes}*');
-    }
-    buffer.writeln('----------------------------------------');
-    buffer.writeln('_Generated via Daily Collection Pro - Orders Dispatch_');
-    return buffer.toString().trim();
-  }
-
   Future<void> _shareGodownOrderOnWhatsApp(SalesOrderModel order) async {
-    final text = _formatGodownWhatsAppMessage(order);
-    final whatsappUrl = Uri.parse(
-      'https://api.whatsapp.com/send?text=${Uri.encodeComponent(text)}',
-    );
-
-    try {
-      final launched = await launchUrl(
-        whatsappUrl,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        await Clipboard.setData(ClipboardData(text: text));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Order dispatch details copied to clipboard! Paste in WhatsApp.',
-              ),
-            ),
-          );
-        }
-      }
-    } catch (_) {
-      await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Order dispatch details copied to clipboard! Paste in WhatsApp.',
-            ),
-          ),
-        );
-      }
-    }
+    await shareOrderCleanOnWhatsApp(context, order);
   }
 
   @override

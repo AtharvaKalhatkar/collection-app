@@ -1,4 +1,6 @@
+import '../widgets/erp_accounting_panel.dart';
 import 'package:flutter/material.dart';
+import '../widgets/billing_type_dropdown.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -13,6 +15,7 @@ import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
+import '../widgets/tally_ledger_match_dialog.dart';
 import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
@@ -103,6 +106,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   final FocusNode _salesRegSearchFocus = FocusNode();
   final FocusNode _salesRegFocusNode = FocusNode();
   String _salesRegSearch = '';
+  BillingType? _salesRegBillingType;
   bool _salesRegAllDates = true;
   DateTime _salesRegDate = DateTime.now();
   final Set<String> _selectedSalesRegIds = {};
@@ -147,6 +151,51 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   String _stockCategoryFilter = 'All Category';
   String _stockSubcategoryFilter = 'All Subcategory';
   _StockMasterView _stockMasterView = _StockMasterView.summary;
+
+  // Performance memoization caches to keep ERP UI snappy on large datasets
+  int _cachedKpiStateRev = -1;
+  String _cachedKpiFirm = '';
+  ({
+    int bookedCount,
+    int salesCount,
+    int purchaseCount,
+    int readyForDispatchCount,
+    int activeDispatchCount,
+    double totalSalesVal,
+    double totalPurchaseVal,
+    double totalPendingCol,
+  })? _cachedKpiStats;
+
+  int _cachedSchemePreviewStateRev = -1;
+  int _cachedSchemePreviewCatalogRev = -1;
+  String _cachedSchemePreviewFirm = '';
+  final Map<String, ({double displayAmt, bool hasBackendScheme, String sig})>
+  _afterSchemePreviewCache = {};
+
+  String _cachedStockSummaryKey = '';
+  ({
+    List<
+      ({
+        CatalogProduct product,
+        ProductPackVariant? variant,
+        double stock,
+        int bookedUnits,
+        double pRate,
+        double sRate,
+        double mrp,
+        double gst,
+        int inwardUnits,
+        int outwardUnits,
+        double closingValue,
+      })
+    >
+    rows,
+    int sumInward,
+    int sumOutward,
+    int sumClosingUnits,
+    double sumClosingValue,
+  })?
+  _cachedStockSummaryData;
 
   @override
   void initState() {
@@ -340,6 +389,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           accentColor: Color(0xFFD97706),
           badge: 'Statement',
         ),
+
       ],
     );
     if (!mounted || choice == null) return;
@@ -370,54 +420,94 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }
 
     final activeFirm = _activeFirm;
-    final bookedCount = provider.salesOrders
-        .where((o) => !o.isNoOrder && o.status == 'Booked' && o.firm == activeFirm)
-        .length;
-    final salesBills = provider.salesBills
-        .where((b) => b.firm == activeFirm)
-        .toList();
-    final purchaseBills = provider.purchaseBills
-        .where((b) => b.firm == activeFirm)
-        .toList();
-    final pendingById = {for (final b in provider.allPendingBills) b.id: b};
-    final dispatchMap = {
-      for (final d in provider.deliveryDispatches) d.pendingBillId: d,
-    };
-    final readyForDispatchCount = provider.allPendingBills.where((b) {
-      if (b.businessName != activeFirm ||
-          !provider.isBillForDeliveryDispatch(b) ||
-          b.status == 'paid' ||
-          b.isPaid) {
-        return false;
-      }
-      final disp = dispatchMap[b.id];
-      return disp == null || disp.isPendingReassign;
-    }).length;
-    final activeDispatchCount = provider.deliveryDispatches
-        .where(
-          (d) =>
-              d.isActiveForDriver &&
-              pendingById[d.pendingBillId]?.businessName == activeFirm,
-        )
-        .length;
-
-    final totalSalesVal = salesBills.fold<double>(
-      0.0,
-      (s, b) => s + b.grandTotal,
-    );
-    final totalPurchaseVal = purchaseBills.fold<double>(
-      0.0,
-      (s, b) => s + b.grandTotal,
-    );
-    final totalPendingCol = provider.allPendingBills
-        .where(
-          (b) =>
-              b.businessName == activeFirm &&
-              b.status != 'paid' &&
-              !b.isPaid &&
-              b.balanceDue > 0.50,
-        )
-        .fold<double>(0.0, (s, b) => s + b.balanceDue);
+    final stateRev = provider.stateRevision;
+    final kpi =
+        (_cachedKpiStats != null &&
+            _cachedKpiStateRev == stateRev &&
+            _cachedKpiFirm == activeFirm)
+        ? _cachedKpiStats!
+        : () {
+            final bookedCount = provider.salesOrders
+                .where(
+                  (o) =>
+                      !o.isNoOrder &&
+                      o.status == 'Booked' &&
+                      o.firm == activeFirm,
+                )
+                .length;
+            var salesCount = 0;
+            var totalSalesVal = 0.0;
+            for (final b in provider.salesBills) {
+              if (b.firm == activeFirm) {
+                salesCount++;
+                totalSalesVal += b.grandTotal;
+              }
+            }
+            var purchaseCount = 0;
+            var totalPurchaseVal = 0.0;
+            for (final b in provider.purchaseBills) {
+              if (b.firm == activeFirm) {
+                purchaseCount++;
+                totalPurchaseVal += b.grandTotal;
+              }
+            }
+            final pendingFirmById = <String, String>{};
+            var totalPendingCol = 0.0;
+            for (final b in provider.allPendingBills) {
+              pendingFirmById[b.id] = b.businessName;
+              if (b.businessName == activeFirm &&
+                  b.status != 'paid' &&
+                  !b.isPaid &&
+                  b.balanceDue > 0.50) {
+                totalPendingCol += b.balanceDue;
+              }
+            }
+            final dispatchMap = {
+              for (final d in provider.deliveryDispatches) d.pendingBillId: d,
+            };
+            var readyForDispatchCount = 0;
+            for (final b in provider.allPendingBills) {
+              if (b.businessName != activeFirm ||
+                  !provider.isBillForDeliveryDispatch(b) ||
+                  b.status == 'paid' ||
+                  b.isPaid) {
+                continue;
+              }
+              final disp = dispatchMap[b.id];
+              if (disp == null || disp.isPendingReassign) {
+                readyForDispatchCount++;
+              }
+            }
+            var activeDispatchCount = 0;
+            for (final d in provider.deliveryDispatches) {
+              if (d.isActiveForDriver &&
+                  pendingFirmById[d.pendingBillId] == activeFirm) {
+                activeDispatchCount++;
+              }
+            }
+            final computed = (
+              bookedCount: bookedCount,
+              salesCount: salesCount,
+              purchaseCount: purchaseCount,
+              readyForDispatchCount: readyForDispatchCount,
+              activeDispatchCount: activeDispatchCount,
+              totalSalesVal: totalSalesVal,
+              totalPurchaseVal: totalPurchaseVal,
+              totalPendingCol: totalPendingCol,
+            );
+            _cachedKpiStateRev = stateRev;
+            _cachedKpiFirm = activeFirm;
+            _cachedKpiStats = computed;
+            return computed;
+          }();
+    final bookedCount = kpi.bookedCount;
+    final salesCount = kpi.salesCount;
+    final purchaseCount = kpi.purchaseCount;
+    final readyForDispatchCount = kpi.readyForDispatchCount;
+    final activeDispatchCount = kpi.activeDispatchCount;
+    final totalSalesVal = kpi.totalSalesVal;
+    final totalPurchaseVal = kpi.totalPurchaseVal;
+    final totalPendingCol = kpi.totalPendingCol;
 
     return CallbackShortcuts(
       bindings: {
@@ -823,8 +913,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         fontSize: 11,
                       ),
                       tabs: [
-                        Tab(text: 'Sales Billing (${salesBills.length})'),
-                        Tab(text: 'Purchase (${purchaseBills.length})'),
+                        Tab(text: 'Sales Billing ($salesCount)'),
+                        Tab(text: 'Purchase ($purchaseCount)'),
                         Tab(
                           text: readyForDispatchCount > 0
                               ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
@@ -834,7 +924,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         const Tab(text: 'Receipt Collection'),
                         const Tab(text: 'Day Book (F10)'),
                         const Tab(text: 'Stock & Catalog'),
-                        const Tab(text: 'Ledger'),
+                        const Tab(text: 'Accounting & Reports'),
                         const Tab(text: 'Debit / Credit Note'),
                         const Tab(text: 'Purchase Order (PO)'),
                       ],
@@ -851,9 +941,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 _buildTallyKpiStrip(
                   bookedCount: bookedCount,
                   totalSalesVal: totalSalesVal,
-                  salesCount: salesBills.length,
+                  salesCount: salesCount,
                   totalPurchaseVal: totalPurchaseVal,
-                  purchaseCount: purchaseBills.length,
+                  purchaseCount: purchaseCount,
                   readyForDispatchCount: readyForDispatchCount,
                   activeDispatchCount: activeDispatchCount,
                   totalPendingCol: totalPendingCol,
@@ -864,10 +954,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
                     _KeepAliveTabSlot(
-                      child: _buildSalesBillingWorkspace(
+                      tabController: _tabController,
+                      tabIndex: 0,
+                      builder: (_) => _buildSalesBillingWorkspace(
                         provider,
                         bookedCount,
-                        salesBills.length,
+                        salesCount,
                       ),
                     ),
                     ErpPurchaseBillPanel(
@@ -912,11 +1004,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         },
                       ),
                     ),
-                    _KeepAliveTabSlot(child: _buildStockMasterTab(provider)),
+                    _KeepAliveTabSlot(
+                      tabController: _tabController,
+                      tabIndex: 6,
+                      builder: (_) => _buildStockMasterTab(provider),
+                    ),
                     _KeepAliveTabSlot(
                       child: Padding(
                         padding: const EdgeInsets.all(14),
-                        child: TallyLedgerBrowserPanel(
+                        child: ErpAccountingPanel(
                           firmNotifier: _activeFirmNotifier,
                         ),
                       ),
@@ -1062,7 +1158,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     _TallyShortcutRow('F6', 'Receipt Collection'),
                     _TallyShortcutRow('F10', 'Day Book'),
                     _TallyShortcutRow('F5', 'Stock & Catalog'),
-                    _TallyShortcutRow('F7', 'Ledger & Groups'),
+                    _TallyShortcutRow('F7', 'Accounting & Reports'),
                     _TallyShortcutRow('Alt+F5', 'Debit Note (Purchase Return)'),
                     _TallyShortcutRow('Alt+F6', 'Credit Note (Sales Return)'),
                     _TallyShortcutRow('Alt+F9', 'Purchase Order (Auto PO)'),
@@ -1228,9 +1324,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   key('F2', 'Date', onTap: _pickTallyGlobalDate),
                   key(
                     'F7',
-                    'Ledger',
+                    'Accounting',
                     active: activeIdx == 7,
-                    onTap: () => _tabController.animateTo(7),
+                    onTap: () {
+                      _tabController.animateTo(7);
+                    },
                   ),
                   key(
                     'Alt+K',
@@ -1669,12 +1767,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     if (res.generatedBills.isNotEmpty) {
       setState(() => _selectedOrderIds.clear());
       final genBills = res.generatedBills;
+      messenger.clearSnackBars();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             'Converted ${genBills.length} order(s) to Sales Bills & updated stock!',
           ),
           backgroundColor: const Color(0xFF15803D),
+          duration: const Duration(seconds: 4),
+          persist: false,
+          showCloseIcon: true,
+          closeIconColor: Colors.white,
           action: SnackBarAction(
             label: 'Load Sheet PDF',
             textColor: Colors.white,
@@ -1688,12 +1791,16 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       );
     } else if (res.updatedOrders.isNotEmpty) {
       setState(() {});
+      messenger.clearSnackBars();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             'Load Sheet generated for ${res.updatedOrders.length} order(s).',
           ),
           backgroundColor: const Color(0xFF1E3A5F),
+          duration: const Duration(seconds: 2),
+          showCloseIcon: true,
+          closeIconColor: Colors.white,
         ),
       );
       final routes = res.updatedOrders
@@ -1880,18 +1987,77 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     final demandMap = <String, double>{};
     final stockMap = <String, double>{};
+    final liveCatalogRateMap = <String, double?>{};
+    final zeroItemsByOrderId = <String, int>{};
+    final shortItemsByOrderId = <String, int>{};
+    final staleRateOrderIds = <String>[];
     int zeroLineCount = 0;
     for (final ord in orders.where((o) => o.status == 'Booked')) {
+      var zeroItems = 0;
+      var shortItems = 0;
+      var hasStaleRate = false;
       for (final it in ord.items) {
         final key = it.cartKey;
-        final stk = OrderCatalogService.getLiveStock(
-          it.productId,
-          variantLabel: it.variantLabel,
-          includeOrderReservations: false,
-        );
-        stockMap[key] = stk;
-        if (stk <= 0.0001) zeroLineCount++;
+        final rateLookupKey = '${ord.firm}::$key';
+        final bool needStock = !stockMap.containsKey(key);
+        final bool needRate = !liveCatalogRateMap.containsKey(rateLookupKey);
+        final resolvedTarget = (needStock || needRate)
+            ? OrderCatalogService.resolveOrderItemTarget(it, firm: ord.firm)
+            : null;
+        final double stk;
+        if (!needStock) {
+          stk = stockMap[key]!;
+        } else {
+          final target = resolvedTarget!;
+          stk = target.hasCatalogTarget && target.product != null
+              ? OrderCatalogService.getLiveStock(
+                  target.product!.id,
+                  variantLabel: target.variant?.label ?? it.variantLabel,
+                  includeOrderReservations: false,
+                )
+              : OrderCatalogService.getLegacyOrderStock(
+                  it.productId,
+                  variantLabel: it.variantLabel,
+                );
+          stockMap[key] = stk;
+        }
+        if (needRate) {
+          final target = resolvedTarget!;
+          double? liveRate;
+          if (target.hasCatalogTarget) {
+            final pricing = OrderCatalogService.getLivePricing(
+              target.product?.id ?? it.productId,
+              variantLabel: target.variant?.label ?? it.variantLabel,
+            );
+            final candidate = pricing.rate > 0
+                ? pricing.rate
+                : pricing.purchaseRate;
+            if (candidate > 0) liveRate = candidate;
+          }
+          liveCatalogRateMap[rateLookupKey] = liveRate;
+        }
+        if (!hasStaleRate &&
+            !ord.isNoOrder &&
+            !it.isFreeGift &&
+            !it.customRateLock &&
+            it.gheeMarginPerKg <= 0) {
+          final liveRate = liveCatalogRateMap[rateLookupKey];
+          if (liveRate != null && (liveRate - it.rate).abs() > 0.005) {
+            hasStaleRate = true;
+          }
+        }
+        if (stk <= 0.0001) {
+          zeroLineCount++;
+          zeroItems++;
+        } else if (it.totalUnits > stk) {
+          shortItems++;
+        }
         demandMap[key] = (demandMap[key] ?? 0.0) + it.totalUnits;
+      }
+      zeroItemsByOrderId[ord.id] = zeroItems;
+      shortItemsByOrderId[ord.id] = shortItems;
+      if (hasStaleRate) {
+        staleRateOrderIds.add(ord.id);
       }
     }
     int shortageSkuCount = 0;
@@ -2061,6 +2227,59 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     },
                     icon: const Icon(Icons.cleaning_services_rounded, size: 15),
                     label: Text('Remove Zeros ($zeroLineCount)'),
+                  ),
+                if (staleRateOrderIds.isNotEmpty)
+                  Builder(
+                    builder: (context) {
+                      final staleSet = staleRateOrderIds.toSet();
+                      final selectedStaleIds = selectedOrders
+                          .map((o) => o.id)
+                          .where(staleSet.contains)
+                          .toList();
+                      final syncIds = selectedStaleIds.isNotEmpty
+                          ? selectedStaleIds
+                          : staleRateOrderIds;
+                      return OutlinedButton.icon(
+                        key: const ValueKey('order_to_bill_sync_rates_btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0F766E),
+                          backgroundColor: const Color(0xFFF0FDFA),
+                          side: const BorderSide(color: Color(0xFF0D9488)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        onPressed: () async {
+                          final updatedCount = await provider
+                              .syncBookedOrderRatesWithCatalog(
+                                orderIds: syncIds,
+                              );
+                          if (!mounted) return;
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  updatedCount == 0
+                                      ? 'Booked orders already match current catalog rates.'
+                                      : 'Updated $updatedCount booked order(s) to current catalog rates.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.sync_rounded, size: 15),
+                        label: Text('Sync Rates (${syncIds.length})'),
+                      );
+                    },
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('order_to_bill_load_sheet_btn'),
@@ -2425,25 +2644,42 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                 final isChecked = _selectedOrderIds.contains(
                                   ord.id,
                                 );
-                                final zeroItems = ord.items
-                                    .where(
-                                      (it) =>
-                                          OrderCatalogService.getLiveStock(
-                                            it.productId,
-                                            variantLabel: it.variantLabel,
-                                            includeOrderReservations: false,
-                                          ) <=
-                                          0.0001,
-                                    )
-                                    .length;
-                                final shortItems = ord.items.where((it) {
-                                  final stk = OrderCatalogService.getLiveStock(
-                                    it.productId,
-                                    variantLabel: it.variantLabel,
-                                    includeOrderReservations: false,
-                                  );
-                                  return stk > 0 && it.totalUnits > stk;
-                                }).length;
+                                var zeroItems = zeroItemsByOrderId[ord.id] ?? 0;
+                                var shortItems = shortItemsByOrderId[ord.id] ?? 0;
+                                if (ord.status != 'Booked' &&
+                                    !zeroItemsByOrderId.containsKey(ord.id)) {
+                                  for (final it in ord.items) {
+                                    final stk = stockMap[it.cartKey] ??
+                                        (() {
+                                          final target = OrderCatalogService
+                                              .resolveOrderItemTarget(
+                                                it,
+                                                firm: ord.firm,
+                                              );
+                                          return target.hasCatalogTarget &&
+                                                  target.product != null
+                                              ? OrderCatalogService.getLiveStock(
+                                                  target.product!.id,
+                                                  variantLabel:
+                                                      target.variant?.label ??
+                                                      it.variantLabel,
+                                                  includeOrderReservations:
+                                                      false,
+                                                )
+                                              : OrderCatalogService
+                                                    .getLegacyOrderStock(
+                                                      it.productId,
+                                                      variantLabel:
+                                                          it.variantLabel,
+                                                    );
+                                        })();
+                                    if (stk <= 0.0001) {
+                                      zeroItems++;
+                                    } else if (it.totalUnits > stk) {
+                                      shortItems++;
+                                    }
+                                  }
+                                }
 
                                 void toggleRowSelection() {
                                   setState(() {
@@ -2710,18 +2946,88 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   child: Wrap(spacing: 3, runSpacing: 3, children: qtyTags),
                 ),
               if (isWide)
-                SizedBox(
-                  width: 104,
-                  child: Text(
-                    CurrencyFormatter.format(ord.totalAmount),
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: TallyPalette.textDark,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                Builder(
+                  builder: (_) {
+                    final catRev = OrderCatalogService.catalogRevision;
+                    final stRev = provider.stateRevision;
+                    if (_cachedSchemePreviewStateRev != stRev ||
+                        _cachedSchemePreviewCatalogRev != catRev ||
+                        _cachedSchemePreviewFirm != _activeFirm) {
+                      _afterSchemePreviewCache.clear();
+                      _cachedSchemePreviewStateRev = stRev;
+                      _cachedSchemePreviewCatalogRev = catRev;
+                      _cachedSchemePreviewFirm = _activeFirm;
+                    }
+                    final sig =
+                        '${ord.updatedAt.millisecondsSinceEpoch}|${ord.totalAmount}|${ord.items.length}';
+                    var cachedPreview = _afterSchemePreviewCache[ord.id];
+                    if (cachedPreview == null || cachedPreview.sig != sig) {
+                      double displayAmt = ord.totalAmount;
+                      var hasBackendScheme = false;
+                      if (ord.status == 'Booked' &&
+                          (OrderCatalogService.companySchemePercents.isNotEmpty ||
+                              OrderCatalogService
+                                  .productSchemeRules
+                                  .isNotEmpty)) {
+                        final items = provider.buildBillItemsFromOrder(
+                          ord,
+                          removeZeros: false,
+                        );
+                        if (items.isNotEmpty) {
+                          final exact = items.fold<double>(
+                            0.0,
+                            (s, i) => s + i.taxableAmount + i.gstAmount,
+                          );
+                          final rounded = exact.roundToDouble();
+                          if ((rounded - ord.totalAmount).abs() >= 1.0 &&
+                              items.any((i) => i.discountPercent > 0.0001)) {
+                            displayAmt = rounded;
+                            hasBackendScheme = true;
+                          }
+                        }
+                      }
+                      cachedPreview = (
+                        displayAmt: displayAmt,
+                        hasBackendScheme: hasBackendScheme,
+                        sig: sig,
+                      );
+                      _afterSchemePreviewCache[ord.id] = cachedPreview;
+                    }
+                    final displayAmt = cachedPreview.displayAmt;
+                    final hasBackendScheme = cachedPreview.hasBackendScheme;
+                    return SizedBox(
+                      width: 104,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            CurrencyFormatter.format(displayAmt),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: hasBackendScheme
+                                  ? const Color(0xFF15803D)
+                                  : TallyPalette.textDark,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          if (hasBackendScheme)
+                            const Text(
+                              'After Scheme',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F766E),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               if (isTabular)
                 SizedBox(
@@ -2887,106 +3193,23 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterXml(List<SalesBillModel> bills) async {
+    if (bills.isEmpty) return;
     final provider = context.read<CollectionProvider>();
-    await TallyIntegrationService.exportSalesBillsToTallyXml(
+    await TallyLedgerMatchDialog.show(context,
       bills: bills,
-      companyName: _activeFirm,
-      partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
+      firm: _activeFirm,
+      exportOnly: true,
+      proposedNames: provider.buildSalesTallyPartyNameOverrides(
         bills,
-      ),
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Exported ${bills.length} Sales vouchers to Accounting XML',
-        ),
       ),
     );
   }
 
   Future<void> _sendSalesRegisterToTally(List<SalesBillModel> bills) async {
     if (bills.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Send sales vouchers to Tally?'),
-        content: Text(
-          'Send ${bills.length} voucher(s) for $_activeFirm to TallyPrime on this laptop? '
-          'Confirm that the matching company is open in Tally. Do not send these bills again if Tally has already accepted them.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm_send_sales_to_tally_btn'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Send to Tally'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    try {
-      final provider = context.read<CollectionProvider>();
-      final result = await TallyIntegrationService.sendSalesBillsToLocalTally(
-        bills: bills,
-        companyName: _activeFirm,
-        partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
-          bills,
-        ),
-      );
-      if (!mounted) return;
-
-      final summary =
-          'Created ${result.created}, altered ${result.altered}, ignored ${result.ignored}, errors ${result.errors}.';
-      if (result.errors > 0 ||
-          result.ignored > 0 ||
-          result.lineErrors.isNotEmpty) {
-        final details = [
-          summary,
-          ...result.lineErrors.take(5),
-          if (result.lineErrors.length > 5)
-            '${result.lineErrors.length - 5} more error(s).',
-        ].join('\n');
-        await showDialog<void>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Tally import needs review'),
-            content: SelectableText(details),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Close'),
-              ),
-            ],
-          ),
-        );
-        return;
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tally import complete. $summary')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Could not send vouchers to Tally'),
-          content: SelectableText(error.toString()),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    }
+    final provider = context.read<CollectionProvider>();
+    await TallyLedgerMatchDialog.show(context, bills: bills, firm: _activeFirm,
+      proposedNames: provider.buildSalesTallyPartyNameOverrides(bills));
   }
 
   Future<void> _exportSalesRegisterExcel(List<SalesBillModel> bills) async {
@@ -3009,26 +3232,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Widget _buildSalesRegisterTab(CollectionProvider provider) {
+    final search = MarathiSearchHelper.prepareQuery(_salesRegSearch);
     final bills = provider.salesBills.where((sb) {
+      if (_salesRegBillingType != null && sb.billingType != _salesRegBillingType) return false;
       if (sb.firm != _activeFirm) return false;
       if (!_salesRegAllDates && !_isSameDay(sb.billDate, _salesRegDate)) {
         return false;
       }
-      if (_salesRegSearch.trim().isEmpty) return true;
-      final q = _salesRegSearch.toLowerCase().trim();
-      return sb.billNumber.toLowerCase().contains(q) ||
-          sb.shopName.toLowerCase().contains(q) ||
-          provider
-              .formatBillingDisplay(sb.shopName)
-              .toLowerCase()
-              .contains(q) ||
-          MarathiSearchHelper.matches(sb.shopName, q) ||
-          sb.routeName.toLowerCase().contains(q) ||
-          provider
-              .formatBillingDisplay(sb.routeName)
-              .toLowerCase()
-              .contains(q) ||
-          MarathiSearchHelper.matches(sb.routeName, q);
+      return search.matchesFields([sb.billNumber, sb.shopName, sb.routeName,
+          provider.englishNameOverrideFor(sb.shopName)]);
     }).toList();
 
     final activeBills = bills
@@ -3521,6 +3733,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             fillColor: Colors.white,
                             border: OutlineInputBorder(),
                           ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: isWide ? 150 : 135,
+                        child: BillingTypeDropdown(
+                          key: const ValueKey('sales_register_billing_type'),
+                          value: _salesRegBillingType,
+                          allowAll: true,
+                          onChanged: (value) => setState(() {
+                            _salesRegBillingType = value;
+                            _salesRegCursorIdx = 0;
+                          }),
                         ),
                       ),
                       ChoiceChip(
@@ -4527,12 +4751,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         row.add(bill, line);
       }
     }
-    final query = _itemWiseSearch.trim().toLowerCase();
+    final query = MarathiSearchHelper.prepareQuery(_itemWiseSearch);
     final rows = byKey.values.where((row) {
-      if (query.isEmpty) return true;
-      return row.name.toLowerCase().contains(query) ||
-          row.company.toLowerCase().contains(query) ||
-          row.category.toLowerCase().contains(query);
+      return query.matchesFields([row.name, row.company, row.category]);
     }).toList();
     rows.sort(
       (a, b) => _itemWiseSortByAmount
@@ -5609,167 +5830,222 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ? null
         : _stockSubcategoryFilter;
 
-    final all = OrderCatalogService.getProducts(
-      firm: effectiveFirm,
-      company: effComp,
-      category: effCat,
-      subcategory: effSub,
-      query: _stockQuery,
-    );
-    final searchRankByProductId = {
-      for (var i = 0; i < all.length; i++) all[i].id: i,
-    };
-    final stockSearchTokens = OrderCatalogService.tokenizeProductQuery(
-      _stockQuery,
-    );
-    bool matchesStockSearch(
-      CatalogProduct product, {
-      ProductPackVariant? variant,
-    }) {
-      if (stockSearchTokens.isEmpty) return true;
-      final corpus = OrderCatalogService.buildSearchCorpus(
-        product,
-        variant: variant,
-      );
-      return stockSearchTokens.every(
-        (token) => OrderCatalogService.tokenMatchesCorpus(corpus, token),
-      );
-    }
+    final stockSummaryCacheKey =
+        '${provider.stateRevision}|${OrderCatalogService.catalogRevision}|$effectiveFirm|$_stockQuery|$effComp|$effCat|$effSub';
+    final cachedStockData =
+        (_cachedStockSummaryData != null &&
+            _cachedStockSummaryKey == stockSummaryCacheKey)
+        ? _cachedStockSummaryData!
+        : () {
+            final all = OrderCatalogService.getProducts(
+              firm: effectiveFirm,
+              company: effComp,
+              category: effCat,
+              subcategory: effSub,
+              query: _stockQuery,
+            );
+            final searchRankByProductId = {
+              for (var i = 0; i < all.length; i++) all[i].id: i,
+            };
+            final stockSearchTokens = OrderCatalogService.tokenizeProductQuery(
+              _stockQuery,
+            );
+            bool matchesStockSearch(
+              CatalogProduct product, {
+              ProductPackVariant? variant,
+            }) {
+              if (stockSearchTokens.isEmpty) return true;
+              final corpus = OrderCatalogService.buildSearchCorpus(
+                product,
+                variant: variant,
+              );
+              return stockSearchTokens.every(
+                (token) => OrderCatalogService.tokenMatchesCorpus(corpus, token),
+              );
+            }
 
-    // Aggregate Tally Stock Summary Inward (Purchase) & Outward (Sales) per SKU+pack
-    final inwardByKey = <String, int>{};
-    for (final pb in provider.purchaseBills) {
-      if (pb.firm != effectiveFirm) continue;
-      for (final it in pb.items) {
-        final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
-        inwardByKey[baseKey] = (inwardByKey[baseKey] ?? 0) + it.totalUnits;
-      }
-    }
-    final outwardByKey = <String, int>{};
-    for (final sb in provider.salesBills) {
-      if (sb.firm != effectiveFirm) continue;
-      for (final it in sb.items) {
-        final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
-        outwardByKey[baseKey] = (outwardByKey[baseKey] ?? 0) + it.totalUnits;
-      }
-    }
+            final inwardByKey = <String, int>{};
+            for (final pb in provider.purchaseBills) {
+              if (pb.firm != effectiveFirm) continue;
+              for (final it in pb.items) {
+                final baseKey = OrderItem.cartKeyFor(
+                  it.productId,
+                  it.variantLabel,
+                );
+                inwardByKey[baseKey] =
+                    (inwardByKey[baseKey] ?? 0) + it.totalUnits;
+              }
+            }
+            final outwardByKey = <String, int>{};
+            for (final sb in provider.salesBills) {
+              if (sb.firm != effectiveFirm) continue;
+              for (final it in sb.items) {
+                final baseKey = OrderItem.cartKeyFor(
+                  it.productId,
+                  it.variantLabel,
+                );
+                outwardByKey[baseKey] =
+                    (outwardByKey[baseKey] ?? 0) + it.totalUnits;
+              }
+            }
 
-    final flatRows =
-        <
-          ({
-            CatalogProduct product,
-            ProductPackVariant? variant,
-            double stock,
-            int bookedUnits,
-            double pRate,
-            double sRate,
-            double mrp,
-            double gst,
-            int inwardUnits,
-            int outwardUnits,
-            double closingValue,
-          })
-        >[];
+            final flatRows =
+                <
+                  ({
+                    CatalogProduct product,
+                    ProductPackVariant? variant,
+                    double stock,
+                    int bookedUnits,
+                    double pRate,
+                    double sRate,
+                    double mrp,
+                    double gst,
+                    int inwardUnits,
+                    int outwardUnits,
+                    double closingValue,
+                  })
+                >[];
 
-    for (final p in all) {
-      if (p.hasVariants) {
-        final matchingVariants = p.variants
-            .where((v) => matchesStockSearch(p, variant: v))
-            .toList();
-        final variantsToShow = matchingVariants.isEmpty
-            ? p.variants
-            : matchingVariants;
-        for (final v in variantsToShow) {
-          final res = p.resolveVariant(v);
-          final k = OrderItem.cartKeyFor(p.id, v.label);
-          final valRate = res.purchaseRate > 0 ? res.purchaseRate : res.rate;
-          final liveStk = OrderCatalogService.getLiveStock(
-            p.id,
-            variantLabel: v.label,
-          );
-          final booked = OrderCatalogService.getReservedStock(
-            p.id,
-            variantLabel: v.label,
-          ).toInt();
-          flatRows.add((
-            product: p,
-            variant: v,
-            stock: liveStk,
-            bookedUnits: booked,
-            pRate: res.purchaseRate,
-            sRate: res.rate,
-            mrp: res.mrp,
-            gst: res.gstPercent,
-            inwardUnits: inwardByKey[k] ?? 0,
-            outwardUnits: outwardByKey[k] ?? 0,
-            closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
-          ));
-        }
-      } else {
-        if (!matchesStockSearch(p)) continue;
-        final k = OrderItem.cartKeyFor(p.id, null);
-        final valRate = p.purchaseRate > 0 ? p.purchaseRate : p.rate;
-        final liveStk = OrderCatalogService.getLiveStock(p.id);
-        final booked = OrderCatalogService.getReservedStock(p.id).toInt();
-        flatRows.add((
-          product: p,
-          variant: null,
-          stock: liveStk,
-          bookedUnits: booked,
-          pRate: p.purchaseRate,
-          sRate: p.rate,
-          mrp: p.mrp,
-          gst: p.gstPercent,
-          inwardUnits: inwardByKey[k] ?? 0,
-          outwardUnits: outwardByKey[k] ?? 0,
-          closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
-        ));
-      }
-    }
+            for (final p in all) {
+              if (p.hasVariants) {
+                final matchingVariants = p.variants
+                    .where((v) => matchesStockSearch(p, variant: v))
+                    .toList();
+                final variantsToShow = matchingVariants.isEmpty
+                    ? p.variants
+                    : matchingVariants;
+                for (final v in variantsToShow) {
+                  final res = p.resolveVariant(v);
+                  final k = OrderItem.cartKeyFor(p.id, v.label);
+                  final valRate = res.purchaseRate > 0
+                      ? res.purchaseRate
+                      : res.rate;
+                  final liveStk = OrderCatalogService.getLiveStock(
+                    p.id,
+                    variantLabel: v.label,
+                  );
+                  final booked = OrderCatalogService.getReservedStock(
+                    p.id,
+                    variantLabel: v.label,
+                  ).toInt();
+                  flatRows.add((
+                    product: p,
+                    variant: v,
+                    stock: liveStk,
+                    bookedUnits: booked,
+                    pRate: res.purchaseRate,
+                    sRate: res.rate,
+                    mrp: res.mrp,
+                    gst: res.gstPercent,
+                    inwardUnits: inwardByKey[k] ?? 0,
+                    outwardUnits: outwardByKey[k] ?? 0,
+                    closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
+                  ));
+                }
+              } else {
+                if (!matchesStockSearch(p)) continue;
+                final k = OrderItem.cartKeyFor(p.id, null);
+                final valRate = p.purchaseRate > 0 ? p.purchaseRate : p.rate;
+                final liveStk = OrderCatalogService.getLiveStock(p.id);
+                final booked = OrderCatalogService.getReservedStock(p.id).toInt();
+                flatRows.add((
+                  product: p,
+                  variant: null,
+                  stock: liveStk,
+                  bookedUnits: booked,
+                  pRate: p.purchaseRate,
+                  sRate: p.rate,
+                  mrp: p.mrp,
+                  gst: p.gstPercent,
+                  inwardUnits: inwardByKey[k] ?? 0,
+                  outwardUnits: outwardByKey[k] ?? 0,
+                  closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
+                ));
+              }
+            }
 
-    final sumInward = flatRows.fold<int>(0, (s, r) => s + r.inwardUnits);
-    final sumOutward = flatRows.fold<int>(0, (s, r) => s + r.outwardUnits);
-    final sumClosingUnits = flatRows.fold<int>(
-      0,
-      (s, r) => s + (r.stock > 0 ? r.stock.toInt() : 0),
-    );
-    final sumClosingValue = flatRows.fold<double>(
-      0.0,
-      (s, r) => s + r.closingValue,
-    );
+            final sumInward = flatRows.fold<int>(0, (s, r) => s + r.inwardUnits);
+            final sumOutward = flatRows.fold<int>(
+              0,
+              (s, r) => s + r.outwardUnits,
+            );
+            final sumClosingUnits = flatRows.fold<int>(
+              0,
+              (s, r) => s + (r.stock > 0 ? r.stock.toInt() : 0),
+            );
+            final sumClosingValue = flatRows.fold<double>(
+              0.0,
+              (s, r) => s + r.closingValue,
+            );
 
-    final customIds = OrderCatalogService.customProducts
-        .map((c) => c.id)
-        .toSet();
-    int priorityFor(dynamic row) {
-      if (row.inwardUnits > 0 || row.outwardUnits > 0) return 0;
-      final hasVariantBatch = (row.product as CatalogProduct)
-          .batchesForVariant((row.variant as ProductPackVariant?)?.label)
-          .isNotEmpty;
-      if (hasVariantBatch ||
-          customIds.contains(row.product.id) ||
-          !OrderCatalogService.isBuiltInProduct(row.product.id)) {
-        return 1;
-      }
-      if (row.stock > 0) return 2;
-      return 3;
-    }
+            final customIds = OrderCatalogService.customProducts
+                .map((c) => c.id)
+                .toSet();
+            int priorityFor(
+              ({
+                CatalogProduct product,
+                ProductPackVariant? variant,
+                double stock,
+                int bookedUnits,
+                double pRate,
+                double sRate,
+                double mrp,
+                double gst,
+                int inwardUnits,
+                int outwardUnits,
+                double closingValue,
+              })
+              row,
+            ) {
+              if (row.inwardUnits > 0 || row.outwardUnits > 0) return 0;
+              final hasVariantBatch = row.product
+                  .batchesForVariant(row.variant?.label)
+                  .isNotEmpty;
+              if (hasVariantBatch ||
+                  customIds.contains(row.product.id) ||
+                  !OrderCatalogService.isBuiltInProduct(row.product.id)) {
+                return 1;
+              }
+              if (row.stock > 0) return 2;
+              return 3;
+            }
 
-    flatRows.sort((a, b) {
-      if (_stockQuery.trim().isNotEmpty) {
-        final searchRankCompare = (searchRankByProductId[a.product.id] ?? 0)
-            .compareTo(searchRankByProductId[b.product.id] ?? 0);
-        if (searchRankCompare != 0) return searchRankCompare;
-      }
-      final pa = priorityFor(a);
-      final pb = priorityFor(b);
-      if (pa != pb) return pa.compareTo(pb);
-      return a.product
-          .tallyDisplayName(a.variant)
-          .toLowerCase()
-          .compareTo(b.product.tallyDisplayName(b.variant).toLowerCase());
-    });
+            flatRows.sort((a, b) {
+              if (_stockQuery.trim().isNotEmpty) {
+                final searchRankCompare =
+                    (searchRankByProductId[a.product.id] ?? 0).compareTo(
+                      searchRankByProductId[b.product.id] ?? 0,
+                    );
+                if (searchRankCompare != 0) return searchRankCompare;
+              }
+              final pa = priorityFor(a);
+              final pb = priorityFor(b);
+              if (pa != pb) return pa.compareTo(pb);
+              return a.product
+                  .tallyDisplayName(a.variant)
+                  .toLowerCase()
+                  .compareTo(
+                    b.product.tallyDisplayName(b.variant).toLowerCase(),
+                  );
+            });
 
+            final computed = (
+              rows: flatRows,
+              sumInward: sumInward,
+              sumOutward: sumOutward,
+              sumClosingUnits: sumClosingUnits,
+              sumClosingValue: sumClosingValue,
+            );
+            _cachedStockSummaryKey = stockSummaryCacheKey;
+            _cachedStockSummaryData = computed;
+            return computed;
+          }();
+
+    final flatRows = cachedStockData.rows;
+    final sumInward = cachedStockData.sumInward;
+    final sumOutward = cachedStockData.sumOutward;
+    final sumClosingUnits = cachedStockData.sumClosingUnits;
+    final sumClosingValue = cachedStockData.sumClosingValue;
     final displayRows = flatRows;
 
     return Padding(
@@ -5819,7 +6095,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 key: const ValueKey('stock_view_schemes_chip'),
                 avatar: const Icon(Icons.card_giftcard_rounded, size: 15),
                 label: const Text(
-                  'Schemes & Combos',
+                  'Design Scheme',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
                 selected: _stockMasterView == _StockMasterView.schemes,
@@ -7230,8 +7506,17 @@ class _SalesInlineMenuChooserState extends State<_SalesInlineMenuChooser> {
 }
 
 class _KeepAliveTabSlot extends StatefulWidget {
-  final Widget child;
-  const _KeepAliveTabSlot({required this.child});
+  final Widget? child;
+  final WidgetBuilder? builder;
+  final TabController? tabController;
+  final int? tabIndex;
+
+  const _KeepAliveTabSlot({
+    this.child,
+    this.builder,
+    this.tabController,
+    this.tabIndex,
+  }) : assert(child != null || builder != null);
 
   @override
   State<_KeepAliveTabSlot> createState() => _KeepAliveTabSlotState();
@@ -7239,13 +7524,54 @@ class _KeepAliveTabSlot extends StatefulWidget {
 
 class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
     with AutomaticKeepAliveClientMixin {
+  Widget? _lastBuiltChild;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
+  void initState() {
+    super.initState();
+    widget.tabController?.addListener(_onTabChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _KeepAliveTabSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabController != widget.tabController) {
+      oldWidget.tabController?.removeListener(_onTabChanged);
+      widget.tabController?.addListener(_onTabChanged);
+    }
+  }
+
+  void _onTabChanged() {
+    if (!mounted) return;
+    if (widget.tabIndex != null &&
+        widget.tabController?.index == widget.tabIndex) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.tabController?.removeListener(_onTabChanged);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     super.build(context);
-    return widget.child;
+    if (widget.builder != null) {
+      final isActive =
+          widget.tabController == null ||
+          widget.tabIndex == null ||
+          widget.tabController!.index == widget.tabIndex;
+      if (isActive || _lastBuiltChild == null) {
+        _lastBuiltChild = widget.builder!(context);
+      }
+      return _lastBuiltChild!;
+    }
+    return widget.child!;
   }
 }
 
@@ -7401,7 +7727,10 @@ class _ItemWiseSaleRow {
         );
       }
     }
-    return 0.0;
+    return OrderCatalogService.getLegacyOrderStock(
+      productId,
+      variantLabel: variantLabel,
+    );
   }
 
   String get currentStockLabel {

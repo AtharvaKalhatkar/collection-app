@@ -302,20 +302,24 @@ Thank you!
 
     tearDown(() => SmsGatewayService.instance.resetForTest());
 
-    test('builds single-part <=160 char ASCII SMS receipts cleanly', () {
+    test('builds complete ASCII receipt SMS with full firm name, bill number, date, and balance without truncating', () {
       final msg = SmsGatewayService.buildCompactReceiptSms(
         firmName: 'Purva Enterprises',
         customerName:
             'Shri Mahalaxmi Super Market and General Kirana Stores Pvt Ltd',
-        billNo: 'PE-2026-9910',
+        billNo: '#PE-2026-9910',
+        billTotal: 1670.5,
         amountCollected: 1250.5,
         balanceRemaining: 420.0,
         modeLabel: 'UPI',
+        collectionDate: DateTime(2026, 12, 24),
+        salesmanName: 'Akash',
       );
-      expect(msg.length, lessThanOrEqualTo(160));
-      expect(msg, startsWith('Purva: Recd Rs.1250.50 (UPI) Bill#PE-2026-9910.'));
-      expect(msg, contains('Due Rs.420.'));
-      expect(msg, endsWith('Thanks!'));
+      expect(msg, startsWith('Payment Receipt - Purva Enterprises:'));
+      expect(msg, contains('Dear Shri Mahalaxmi Super Market and General Kirana Stores Pvt Ltd'));
+      expect(msg, contains('Payment of Rs.1250.50 (UPI) received against Bill No: PE-2026-9910 (Bill Amt: Rs.1670.50) on 24-Dec-26.'));
+      expect(msg, contains('Balance Due: Rs.420.'));
+      expect(msg, contains('Collected by: Akash.'));
     });
 
     test('groups remote synced split-payment legs into 1 SMS, skips old bills, and enforces dailyCap', () async {
@@ -392,9 +396,11 @@ Thank you!
 
       expect(sentMessages.length, equals(1));
       expect(sentMessages.first.phone, equals('+918390768833'));
-      expect(sentMessages.first.body, contains('Recd Rs.300'));
+      expect(sentMessages.first.body, contains('Purva Enterprises'));
+      expect(sentMessages.first.body, contains('Rs.300'));
       expect(sentMessages.first.body, contains('Cash 200+UPI 100'));
-      expect(sentMessages.first.body, contains('Due Rs.200'));
+      expect(sentMessages.first.body, contains('Bill No: P-101'));
+      expect(sentMessages.first.body, contains('Balance Due: Rs.200'));
       expect(await SmsGatewayService.instance.getTodaySentCount(), equals(1));
 
       // Re-processing same legs does NOT duplicate SMS
@@ -443,6 +449,7 @@ Thank you!
       await tester.pumpAndSettle();
 
       expect(find.text('Office Mobile Auto-SMS (Free)'), findsOneWidget);
+      expect(find.textContaining('Bill No: PE-2612-001'), findsOneWidget);
 
       await tester.ensureVisible(
         find.byKey(const ValueKey('sms_gateway_enable_switch')),

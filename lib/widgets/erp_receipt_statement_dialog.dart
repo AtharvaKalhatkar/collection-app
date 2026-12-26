@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'billing_type_dropdown.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -49,6 +50,7 @@ class ErpReceiptStatementDialog extends StatefulWidget {
 }
 
 class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
+  BillingType? _billingType;
   static const List<String> _firmOptions = [
     OrderCatalogService.purva,
     OrderCatalogService.manas,
@@ -196,53 +198,24 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
   }
 
   List<CollectionModel> _filteredRecords(CollectionProvider provider) {
-    final q = _searchQuery.trim().toLowerCase();
-    final startBound = DateTime(
-      _effectiveStart.year,
-      _effectiveStart.month,
-      _effectiveStart.day,
-    );
-    final endBound = DateTime(
-      _effectiveEnd.year,
-      _effectiveEnd.month,
-      _effectiveEnd.day,
-      23,
-      59,
-      59,
-      999,
-    );
+    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
 
-    final list = provider.collections.where((c) {
+    final list = provider.collections.forBusiness(_selectedFirm)
+        .map((c) => c.forBillingType(_billingType)).whereType<CollectionModel>().where((c) {
       if (_selectedFirm != 'ALL' && c.businessName != _selectedFirm) {
         return false;
       }
       if (!_allDates) {
-        if (c.collectedAt.isBefore(startBound) ||
-            c.collectedAt.isAfter(endBound)) {
+        if (!c.isCollectedInDateRange(_effectiveStart, _effectiveEnd)) {
           return false;
         }
       }
       if (_selectedMode != null && c.paymentMode != _selectedMode) {
         return false;
       }
-      if (q.isNotEmpty) {
-        final shopEn = provider.formatBillingDisplay(c.shopName);
-        final routeEn = provider.formatBillingDisplay(c.routeName);
-        final matchShop =
-            MarathiSearchHelper.matches(c.shopName, q) ||
-            MarathiSearchHelper.matches(shopEn, q);
-        final matchBill = c.billNumber.toLowerCase().contains(q);
-        final matchRoute =
-            MarathiSearchHelper.matches(c.routeName, q) ||
-            MarathiSearchHelper.matches(routeEn, q);
-        final matchRef =
-            (c.referenceNumber ?? '').toLowerCase().contains(q) ||
-            (c.chequeNumber ?? '').toLowerCase().contains(q) ||
-            (c.bankName ?? '').toLowerCase().contains(q);
-        if (!matchShop && !matchBill && !matchRoute && !matchRef) {
-          return false;
-        }
-      }
+      if (!search.matchesFields([c.shopName, c.routeName, c.billNumber,
+          c.referenceNumber ?? '', c.chequeNumber ?? '', c.bankName ?? '',
+          provider.englishNameOverrideFor(c.shopName)])) return false;
       return true;
     }).toList();
 
@@ -349,6 +322,7 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => StatementScreen(
+                              initialBillingType: _billingType,
                               initialBusiness: _selectedFirm == 'ALL'
                                   ? null
                                   : _selectedFirm,
@@ -393,6 +367,11 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         // Step 1: Purva / Manas / All keyboard selector
+                        SizedBox(width: 170, child: BillingTypeDropdown(
+                          key: const ValueKey('erp_statement_billing_type'),
+                          value: _billingType, allowAll: true,
+                          onChanged: (type) => setState(() => _billingType = type),
+                        )),
                         Focus(
                           focusNode: _firmFocus,
                           onKeyEvent: (_, event) {
@@ -963,7 +942,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                   c.shopId,
                                   c.billNumber,
                                 );
-                                final due = summary != null
+                                final due = c.hasBillAllocations
+                                    ? provider.calculateTotalBalanceDue([c])
+                                    : summary != null
                                     ? summary.balanceDue
                                     : (c.balanceRemaining ?? 0.0);
                                 final firmTag =
@@ -1005,7 +986,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                         SizedBox(
                                           width: 115,
                                           child: Text(
-                                            '#${c.billNumber}',
+                                            c.hasBillAllocations
+                                                ? '${c.billAllocations.length} bills • ${c.billNumber}'
+                                                : '#${c.billNumber}',
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 12,

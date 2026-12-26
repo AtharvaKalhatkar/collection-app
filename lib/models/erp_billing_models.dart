@@ -1,5 +1,6 @@
 import 'dart:convert';
-import '../data/tally_stock_names_data.dart';
+import 'billing_type.dart';
+export 'billing_type.dart';
 import '../services/order_catalog_service.dart';
 import 'order_model.dart';
 
@@ -242,7 +243,7 @@ class ErpBillLineItem {
     String packing = '',
     double mrp = 0.0,
     int unitsPerCase = 0,
-  }) => formatOfficialTallyStockItemName(
+  }) => OrderCatalogService.formatLineItemName(
     productId: productId,
     productName: productName,
     variantLabel: variantLabel,
@@ -550,6 +551,8 @@ class PurchaseBillModel {
 
 /// GST Sales Bill created directly or by converting a field Sales Order.
 class SalesBillModel {
+  final BillingType billingType;
+  final String buyerGstin;
   final String id;
   final String billNumber;
   final String firm;
@@ -576,6 +579,8 @@ class SalesBillModel {
   final DateTime createdAt;
 
   SalesBillModel({
+    this.billingType = BillingType.withGst,
+    this.buyerGstin = '',
     required this.id,
     required this.billNumber,
     required this.firm,
@@ -607,6 +612,8 @@ class SalesBillModel {
   int get totalLooseUnits => items.fold(0, (s, i) => s + i.units);
 
   SalesBillModel copyWith({
+    BillingType? billingType,
+    String? buyerGstin,
     String? id,
     String? billNumber,
     String? firm,
@@ -632,6 +639,8 @@ class SalesBillModel {
     String? createdBy,
     DateTime? createdAt,
   }) => SalesBillModel(
+    billingType: billingType ?? this.billingType,
+    buyerGstin: buyerGstin ?? this.buyerGstin,
     id: id ?? this.id,
     billNumber: billNumber ?? this.billNumber,
     firm: firm ?? this.firm,
@@ -668,6 +677,8 @@ class SalesBillModel {
     'routeName': routeName,
     'shopId': shopId,
     'shopName': shopName,
+    'billingType': billingType.name,
+    'buyerGstin': buyerGstin,
     'shopMobile': shopMobile,
     'shopAddress': shopAddress,
     'salesmanName': salesmanName,
@@ -686,6 +697,8 @@ class SalesBillModel {
   };
 
   factory SalesBillModel.fromJson(Map<String, dynamic> json) => SalesBillModel(
+    billingType: BillingType.fromJson(json['billingType']),
+    buyerGstin: json['buyerGstin'] as String? ?? '',
     id: json['id'] as String,
     billNumber: json['billNumber'] as String? ?? '',
     firm: json['firm'] as String? ?? 'Purva Enterprises',

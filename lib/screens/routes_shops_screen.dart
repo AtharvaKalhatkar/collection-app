@@ -22,6 +22,7 @@ import '../utils/marathi_search_helper.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/collection_outlet_map_card.dart';
+import '../widgets/store_photo_thumbnail.dart';
 import '../providers/auth_provider.dart';
 
 class RoutesShopsScreen extends StatefulWidget {
@@ -1976,35 +1977,49 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Container(
+                                    StorePhotoThumbnail(
+                                      photoSource: shop.storePhoto,
                                       width: 38,
                                       height: 38,
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.primary.withValues(
-                                          alpha: 0.08,
-                                        ),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: AppTheme.border,
-                                        ),
+                                      viewerTitle: provider.formatOutletDisplay(
+                                        shop.name,
                                       ),
-                                      child: Center(
-                                        child: Text(
-                                          provider
-                                                  .formatOutletDisplay(
-                                                    shop.name,
-                                                  )
-                                                  .isNotEmpty
-                                              ? provider
+                                      viewerSubtitle:
+                                          shop.address.trim().isNotEmpty
+                                          ? shop.address.trim()
+                                          : null,
+                                      fallback: Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primary.withValues(
+                                            alpha: 0.08,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
+                                            color: AppTheme.border,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            provider
                                                     .formatOutletDisplay(
                                                       shop.name,
-                                                    )[0]
-                                                    .toUpperCase()
-                                              : 'S',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                            color: AppTheme.primary,
+                                                    )
+                                                    .isNotEmpty
+                                                ? provider
+                                                      .formatOutletDisplay(
+                                                        shop.name,
+                                                      )[0]
+                                                      .toUpperCase()
+                                                : 'S',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 16,
+                                              color: AppTheme.primary,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -2325,7 +2340,20 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                       padding: EdgeInsets.zero,
                                       tooltip: 'Options',
                                       onSelected: (val) async {
-                                        if (val == 'bank') {
+                                        if (val == 'photo' &&
+                                            shop.hasStorePhoto) {
+                                          StorePhotoThumbnail.openViewer(
+                                            context,
+                                            photoSource: shop.storePhoto!,
+                                            title: provider.formatOutletDisplay(
+                                              shop.name,
+                                            ),
+                                            subtitle:
+                                                shop.address.trim().isNotEmpty
+                                                ? shop.address.trim()
+                                                : null,
+                                          );
+                                        } else if (val == 'bank') {
                                           FirmDetailsHelper.showQuickShareModal(
                                             context,
                                             recipientMobile: shop.mobileNumber,
@@ -2351,6 +2379,21 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                         }
                                       },
                                       itemBuilder: (ctx) => [
+                                        if (shop.hasStorePhoto)
+                                          const PopupMenuItem(
+                                            value: 'photo',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.photo_outlined,
+                                                  size: 18,
+                                                  color: AppTheme.primary,
+                                                ),
+                                                SizedBox(width: 8),
+                                                Text('View Store Photo'),
+                                              ],
+                                            ),
+                                          ),
                                         const PopupMenuItem(
                                           value: 'bank',
                                           child: Row(

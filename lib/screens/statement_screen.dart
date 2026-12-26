@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../models/collection_model.dart';
+import '../widgets/billing_type_dropdown.dart';
 import '../models/user_model.dart';
 import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
@@ -19,6 +20,7 @@ import '../widgets/cash_counter_card.dart';
 import '../providers/auth_provider.dart';
 
 class StatementScreen extends StatefulWidget {
+  final BillingType? initialBillingType;
   final String? initialBusiness;
   final PaymentMode? initialMode;
   final String? initialRouteId;
@@ -28,6 +30,7 @@ class StatementScreen extends StatefulWidget {
 
   const StatementScreen({
     super.key,
+    this.initialBillingType,
     this.initialBusiness,
     this.initialMode,
     this.initialRouteId,
@@ -41,6 +44,7 @@ class StatementScreen extends StatefulWidget {
 }
 
 class _StatementScreenState extends State<StatementScreen> {
+  BillingType? _billingType;
   String? _selectedBusiness; // null means 'All'
   DateTime? _startDate;
   DateTime? _endDate;
@@ -56,6 +60,7 @@ class _StatementScreenState extends State<StatementScreen> {
   @override
   void initState() {
     super.initState();
+    _billingType = widget.initialBillingType;
     _selectedBusiness = widget.initialBusiness;
     _selectedMode = widget.initialMode;
     _selectedRouteId = widget.initialRouteId;
@@ -176,25 +181,11 @@ class _StatementScreenState extends State<StatementScreen> {
   }
 
   List<CollectionModel> _getFilteredCollections(CollectionProvider provider) {
-    return provider.collections.where((c) {
+    return provider.collections.forBusiness(_selectedBusiness)
+        .map((c) => c.forBillingType(_billingType)).whereType<CollectionModel>().where((c) {
       // 1. Date Range Filter
       if (_filterByDate && _startDate != null && _endDate != null) {
-        final startOfDay = DateTime(
-          _startDate!.year,
-          _startDate!.month,
-          _startDate!.day,
-        );
-        final endOfDay = DateTime(
-          _endDate!.year,
-          _endDate!.month,
-          _endDate!.day,
-          23,
-          59,
-          59,
-          999,
-        );
-        if (c.collectedAt.isBefore(startOfDay) ||
-            c.collectedAt.isAfter(endOfDay)) {
+        if (!c.isCollectedInDateRange(_startDate!, _endDate!)) {
           return false;
         }
       }
@@ -223,9 +214,9 @@ class _StatementScreenState extends State<StatementScreen> {
       if (_selectedCollectionStaff != null) {
         final target = _selectedCollectionStaff!.trim().toLowerCase();
         final rawStaff = c.salesmanName.trim().toLowerCase();
-        final plainStaff = UserModel.cleanPlainName(c.salesmanName)
-            .trim()
-            .toLowerCase();
+        final plainStaff = UserModel.cleanPlainName(
+          c.salesmanName,
+        ).trim().toLowerCase();
         if (rawStaff != target && plainStaff != target) {
           return false;
         }
@@ -537,7 +528,7 @@ class _StatementScreenState extends State<StatementScreen> {
                   ? DateFormat('yyyy-MM-dd').format(_startDate!)
                   : '${_startDate != null ? DateFormat('yyyy-MM-dd').format(_startDate!) : 'start'}_to_${_endDate != null ? DateFormat('yyyy-MM-dd').format(_endDate!) : 'end'}');
         final firmTag = _selectedBusiness?.replaceAll(' ', '_') ?? 'All_Firms';
-        final modeTag = _selectedMode?.name ?? 'All_Modes';
+        final modeTag = '${_selectedMode?.name ?? "All_Modes"}_${_billingType?.name ?? "All_Types"}';
         final routeTag = _selectedRouteId != null ? '_Route' : '';
         final fileName =
             'Collection_Statement_${firmTag}_${modeTag}_$dateStr$routeTag.xlsx';
@@ -624,7 +615,7 @@ class _StatementScreenState extends State<StatementScreen> {
       final totalDue = provider.calculateTotalBalanceDue(records);
 
       final firmTitle = _selectedBusiness ?? 'Purva Enterprises & Manas Sales';
-      final modeTitle = _selectedMode?.label ?? 'All Modes';
+      final modeTitle = '${_selectedMode?.label ?? "All Modes"} · ${_billingType?.label ?? "All billing types"}';
 
       doc.addPage(
         pw.MultiPage(
@@ -838,7 +829,11 @@ class _StatementScreenState extends State<StatementScreen> {
                   return [
                     '${idx + 1}',
                     c.shopName,
-                    c.businessName == 'Purva Enterprises' ? 'Purva' : 'Manas',
+                    c.businessName == 'Purva Enterprises'
+                        ? 'Purva'
+                        : c.businessName == 'Manas Sales'
+                        ? 'Manas'
+                        : 'Purva + Manas',
                     c.routeName,
                     c.billNumber,
                     c.paymentMode.label,
@@ -924,7 +919,7 @@ class _StatementScreenState extends State<StatementScreen> {
     final totalDue = provider.calculateTotalBalanceDue(records);
 
     final firmTitle = _selectedBusiness ?? 'Purva Enterprises & Manas Sales';
-    final modeTitle = _selectedMode?.label ?? 'All Modes';
+    final modeTitle = '${_selectedMode?.label ?? "All Modes"} · ${_billingType?.label ?? "All billing types"}';
 
     showDialog(
       context: context,
@@ -1144,7 +1139,11 @@ class _StatementScreenState extends State<StatementScreen> {
                                     ),
                                   ),
                                   Text(
-                                    '${c.businessName == 'Purva Enterprises' ? 'Purva' : 'Manas'} • ${c.routeName}',
+                                    '${c.businessName == 'Purva Enterprises'
+                                        ? 'Purva'
+                                        : c.businessName == 'Manas Sales'
+                                        ? 'Manas'
+                                        : 'Purva + Manas'} • ${c.routeName}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 11),
@@ -1327,1010 +1326,1073 @@ class _StatementScreenState extends State<StatementScreen> {
       body: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
+          SliverToBoxAdapter(child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: BillingTypeDropdown(key: const ValueKey('statement_billing_type'),
+              value: _billingType, allowAll: true,
+              onChanged: (type) => setState(() => _billingType = type)),
+          )),
           SliverToBoxAdapter(
             child: Column(
               children: [
                 // Compact Professional Filter Bar
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                bottom: BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // 1. FIRM SELECTOR (Purva / Manas / All)
                 Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(
+                      bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // All Firms
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _selectedBusiness = null),
-                          borderRadius: BorderRadius.circular(7),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _selectedBusiness == null
-                                  ? AppTheme.primary
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'ALL FIRMS',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: _selectedBusiness == null
-                                      ? Colors.white
-                                      : const Color(0xFF475569),
-                                ),
-                              ),
-                            ),
-                          ),
+                      // 1. FIRM SELECTOR (Purva / Manas / All)
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-
-                      // Purva Enterprises
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(
-                            () => _selectedBusiness = 'Purva Enterprises',
-                          ),
-                          borderRadius: BorderRadius.circular(7),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            decoration: BoxDecoration(
-                              color: isPurva
-                                  ? AppTheme.purvaPrimary
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'PURVA',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: isPurva
-                                      ? Colors.white
-                                      : AppTheme.purvaText,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-
-                      // Manas Sales
-                      Expanded(
-                        child: InkWell(
-                          onTap: () =>
-                              setState(() => _selectedBusiness = 'Manas Sales'),
-                          borderRadius: BorderRadius.circular(7),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            decoration: BoxDecoration(
-                              color: isManas
-                                  ? AppTheme.manasPrimary
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'MANAS',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: isManas
-                                      ? Colors.white
-                                      : AppTheme.manasText,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                // 2. DATE RANGE & STAFF / MODE ROW
-                Row(
-                  children: [
-                    // Date Range Selector
-                    Expanded(
-                      flex: 5,
-                      child: InkWell(
-                        onTap: _pickDateRange,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          decoration: BoxDecoration(
-                            color: _filterByDate
-                                ? AppTheme.primary.withValues(alpha: 0.06)
-                                : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _filterByDate
-                                  ? AppTheme.primary
-                                  : const Color(0xFFCBD5E1),
-                              width: _filterByDate ? 1.2 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.date_range_outlined,
-                                size: 15,
-                                color: _filterByDate
-                                    ? AppTheme.primary
-                                    : Colors.blueGrey,
-                              ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  _getDateRangeDisplay(),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11.5,
-                                    color: _filterByDate
-                                        ? AppTheme.primary
-                                        : const Color(0xFF1E293B),
+                        child: Row(
+                          children: [
+                            // All Firms
+                            Expanded(
+                              child: InkWell(
+                                onTap: () =>
+                                    setState(() => _selectedBusiness = null),
+                                borderRadius: BorderRadius.circular(7),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
                                   ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (_filterByDate)
-                                InkWell(
-                                  onTap: () =>
-                                      setState(() => _filterByDate = false),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(2.0),
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 14,
-                                      color: Colors.blueGrey,
+                                  decoration: BoxDecoration(
+                                    color: _selectedBusiness == null
+                                        ? AppTheme.primary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      'ALL FIRMS',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: _selectedBusiness == null
+                                            ? Colors.white
+                                            : const Color(0xFF475569),
+                                      ),
                                     ),
                                   ),
-                                )
-                              else
-                                const Icon(
-                                  Icons.arrow_drop_down,
-                                  size: 18,
-                                  color: Colors.blueGrey,
                                 ),
-                            ],
-                          ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+
+                            // Purva Enterprises
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _selectedBusiness = 'Purva Enterprises',
+                                ),
+                                borderRadius: BorderRadius.circular(7),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isPurva
+                                        ? AppTheme.purvaPrimary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      'PURVA',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isPurva
+                                            ? Colors.white
+                                            : AppTheme.purvaText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+
+                            // Manas Sales
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _selectedBusiness = 'Manas Sales',
+                                ),
+                                borderRadius: BorderRadius.circular(7),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isManas
+                                        ? AppTheme.manasPrimary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      'MANAS',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isManas
+                                            ? Colors.white
+                                            : AppTheme.manasText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(height: 8),
 
-                    // Staff Filter (Super Admin) or Mode Filter
-                    if (isSuperAdmin)
-                      Expanded(
-                        flex: 5,
-                        child: Container(
-                          key: const ValueKey('statement_staff_filter'),
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          decoration: BoxDecoration(
-                            color: _selectedCollectionStaff != null
-                                ? AppTheme.primary.withValues(alpha: 0.06)
-                                : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _selectedCollectionStaff != null
-                                  ? AppTheme.primary
-                                  : const Color(0xFFCBD5E1),
-                              width: _selectedCollectionStaff != null ? 1.2 : 1.0,
+                      // 2. DATE RANGE & STAFF / MODE ROW
+                      Row(
+                        children: [
+                          // Date Range Selector
+                          Expanded(
+                            flex: 5,
+                            child: InkWell(
+                              onTap: _pickDateRange,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _filterByDate
+                                      ? AppTheme.primary.withValues(alpha: 0.06)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _filterByDate
+                                        ? AppTheme.primary
+                                        : const Color(0xFFCBD5E1),
+                                    width: _filterByDate ? 1.2 : 1.0,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.date_range_outlined,
+                                      size: 15,
+                                      color: _filterByDate
+                                          ? AppTheme.primary
+                                          : Colors.blueGrey,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Expanded(
+                                      child: Text(
+                                        _getDateRangeDisplay(),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 11.5,
+                                          color: _filterByDate
+                                              ? AppTheme.primary
+                                              : const Color(0xFF1E293B),
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (_filterByDate)
+                                      InkWell(
+                                        onTap: () => setState(
+                                          () => _filterByDate = false,
+                                        ),
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(2.0),
+                                          child: Icon(
+                                            Icons.close,
+                                            size: 14,
+                                            color: Colors.blueGrey,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      const Icon(
+                                        Icons.arrow_drop_down,
+                                        size: 18,
+                                        color: Colors.blueGrey,
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String?>(
-                              key: const ValueKey('statement_staff_dropdown'),
-                              isExpanded: true,
-                              isDense: true,
-                              value:
-                                  collectionStaffNames.contains(
-                                    _selectedCollectionStaff,
-                                  )
-                                  ? _selectedCollectionStaff
-                                  : null,
-                              hint: const Row(
-                                children: [
-                                  Icon(
-                                    Icons.person_outline,
-                                    size: 14,
-                                    color: AppTheme.primary,
+                          const SizedBox(width: 8),
+
+                          // Staff Filter (Super Admin) or Mode Filter
+                          if (isSuperAdmin)
+                            Expanded(
+                              flex: 5,
+                              child: Container(
+                                key: const ValueKey('statement_staff_filter'),
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _selectedCollectionStaff != null
+                                      ? AppTheme.primary.withValues(alpha: 0.06)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _selectedCollectionStaff != null
+                                        ? AppTheme.primary
+                                        : const Color(0xFFCBD5E1),
+                                    width: _selectedCollectionStaff != null
+                                        ? 1.2
+                                        : 1.0,
                                   ),
-                                  SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      'All Collection',
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String?>(
+                                    key: const ValueKey(
+                                      'statement_staff_dropdown',
+                                    ),
+                                    isExpanded: true,
+                                    isDense: true,
+                                    value:
+                                        collectionStaffNames.contains(
+                                          _selectedCollectionStaff,
+                                        )
+                                        ? _selectedCollectionStaff
+                                        : null,
+                                    hint: const Row(
+                                      children: [
+                                        Icon(
+                                          Icons.person_outline,
+                                          size: 14,
+                                          color: AppTheme.primary,
+                                        ),
+                                        SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            'All Collection',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem<String?>(
+                                        value: null,
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.groups_2_outlined,
+                                              size: 14,
+                                              color: AppTheme.primary,
+                                            ),
+                                            SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                'All Collection',
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      ...collectionStaffNames.map(
+                                        (name) => DropdownMenuItem<String?>(
+                                          value: name,
+                                          child: Text(
+                                            name,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (value) => setState(
+                                      () => _selectedCollectionStaff = value,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Expanded(
+                              flex: 5,
+                              child: Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _selectedMode != null
+                                        ? AppTheme.primary
+                                        : const Color(0xFFCBD5E1),
+                                    width: _selectedMode != null ? 1.2 : 1.0,
+                                  ),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<PaymentMode?>(
+                                    isExpanded: true,
+                                    isDense: true,
+                                    value: _selectedMode,
+                                    hint: const Text(
+                                      'All Modes',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem<PaymentMode?>(
+                                        value: null,
+                                        child: Text(
+                                          'All Modes',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      ...PaymentMode.values.map((mode) {
+                                        return DropdownMenuItem<PaymentMode?>(
+                                          value: mode,
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                mode.icon,
+                                                size: 14,
+                                                color: _getModeColor(mode),
+                                              ),
+                                              const SizedBox(width: 5),
+                                              Flexible(
+                                                child: Text(
+                                                  mode.label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }),
+                                    ],
+                                    onChanged: (val) =>
+                                        setState(() => _selectedMode = val),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+
+                      // 3. MODE (for Super Admin) + ROUTE + OUTLET ROW
+                      Row(
+                        children: [
+                          if (isSuperAdmin) ...[
+                            Expanded(
+                              flex: 4,
+                              child: Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _selectedMode != null
+                                        ? AppTheme.primary
+                                        : const Color(0xFFCBD5E1),
+                                    width: _selectedMode != null ? 1.2 : 1.0,
+                                  ),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<PaymentMode?>(
+                                    isExpanded: true,
+                                    isDense: true,
+                                    value: _selectedMode,
+                                    hint: const Text(
+                                      'All Modes',
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.groups_2_outlined,
-                                        size: 14,
-                                        color: AppTheme.primary,
-                                      ),
-                                      SizedBox(width: 5),
-                                      Flexible(
+                                    items: [
+                                      const DropdownMenuItem<PaymentMode?>(
+                                        value: null,
                                         child: Text(
-                                          'All Collection',
+                                          'All Modes',
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      ...PaymentMode.values.map((mode) {
+                                        return DropdownMenuItem<PaymentMode?>(
+                                          value: mode,
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                mode.icon,
+                                                size: 14,
+                                                color: _getModeColor(mode),
+                                              ),
+                                              const SizedBox(width: 5),
+                                              Flexible(
+                                                child: Text(
+                                                  mode.label,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }),
+                                    ],
+                                    onChanged: (val) =>
+                                        setState(() => _selectedMode = val),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+
+                          // Route Filter Dropdown
+                          Expanded(
+                            flex: 5,
+                            child: Container(
+                              height: 36,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: _selectedRouteId != null
+                                      ? AppTheme.primary
+                                      : const Color(0xFFCBD5E1),
+                                  width: _selectedRouteId != null ? 1.2 : 1.0,
+                                ),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String?>(
+                                  isExpanded: true,
+                                  isDense: true,
+                                  value:
+                                      provider.routes.any(
+                                        (r) => r.id == _selectedRouteId,
+                                      )
+                                      ? _selectedRouteId
+                                      : null,
+                                  hint: const Row(
+                                    children: [
+                                      Icon(
+                                        Icons.alt_route,
+                                        size: 14,
+                                        color: Colors.blueGrey,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          'All Routes',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                                ...collectionStaffNames.map(
-                                  (name) => DropdownMenuItem<String?>(
-                                    value: name,
-                                    child: Text(
-                                      name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              onChanged: (value) => setState(
-                                () => _selectedCollectionStaff = value,
-                              ),
-                            ),
-                          ),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        flex: 5,
-                        child: Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _selectedMode != null
-                                  ? AppTheme.primary
-                                  : const Color(0xFFCBD5E1),
-                              width: _selectedMode != null ? 1.2 : 1.0,
-                            ),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<PaymentMode?>(
-                              isExpanded: true,
-                              isDense: true,
-                              value: _selectedMode,
-                              hint: const Text(
-                                'All Modes',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              items: [
-                                const DropdownMenuItem<PaymentMode?>(
-                                  value: null,
-                                  child: Text(
-                                    'All Modes',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                ...PaymentMode.values.map((mode) {
-                                  return DropdownMenuItem<PaymentMode?>(
-                                    value: mode,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          mode.icon,
-                                          size: 14,
-                                          color: _getModeColor(mode),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Flexible(
-                                          child: Text(
-                                            mode.label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
+                                  items: [
+                                    const DropdownMenuItem<String?>(
+                                      value: null,
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.alt_route,
+                                            size: 14,
+                                            color: Colors.blueGrey,
+                                          ),
+                                          SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              'All Routes',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.bold,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }),
-                              ],
-                              onChanged: (val) =>
-                                  setState(() => _selectedMode = val),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 3. MODE (for Super Admin) + ROUTE + OUTLET ROW
-                Row(
-                  children: [
-                    if (isSuperAdmin) ...[
-                      Expanded(
-                        flex: 4,
-                        child: Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _selectedMode != null
-                                  ? AppTheme.primary
-                                  : const Color(0xFFCBD5E1),
-                              width: _selectedMode != null ? 1.2 : 1.0,
-                            ),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<PaymentMode?>(
-                              isExpanded: true,
-                              isDense: true,
-                              value: _selectedMode,
-                              hint: const Text(
-                                'All Modes',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              items: [
-                                const DropdownMenuItem<PaymentMode?>(
-                                  value: null,
-                                  child: Text(
-                                    'All Modes',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                ...PaymentMode.values.map((mode) {
-                                  return DropdownMenuItem<PaymentMode?>(
-                                    value: mode,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          mode.icon,
-                                          size: 14,
-                                          color: _getModeColor(mode),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Flexible(
-                                          child: Text(
-                                            mode.label,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }),
-                              ],
-                              onChanged: (val) =>
-                                  setState(() => _selectedMode = val),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-
-                    // Route Filter Dropdown
-                    Expanded(
-                      flex: 5,
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _selectedRouteId != null
-                                ? AppTheme.primary
-                                : const Color(0xFFCBD5E1),
-                            width: _selectedRouteId != null ? 1.2 : 1.0,
-                          ),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String?>(
-                            isExpanded: true,
-                            isDense: true,
-                            value:
-                                provider.routes.any(
-                                  (r) => r.id == _selectedRouteId,
-                                )
-                                ? _selectedRouteId
-                                : null,
-                            hint: const Row(
-                              children: [
-                                Icon(
-                                  Icons.alt_route,
-                                  size: 14,
-                                  color: Colors.blueGrey,
-                                ),
-                                SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    'All Routes',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                value: null,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.alt_route,
-                                      size: 14,
-                                      color: Colors.blueGrey,
-                                    ),
-                                    SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        'All Routes',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                        ],
                                       ),
                                     ),
+                                    ...provider.routes.map((r) {
+                                      return DropdownMenuItem<String?>(
+                                        value: r.id,
+                                        child: Text(
+                                          r.name,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      );
+                                    }),
                                   ],
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _selectedRouteId = val;
+                                      if (_selectedShopId != null &&
+                                          val != null) {
+                                        final shopsInRoute = provider
+                                            .getShopsForRoute(val);
+                                        if (!shopsInRoute.any(
+                                          (s) => s.id == _selectedShopId,
+                                        )) {
+                                          _selectedShopId = null;
+                                        }
+                                      }
+                                    });
+                                  },
                                 ),
                               ),
-                              ...provider.routes.map((r) {
-                                return DropdownMenuItem<String?>(
-                                  value: r.id,
-                                  child: Text(
-                                    r.name,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+
+                          // Outlet Filter Dropdown
+                          Expanded(
+                            flex: 5,
+                            child: Builder(
+                              builder: (context) {
+                                final availableShops =
+                                    _selectedRouteId != null &&
+                                        _selectedRouteId!.isNotEmpty
+                                    ? provider.getShopsForRoute(
+                                        _selectedRouteId!,
+                                      )
+                                    : provider.shops;
+
+                                final effectiveShopId =
+                                    availableShops.any(
+                                      (s) => s.id == _selectedShopId,
+                                    )
+                                    ? _selectedShopId
+                                    : null;
+
+                                return Container(
+                                  height: 36,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: effectiveShopId != null
+                                          ? AppTheme.primary
+                                          : const Color(0xFFCBD5E1),
+                                      width: effectiveShopId != null
+                                          ? 1.2
+                                          : 1.0,
                                     ),
-                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String?>(
+                                      isExpanded: true,
+                                      isDense: true,
+                                      value: effectiveShopId,
+                                      hint: const Row(
+                                        children: [
+                                          Icon(
+                                            Icons.storefront_outlined,
+                                            size: 14,
+                                            color: Colors.blueGrey,
+                                          ),
+                                          SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              'All Outlets',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem<String?>(
+                                          value: null,
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.storefront_outlined,
+                                                size: 14,
+                                                color: Colors.blueGrey,
+                                              ),
+                                              SizedBox(width: 4),
+                                              Flexible(
+                                                child: Text(
+                                                  'All Outlets',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        ...availableShops.map((s) {
+                                          return DropdownMenuItem<String?>(
+                                            value: s.id,
+                                            child: Text(
+                                              s.name,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          );
+                                        }),
+                                      ],
+                                      onChanged: (val) =>
+                                          setState(() => _selectedShopId = val),
+                                    ),
                                   ),
                                 );
-                              }),
-                            ],
-                            onChanged: (val) {
-                              setState(() {
-                                _selectedRouteId = val;
-                                if (_selectedShopId != null && val != null) {
-                                  final shopsInRoute = provider
-                                      .getShopsForRoute(val);
-                                  if (!shopsInRoute.any(
-                                    (s) => s.id == _selectedShopId,
-                                  )) {
-                                    _selectedShopId = null;
-                                  }
-                                }
-                              });
-                            },
+                              },
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 6),
+                      const SizedBox(height: 6),
 
-                    // Outlet Filter Dropdown
-                    Expanded(
-                      flex: 5,
-                      child: Builder(
-                        builder: (context) {
-                          final availableShops =
-                              _selectedRouteId != null &&
-                                  _selectedRouteId!.isNotEmpty
-                              ? provider.getShopsForRoute(_selectedRouteId!)
-                              : provider.shops;
-
-                          final effectiveShopId =
-                              availableShops.any((s) => s.id == _selectedShopId)
-                              ? _selectedShopId
-                              : null;
-
-                          return Container(
-                            height: 36,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: effectiveShopId != null
-                                    ? AppTheme.primary
-                                    : const Color(0xFFCBD5E1),
-                                width: effectiveShopId != null ? 1.2 : 1.0,
+                      // 4. SEARCH BAR & RESET FILTERS BUTTON
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 36,
+                              child: TextField(
+                                controller: _searchController,
+                                style: const TextStyle(fontSize: 12),
+                                decoration: InputDecoration(
+                                  hintText:
+                                      'Search outlet, bill #, reference...',
+                                  hintStyle: const TextStyle(fontSize: 11.5),
+                                  prefixIcon: const Icon(
+                                    Icons.search,
+                                    size: 17,
+                                  ),
+                                  suffixIcon: _searchQuery.isNotEmpty
+                                      ? IconButton(
+                                          icon: const Icon(
+                                            Icons.clear,
+                                            size: 15,
+                                          ),
+                                          onPressed: () {
+                                            _searchController.clear();
+                                            setState(() => _searchQuery = '');
+                                          },
+                                        )
+                                      : null,
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFC),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                ),
+                                onChanged: (val) =>
+                                    setState(() => _searchQuery = val),
                               ),
                             ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String?>(
-                                isExpanded: true,
-                                isDense: true,
-                                value: effectiveShopId,
-                                hint: const Row(
-                                  children: [
-                                    Icon(
-                                      Icons.storefront_outlined,
-                                      size: 14,
-                                      color: Colors.blueGrey,
+                          ),
+                          if (_hasActiveFilters) ...[
+                            const SizedBox(width: 6),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                minimumSize: const Size(0, 36),
+                                foregroundColor: AppTheme.error,
+                                side: const BorderSide(
+                                  color: AppTheme.error,
+                                  width: 0.9,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: const Icon(Icons.filter_alt_off, size: 14),
+                              label: const Text(
+                                'Reset',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              onPressed: _resetFilters,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Professional Financial Summary Card
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.03),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 4,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _selectedMode != null
+                                      ? 'TOTAL ${_selectedMode!.label.toUpperCase()}'
+                                      : 'NET COLLECTED',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    CurrencyFormatter.format(totalCollected),
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w900,
+                                      color: _selectedMode != null
+                                          ? _getModeColor(_selectedMode!)
+                                          : const Color(0xFF0F172A),
                                     ),
-                                    SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        'All Outlets',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 6,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '${filteredRecords.length} Receipts • Billed: ${CurrencyFormatter.format(totalBilled)}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF1E3A8A),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  runSpacing: 2,
+                                  children: [
+                                    if (priorPaid > 0.50) ...[
+                                      Text(
+                                        'Earlier Paid: ${CurrencyFormatter.format(priorPaid)} • ',
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF475569),
                                         ),
+                                      ),
+                                    ],
+                                    Text(
+                                      totalBalance > 0.50
+                                          ? 'Due: ${CurrencyFormatter.format(totalBalance)}'
+                                          : 'Settled (₹0 Due)',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: totalBalance > 0.50
+                                            ? AppTheme.balanceDueColor
+                                            : const Color(0xFF15803D),
                                       ),
                                     ),
                                   ],
                                 ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.storefront_outlined,
-                                          size: 14,
-                                          color: Colors.blueGrey,
-                                        ),
-                                        SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            'All Outlets',
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  ...availableShops.map((s) {
-                                    return DropdownMenuItem<String?>(
-                                      value: s.id,
-                                      child: Text(
-                                        s.name,
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    );
-                                  }),
-                                ],
-                                onChanged: (val) =>
-                                    setState(() => _selectedShopId = val),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-
-                // 4. SEARCH BAR & RESET FILTERS BUTTON
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 36,
-                        child: TextField(
-                          controller: _searchController,
-                          style: const TextStyle(fontSize: 12),
-                          decoration: InputDecoration(
-                            hintText: 'Search outlet, bill #, reference...',
-                            hintStyle: const TextStyle(fontSize: 11.5),
-                            prefixIcon: const Icon(Icons.search, size: 17),
-                            suffixIcon: _searchQuery.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear, size: 15),
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      setState(() => _searchQuery = '');
-                                    },
-                                  )
-                                : null,
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFCBD5E1),
-                              ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFCBD5E1),
-                              ),
-                            ),
-                          ),
-                          onChanged: (val) =>
-                              setState(() => _searchQuery = val),
-                        ),
-                      ),
-                    ),
-                    if (_hasActiveFilters) ...[
-                      const SizedBox(width: 6),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          minimumSize: const Size(0, 36),
-                          foregroundColor: AppTheme.error,
-                          side: const BorderSide(
-                            color: AppTheme.error,
-                            width: 0.9,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        icon: const Icon(Icons.filter_alt_off, size: 14),
-                        label: const Text(
-                          'Reset',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        onPressed: _resetFilters,
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Professional Financial Summary Card
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.03),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 4,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _selectedMode != null
-                                ? 'TOTAL ${_selectedMode!.label.toUpperCase()}'
-                                : 'NET COLLECTED',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              CurrencyFormatter.format(totalCollected),
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w900,
-                                color: _selectedMode != null
-                                    ? _getModeColor(_selectedMode!)
-                                    : const Color(0xFF0F172A),
-                              ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 6,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                      if (cashCollected > 0 ||
+                          upiCollected > 0 ||
+                          chequeCollected > 0 ||
+                          bankCollected > 0) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (cashCollected > 0)
+                              _buildSummaryModeChip(
+                                'Cash',
+                                cashCollected,
+                                AppTheme.cashColor,
+                              ),
+                            if (upiCollected > 0)
+                              _buildSummaryModeChip(
+                                'UPI',
+                                upiCollected,
+                                AppTheme.upiColor,
+                              ),
+                            if (chequeCollected > 0)
+                              _buildSummaryModeChip(
+                                'Cheque',
+                                chequeCollected,
+                                AppTheme.chequeColor,
+                              ),
+                            if (bankCollected > 0)
+                              _buildSummaryModeChip(
+                                'NEFT',
+                                bankCollected,
+                                AppTheme.netBankingColor,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                if (isSuperAdmin) _buildStaffCollectionSummary(filteredRecords),
+
+                // Download Action Buttons Bar (Even-Height, Single-Line Labels)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 38,
+                          child: ElevatedButton.icon(
+                            icon: const Icon(
+                              Icons.visibility_outlined,
+                              size: 15,
                             ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEEF2FF),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: FittedBox(
+                            label: const FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                '${filteredRecords.length} Receipts • Billed: ${CurrencyFormatter.format(totalBilled)}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF1E3A8A),
+                                'Preview',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            runSpacing: 2,
-                            children: [
-                              if (priorPaid > 0.50) ...[
-                                Text(
-                                  'Earlier Paid: ${CurrencyFormatter.format(priorPaid)} • ',
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF475569),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F172A),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: filteredRecords.isEmpty
+                                ? null
+                                : () => _showStatementPreview(
+                                    filteredRecords,
+                                    provider,
                                   ),
-                                ),
-                              ],
-                              Text(
-                                totalBalance > 0.50
-                                    ? 'Due: ${CurrencyFormatter.format(totalBalance)}'
-                                    : 'Settled (₹0 Due)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 38,
+                          child: ElevatedButton.icon(
+                            icon: const Icon(
+                              Icons.table_view_outlined,
+                              size: 15,
+                            ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Excel (.xlsx)',
+                                maxLines: 1,
                                 style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: totalBalance > 0.50
-                                      ? AppTheme.balanceDueColor
-                                      : const Color(0xFF15803D),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            ],
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF15803D),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: _isExporting || filteredRecords.isEmpty
+                                ? null
+                                : () => _exportToExcel(filteredRecords),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                if (cashCollected > 0 ||
-                    upiCollected > 0 ||
-                    chequeCollected > 0 ||
-                    bankCollected > 0) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      if (cashCollected > 0)
-                        _buildSummaryModeChip(
-                          'Cash',
-                          cashCollected,
-                          AppTheme.cashColor,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 38,
+                          child: ElevatedButton.icon(
+                            icon: const Icon(
+                              Icons.picture_as_pdf_outlined,
+                              size: 15,
+                            ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'PDF Document',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFB91C1C),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: _isExporting || filteredRecords.isEmpty
+                                ? null
+                                : () => _exportToPdf(filteredRecords, provider),
+                          ),
                         ),
-                      if (upiCollected > 0)
-                        _buildSummaryModeChip(
-                          'UPI',
-                          upiCollected,
-                          AppTheme.upiColor,
-                        ),
-                      if (chequeCollected > 0)
-                        _buildSummaryModeChip(
-                          'Cheque',
-                          chequeCollected,
-                          AppTheme.chequeColor,
-                        ),
-                      if (bankCollected > 0)
-                        _buildSummaryModeChip(
-                          'NEFT',
-                          bankCollected,
-                          AppTheme.netBankingColor,
-                        ),
+                      ),
                     ],
                   ),
-                ],
-              ],
-            ),
-          ),
-
-          if (isSuperAdmin) _buildStaffCollectionSummary(filteredRecords),
-
-          // Download Action Buttons Bar (Even-Height, Single-Line Labels)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.visibility_outlined, size: 15),
-                      label: const FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          'Preview',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: filteredRecords.isEmpty
-                          ? null
-                          : () => _showStatementPreview(
-                                filteredRecords,
-                                provider,
-                              ),
-                    ),
-                  ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.table_view_outlined, size: 15),
-                      label: const FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          'Excel (.xlsx)',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF15803D),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: _isExporting || filteredRecords.isEmpty
-                          ? null
-                          : () => _exportToExcel(filteredRecords),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
-                      label: const FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          'PDF Document',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFB91C1C),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: _isExporting || filteredRecords.isEmpty
-                          ? null
-                          : () => _exportToPdf(filteredRecords, provider),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
 
-          // List of Statement Bills / Collections
+                // List of Statement Bills / Collections
               ],
             ),
           ),
@@ -2378,295 +2440,295 @@ class _StatementScreenState extends State<StatementScreen> {
                 itemCount: filteredRecords.length,
                 itemBuilder: (context, index) {
                   final item = filteredRecords[index];
-                      final modeColor = _getModeColor(item.paymentMode);
-                      final timeStr = DateFormat(
-                        'hh:mm a',
-                      ).format(item.collectedAt);
-                      final billSummary = provider.getBillSummary(
-                        item.shopId,
-                        item.billNumber,
-                      );
-                      final currentDue = billSummary != null
-                          ? billSummary.balanceDue
-                          : (item.balanceRemaining ?? 0.0);
-                      final isPending = currentDue > 0.50;
-                      final showBillTotal =
-                          item.billAmount > item.collectedAmount + 0.50;
+                  final modeColor = _getModeColor(item.paymentMode);
+                  final timeStr = DateFormat(
+                    'hh:mm a',
+                  ).format(item.collectedAt);
+                  final billSummary = provider.getBillSummary(
+                    item.shopId,
+                    item.billNumber,
+                  );
+                  final currentDue = item.hasBillAllocations
+                      ? provider.calculateTotalBalanceDue([item])
+                      : billSummary != null
+                      ? billSummary.balanceDue
+                      : (item.balanceRemaining ?? 0.0);
+                  final isPending = currentDue > 0.50;
+                  final showBillTotal =
+                      item.billAmount > item.collectedAmount + 0.50;
 
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () {
-                            showDialog(
-                              context: context,
-                              builder: (ctx) =>
-                                  CollectionDetailsDialog(collection: item),
-                            );
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(12.0),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: modeColor.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Center(
-                                    child: Icon(
-                                      item.paymentMode.icon,
-                                      size: 20,
-                                      color: modeColor,
-                                    ),
-                                  ),
+                  return Container(
+                    key: ValueKey('statement_receipt_${item.id}'),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) =>
+                              CollectionDetailsDialog(collection: item),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(12.0),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: modeColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  item.paymentMode.icon,
+                                  size: 20,
+                                  color: modeColor,
                                 ),
-                                const SizedBox(width: 11),
-                                Expanded(
-                                  child: Column(
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.shopName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 14,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 2,
                                     crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                        WrapCrossAlignment.center,
                                     children: [
-                                      Text(
-                                        item.shopName,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 14,
-                                          color: Color(0xFF0F172A),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1.5,
                                         ),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 2,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 5,
-                                              vertical: 1.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color:
-                                                  AppTheme.getBusinessLightColor(
-                                                    item.businessName,
-                                                  ),
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                              border: Border.all(
-                                                color:
-                                                    AppTheme.getBusinessBorderColor(
-                                                      item.businessName,
-                                                    ),
-                                                width: 0.8,
-                                              ),
-                                            ),
-                                            child: Text(
-                                              item.businessName ==
-                                                      'Purva Enterprises'
-                                                  ? 'PURVA'
-                                                  : 'MANAS',
-                                              style: TextStyle(
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.w800,
-                                                color:
-                                                    AppTheme.getBusinessTextColor(
-                                                      item.businessName,
-                                                    ),
-                                              ),
-                                            ),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.getBusinessLightColor(
+                                            item.businessName,
                                           ),
-                                          Text(
-                                            'Bill: ${item.billNumber}',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF334155),
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
                                           ),
-                                          if (showBillTotal)
-                                            Text(
-                                              'of ${CurrencyFormatter.format(item.billAmount)}',
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: Color(0xFF64748B),
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 2,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          Text(
-                                            '${item.routeName} • $timeStr',
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Color(0xFF64748B),
-                                            ),
+                                          border: Border.all(
+                                            color:
+                                                AppTheme.getBusinessBorderColor(
+                                                  item.businessName,
+                                                ),
+                                            width: 0.8,
                                           ),
-                                          if (isPending)
-                                            Text(
-                                              'Due: ${CurrencyFormatter.format(currentDue)}',
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w800,
-                                                color: AppTheme.balanceDueColor,
-                                              ),
-                                            )
-                                          else
-                                            const Text(
-                                              'Settled',
-                                              style: TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w800,
-                                                color: Color(0xFF15803D),
-                                              ),
-                                            ),
-                                          if (item.chequeNumber != null &&
-                                              item.chequeNumber!
-                                                  .trim()
-                                                  .isNotEmpty)
-                                            Text(
-                                              'Chq #${item.chequeNumber!.trim()}',
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: Color(0xFFB45309),
-                                              ),
-                                            ),
-                                          if (item.paymentMode ==
-                                                  PaymentMode.cash &&
-                                              item.cashDenominations
-                                                      ?.isNotEmpty ==
-                                                  true)
-                                            Text(
-                                              formatCashDenominationsSummary(
-                                                item.cashDenominations,
-                                              ),
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: AppTheme.cashColor,
-                                              ),
-                                            ),
-                                          if (item.remarks != null &&
-                                              item.remarks!.trim().isNotEmpty)
-                                            Text(
-                                              item.remarks!.trim(),
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                color: Color(0xFF475569),
-                                              ),
-                                            ),
-                                        ],
+                                        ),
+                                        child: Text(
+                                          item.businessName ==
+                                                  'Purva Enterprises'
+                                              ? 'PURVA'
+                                              : 'MANAS',
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w800,
+                                            color:
+                                                AppTheme.getBusinessTextColor(
+                                                  item.businessName,
+                                                ),
+                                          ),
+                                        ),
                                       ),
+                                      Text(
+                                        'Bill: ${item.billNumber}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF334155),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (showBillTotal)
+                                        Text(
+                                          'of ${CurrencyFormatter.format(item.billAmount)}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFF64748B),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
                                     ],
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 130),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                  const SizedBox(height: 3),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: [
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerRight,
-                                        child: Text(
-                                          CurrencyFormatter.format(
-                                            item.collectedAmount,
+                                      Text(
+                                        '${item.routeName} • $timeStr',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                      if (isPending)
+                                        Text(
+                                          'Due: ${CurrencyFormatter.format(currentDue)}',
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppTheme.balanceDueColor,
                                           ),
+                                        )
+                                      else
+                                        const Text(
+                                          'Settled',
                                           style: TextStyle(
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w900,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF15803D),
+                                          ),
+                                        ),
+                                      if (item.chequeNumber != null &&
+                                          item.chequeNumber!.trim().isNotEmpty)
+                                        Text(
+                                          'Chq #${item.chequeNumber!.trim()}',
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFFB45309),
+                                          ),
+                                        ),
+                                      if (item.paymentMode ==
+                                              PaymentMode.cash &&
+                                          item.cashDenominations?.isNotEmpty ==
+                                              true)
+                                        Text(
+                                          formatCashDenominationsSummary(
+                                            item.cashDenominations,
+                                          ),
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.cashColor,
+                                          ),
+                                        ),
+                                      if (item.remarks != null &&
+                                          item.remarks!.trim().isNotEmpty)
+                                        Text(
+                                          item.remarks!.trim(),
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: Color(0xFF475569),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 130),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      CurrencyFormatter.format(
+                                        item.collectedAmount,
+                                      ),
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: modeColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Wrap(
+                                    spacing: 4,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    alignment: WrapAlignment.end,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: modeColor.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          item.paymentMode.label,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
                                             color: modeColor,
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
-                                      Wrap(
-                                        spacing: 4,
-                                        runSpacing: 2,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        alignment: WrapAlignment.end,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
+                                      if (item.bankName != null &&
+                                          item.bankName!.trim().isNotEmpty)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(
+                                              5,
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: modeColor.withValues(
-                                                alpha: 0.12,
-                                              ),
-                                              borderRadius: BorderRadius.circular(
-                                                5,
-                                              ),
-                                            ),
-                                            child: Text(
-                                              item.paymentMode.label,
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w800,
-                                                color: modeColor,
-                                              ),
+                                            border: Border.all(
+                                              color: const Color(0xFFCBD5E1),
+                                              width: 0.8,
                                             ),
                                           ),
-                                          if (item.bankName != null &&
-                                              item.bankName!.trim().isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 5,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFF1F5F9),
-                                                borderRadius:
-                                                    BorderRadius.circular(5),
-                                                border: Border.all(
-                                                  color: const Color(0xFFCBD5E1),
-                                                  width: 0.8,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                item.bankName!.trim(),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF334155),
-                                                ),
-                                              ),
+                                          child: Text(
+                                            item.bankName!.trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF334155),
                                             ),
-                                        ],
-                                      ),
+                                          ),
+                                        ),
                                     ],
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-                ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

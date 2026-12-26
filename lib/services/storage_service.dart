@@ -14,6 +14,7 @@ import '../models/vehicle_collection_model.dart';
 import '../models/debit_credit_note.dart';
 import '../models/purchase_order_model.dart';
 import '../models/location_timeline_entry.dart';
+import '../models/outlet_advance_deduction.dart';
 
 class StorageService {
   static const businessJournalKey = 'business_transaction_journal_v1';
@@ -22,10 +23,22 @@ class StorageService {
 
   Future<void> _restoreFromValueMap(
     SharedPreferences prefs,
-    Map<String, dynamic> values,
-  ) async {
+    Map<String, dynamic> values, {
+    Map<String, Object?>? unchangedBaseline,
+  }) async {
+    bool same(Object? a, Object? b) =>
+        a == b || (a is List && b is List && listEquals(a, b));
     for (final entry in values.entries) {
       final value = entry.value;
+      final current = prefs.get(entry.key);
+      // Changed keys must be written even if SharedPreferences' memory cache
+      // already has that value: an earlier platform write may have failed.
+      if (unchangedBaseline != null &&
+          unchangedBaseline.containsKey(entry.key) &&
+          same(unchangedBaseline[entry.key], value) &&
+          same(current, value)) {
+        continue;
+      }
       final bool ok;
       if (value == null) {
         ok = await prefs.remove(entry.key);
@@ -55,18 +68,22 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final values = {for (final key in keys) key: prefs.get(key)};
     _inMemoryTxSnapshot = values;
-    try {
-      final ok = await prefs.setString(businessJournalKey, jsonEncode(values));
-      if (!ok) {
-        // Quota tight (e.g. Web 5MB localStorage): remove stale journal & rely on in-memory snapshot.
-        await prefs.remove(businessJournalKey);
-      }
-    } catch (e) {
-      // Browser QuotaExceededError when duplicating full DB into single journal key.
-      debugPrint('Business journal localStorage fallback notice: $e');
+    if (!kIsWeb) {
       try {
-        await prefs.remove(businessJournalKey);
-      } catch (_) {}
+        final ok = await prefs.setString(
+          businessJournalKey,
+          jsonEncode(values),
+        );
+        if (!ok) {
+          // Quota tight: remove stale journal & rely on in-memory snapshot.
+          await prefs.remove(businessJournalKey);
+        }
+      } catch (e) {
+        debugPrint('Business journal localStorage fallback notice: $e');
+        try {
+          await prefs.remove(businessJournalKey);
+        } catch (_) {}
+      }
     }
     businessTransactionActive = true;
   }
@@ -75,6 +92,20 @@ class StorageService {
   /// subsequent individual preference write is interrupted.
   Future<void> commitBusinessTransaction(Map<String, Object?> values) async {
     final prefs = await SharedPreferences.getInstance();
+    if (kIsWeb) {
+      // On Web PWA (5MB localStorage limit), writing a duplicate full-DB journal
+      // key throws QuotaExceededError on every action. Write only changed keys directly
+      // using the in-memory baseline captured in beginBusinessTransaction.
+      await _restoreFromValueMap(
+        prefs,
+        values,
+        unchangedBaseline: _inMemoryTxSnapshot,
+      );
+      _inMemoryTxSnapshot = null;
+      businessTransactionActive = false;
+      _afterLocalWrite();
+      return;
+    }
     var journalWritten = false;
     try {
       journalWritten = await prefs.setString(
@@ -88,7 +119,11 @@ class StorageService {
       } catch (_) {}
     }
     if (!journalWritten) {
-      await _restoreFromValueMap(prefs, values);
+      await _restoreFromValueMap(
+        prefs,
+        values,
+        unchangedBaseline: _inMemoryTxSnapshot,
+      );
       try {
         await prefs.remove(businessJournalKey);
       } catch (_) {}
@@ -98,12 +133,12 @@ class StorageService {
       await flushDesktopVaultNow();
       return;
     }
-    await recoverBusinessTransaction();
+    await recoverBusinessTransaction(committing: true);
     _inMemoryTxSnapshot = null;
     await flushDesktopVaultNow();
   }
 
-  Future<void> recoverBusinessTransaction() async {
+  Future<void> recoverBusinessTransaction({bool committing = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(businessJournalKey);
     if (raw == null) {
@@ -116,7 +151,11 @@ class StorageService {
       return;
     }
     final values = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-    await _restoreFromValueMap(prefs, values);
+    await _restoreFromValueMap(
+      prefs,
+      values,
+      unchangedBaseline: committing ? _inMemoryTxSnapshot : null,
+    );
     if (!await prefs.remove(businessJournalKey)) {
       throw StateError('Could not finish saving transaction.');
     }
@@ -159,8 +198,13 @@ class StorageService {
   static const String _keyTallyLedgers = 'app_tally_ledgers_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
   static const String _keyEnglishNameAliases = 'app_english_name_aliases_v1';
+  static const String _keyOutletTaxDetails = 'app_outlet_tax_details_v1';
   static const String _keyCompanySchemes = 'app_company_schemes_v1';
+  static const String _keyLegacyOrderStock = 'app_legacy_order_stock_v1';
+  static const String _keyProductSchemes = 'app_product_schemes_v1';
   static const String _keyComboRules = 'app_combo_rules_v1';
+  static const String _keyOutletAdvanceDeductions =
+      'app_outlet_advance_deductions_v1';
   static const String _keyErpSettings = 'erp_settings_v1';
   static const String _keyTxResetEpoch = 'tx_reset_epoch_v1';
   static const String offlineVaultFormat = 'purva_erp_offline_vault_v1';
@@ -373,6 +417,10 @@ class StorageService {
       await saveRawList(_keyPurchaseOrders, decoded['purchaseOrders']);
       await saveRawList(_keyPurchaseParties, decoded['purchaseParties']);
       await saveRawList(_keyTallyLedgers, decoded['tallyLedgers']);
+      await saveRawList(
+        _keyOutletAdvanceDeductions,
+        decoded['outletAdvanceDeductions'],
+      );
       if (decoded['erpSettings'] is Map) {
         await prefs.setString(
           _keyErpSettings,
@@ -456,6 +504,40 @@ class StorageService {
       throw StateError('Failed to save English name aliases locally.');
     }
     _afterLocalWrite();
+  }
+
+  Future<Map<String, Map<String, dynamic>>> loadOutletTaxDetails() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_keyOutletTaxDetails);
+      if (raw == null || raw.trim().isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final result = <String, Map<String, dynamic>>{};
+      for (final entry in decoded.entries) {
+        if (entry.key is String && entry.value is Map) {
+          result[entry.key as String] = Map<String, dynamic>.from(
+            entry.value as Map,
+          );
+        }
+      }
+      return result;
+    } catch (e) {
+      debugPrint('LocalStorage outlet tax details load notice: $e');
+      return {};
+    }
+  }
+
+  Future<void> saveOutletTaxDetails(
+    Map<String, Map<String, dynamic>> details,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyOutletTaxDetails, jsonEncode(details));
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage outlet tax details save notice: $e');
+    }
   }
 
   Future<bool> isFirstLaunch() async {
@@ -1285,6 +1367,69 @@ class StorageService {
     }
   }
 
+  Future<Map<String, double>> loadLegacyOrderStock() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = prefs.getString(_keyLegacyOrderStock);
+      if (jsonStr == null || jsonStr.isEmpty) return {};
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          if ((entry.value as num?)?.toDouble() != null &&
+              (entry.value as num).toDouble() > 0.0001)
+            entry.key: (entry.value as num).toDouble(),
+      };
+    } catch (e) {
+      debugPrint('LocalStorage legacy order stock load notice: $e');
+      return {};
+    }
+  }
+
+  Future<void> saveLegacyOrderStock(Map<String, double> stocks) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final clean = {
+        for (final entry in stocks.entries)
+          if (entry.value > 0.0001) entry.key: entry.value,
+      };
+      await prefs.setString(_keyLegacyOrderStock, jsonEncode(clean));
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage legacy order stock save notice: $e');
+    }
+  }
+
+  Future<List<ProductSchemeRule>> loadProductSchemes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawList = prefs.getStringList(_keyProductSchemes) ?? const [];
+      return rawList
+          .map(
+            (s) => ProductSchemeRule.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            ),
+          )
+          .where((r) => r.productId.trim().isNotEmpty && r.percent > 0)
+          .toList();
+    } catch (e) {
+      debugPrint('LocalStorage product schemes load notice: $e');
+      return [];
+    }
+  }
+
+  Future<void> saveProductSchemes(List<ProductSchemeRule> rules) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _keyProductSchemes,
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage product schemes save notice: $e');
+    }
+  }
+
   Future<List<ParentChildComboRule>> loadComboRules() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1295,7 +1440,10 @@ class StorageService {
               jsonDecode(s) as Map<String, dynamic>,
             ),
           )
-          .where((r) => r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty)
+          .where(
+            (r) =>
+                r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty,
+          )
           .toList();
     } catch (e) {
       debugPrint('LocalStorage combo rules load notice: $e');
@@ -1313,6 +1461,40 @@ class StorageService {
       _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage combo rules save notice: $e');
+    }
+  }
+
+  Future<List<OutletAdvanceDeduction>> loadOutletAdvanceDeductions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawList =
+          prefs.getStringList(_keyOutletAdvanceDeductions) ?? const [];
+      return rawList
+          .map(
+            (s) => OutletAdvanceDeduction.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            ),
+          )
+          .where((d) => d.id.trim().isNotEmpty && d.shopId.trim().isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('LocalStorage outlet advance deductions load notice: $e');
+      return [];
+    }
+  }
+
+  Future<void> saveOutletAdvanceDeductions(
+    List<OutletAdvanceDeduction> list,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _keyOutletAdvanceDeductions,
+        list.map((d) => jsonEncode(d.toJson())).toList(),
+      );
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage outlet advance deductions save notice: $e');
     }
   }
 

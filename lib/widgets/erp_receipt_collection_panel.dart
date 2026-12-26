@@ -15,9 +15,11 @@ import '../utils/theme.dart';
 import '../screens/collection_details_dialog.dart';
 import 'cash_counter_card.dart';
 import 'erp_receipt_statement_dialog.dart';
+import 'payment_adjustment_controls.dart';
 import 'payment_receipt_dialog.dart';
 import 'split_payment_sheet.dart';
 import 'tally_voucher_widgets.dart';
+import 'erp_accounting_panel.dart';
 
 /// Dedicated ERP F6 Receipt Collection workspace in Billing ERP:
 /// Select any Pending / Partial bill on the left -> record single or mixed split
@@ -181,6 +183,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
               ),
             ],
         collectionDate: res.receiptDate,
+        discountAmount: res.payment?.discountAmount ?? res.discountAmount,
+        advanceCredited: res.payment?.advanceCredited ?? res.advanceCredited,
         chequeDate: res.payment?.chequeDate,
         chequePhotoBase64: res.payment?.chequePhotoBase64,
         remarks: res.payment?.note,
@@ -188,8 +192,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         collectorName: auth.currentUser?.plainName ?? 'Office Staff',
       );
       if (!mounted) return;
-      final remAfter = (res.bill.balanceDue - res.amount) > 0
-          ? (res.bill.balanceDue - res.amount)
+      final discApplied = res.payment?.discountAmount ?? res.discountAmount;
+      final advAdded = res.payment?.advanceCredited ?? res.advanceCredited;
+      final appliedToBill = (res.amount - advAdded) + discApplied;
+      final remAfter = (res.bill.balanceDue - appliedToBill) > 0
+          ? (res.bill.balanceDue - appliedToBill)
           : 0.0;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -209,6 +216,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
           billNo: res.bill.billNumber,
           billTotal: res.bill.totalAmount,
           amountCollected: res.amount,
+          discountAmount: discApplied,
+          advanceCredited: advAdded,
           balanceRemaining: remAfter,
           paymentMode: res.mode,
           salesmanName: auth.currentUser?.plainName ?? 'Office Staff',
@@ -227,6 +236,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
     final auth = context.watch<AuthProvider>();
+    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
 
     // Pending & Partial collection bills across routes (strictly scoped by active firm)
     final activeFirm = widget.firmNotifier?.value;
@@ -239,17 +249,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         return false;
       }
       if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
-      if (_searchQuery.trim().isNotEmpty) {
-        final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatBillingDisplay(b.shopName).toLowerCase();
-        if (!MarathiSearchHelper.matches(b.shopName, q) &&
-            !shopEn.contains(q) &&
-            !b.billNumber.toLowerCase().contains(q) &&
-            !b.routeName.toLowerCase().contains(q) &&
-            !MarathiSearchHelper.matches(b.routeName, q)) {
-          return false;
-        }
-      }
+      if (!search.matchesFields([b.shopName, b.billNumber, b.routeName,
+          provider.englishNameOverrideFor(b.shopName)])) return false;
       return true;
     }).toList()..sort((a, b) => b.invoiceDate.compareTo(a.invoiceDate));
 
@@ -271,7 +272,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
     // Receipts for selected date / all dates (respecting firm + route filters)
     final shopRouteMap = {for (final s in provider.allShops) s.id: s.routeId};
-    final receipts = provider.collections.where((c) {
+    final receipts = provider.collections.forBusiness(activeFirm ?? _firmFilter).where((c) {
       if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
         return false;
       }
@@ -286,15 +287,9 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
             : (shopRouteMap[c.shopId] ?? '');
         if (effectiveRoute != _routeFilter) return false;
       }
-      if (_searchQuery.trim().isNotEmpty) {
-        final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatBillingDisplay(c.shopName).toLowerCase();
-        if (!MarathiSearchHelper.matches(c.shopName, q) &&
-            !shopEn.contains(q) &&
-            !c.billNumber.toLowerCase().contains(q)) {
-          return false;
-        }
-      }
+      if (!search.matchesFields([c.shopName, c.billNumber, c.routeName,
+          provider.englishNameOverrideFor(c.shopName),
+          c.referenceNumber ?? '', c.chequeNumber ?? '', c.bankName ?? ''])) return false;
       return true;
     }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
 
@@ -533,6 +528,14 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                           vertical: 7,
                         ),
                       ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('erp_accounting_btn'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => Scaffold(appBar: AppBar(title: const Text('Accounting & Reports')),
+                          body: ErpAccountingPanel(firmNotifier: widget.firmNotifier)))),
+                      icon: const Icon(Icons.menu_book, size: 16),
+                      label: const Text('Accounting & Reports'),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('erp_receipt_register_toggle_btn'),
@@ -1024,6 +1027,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                     customerMobile: shop?.mobileNumber ?? '',
                                     firmName: c.businessName,
                                     billNo: c.billNumber,
+                                    billAllocations: c.billAllocations,
+                                    receiptStatus: c.receiptStatus,
                                     billTotal: c.billAmount,
                                     amountCollected: c.collectedAmount,
                                     balanceRemaining:
@@ -1127,6 +1132,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                       billTotal: selectedBill.totalAmount,
                       balanceDue: selectedBill.balanceDue,
                       firmName: selectedBill.businessName,
+                      availableOutletAdvance: provider.getAvailableAdvanceForShop(
+                        selectedBill.shopId,
+                        firm: selectedBill.businessName,
+                        billingType: selectedBill.billingType,
+                      ),
                       allowZeroCredit: false,
                       prefillFullCash: false,
                       showCashCounterOnCash: true,
@@ -1134,9 +1144,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                       onSubmit: (res) async {
                         final currentBill = selectedBill;
                         final shop = provider.getShopById(currentBill.shopId);
-                        final remAfter =
-                            (currentBill.balanceDue - res.totalPaid) > 0
-                            ? (currentBill.balanceDue - res.totalPaid)
+                        final settled =
+                            (res.totalPaid - res.advanceCredited) +
+                            res.discountAmount;
+                        final remAfter = (currentBill.balanceDue - settled) > 0
+                            ? (currentBill.balanceDue - settled)
                             : 0.0;
                         setState(() => _saving = true);
                         try {
@@ -1144,6 +1156,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                             pendingBill: currentBill,
                             splits: res.legs,
                             collectionDate: _receiptDate,
+                            discountAmount: res.discountAmount,
+                            advanceCredited: res.advanceCredited,
                             chequeDate: res.chequeDate,
                             chequePhotoBase64: res.chequePhotoBase64,
                             cashDenominations: res.cashDenominations,
@@ -1317,6 +1331,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                       customerMobile: shop?.mobileNumber ?? '',
                                       firmName: c.businessName,
                                       billNo: c.billNumber,
+                                      billAllocations: c.billAllocations,
+                                      receiptStatus: c.receiptStatus,
                                       billTotal: c.billAmount,
                                       amountCollected: c.collectedAmount,
                                       balanceRemaining: liveBal,
@@ -1380,6 +1396,8 @@ class _ReceiptWizardResult {
   final String reference;
   final bool printAfterSave;
   final SplitPaymentResult? payment;
+  final double discountAmount;
+  final double advanceCredited;
 
   const _ReceiptWizardResult({
     required this.bill,
@@ -1389,6 +1407,8 @@ class _ReceiptWizardResult {
     required this.reference,
     required this.printAfterSave,
     this.payment,
+    this.discountAmount = 0.0,
+    this.advanceCredited = 0.0,
   });
 }
 
@@ -1441,6 +1461,8 @@ class _TallyReceiptVoucherDialogState
   final TextEditingController _billSearchCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController();
   final TextEditingController _amtCtrl = TextEditingController();
+  final TextEditingController _discountCtrl = TextEditingController();
+  bool _excessAsAdvance = true;
 
   late PendingBillModel _selectedBill;
   late DateTime _receiptDate;
@@ -1478,25 +1500,16 @@ class _TallyReceiptVoucherDialogState
     _billSearchCtrl.dispose();
     _dateCtrl.dispose();
     _amtCtrl.dispose();
+    _discountCtrl.dispose();
     super.dispose();
   }
 
   List<PendingBillModel> _matchingBills(String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return widget.pendingBills.take(40).toList();
+    final search = MarathiSearchHelper.prepareQuery(query);
+    if (search.isEmpty) return widget.pendingBills.take(40).toList();
     return widget.pendingBills
-        .where((b) {
-          final shopEn = widget.provider
-              .formatBillingDisplay(b.shopName)
-              .toLowerCase();
-          final routeEn = widget.provider
-              .formatBillingDisplay(b.routeName)
-              .toLowerCase();
-          return b.billNumber.toLowerCase().contains(q) ||
-              shopEn.contains(q) ||
-              MarathiSearchHelper.matches(b.shopName, q) ||
-              routeEn.contains(q);
-        })
+        .where((b) => search.matchesFields([b.billNumber, b.shopName, b.routeName,
+            widget.provider.englishNameOverrideFor(b.shopName)]))
         .take(40)
         .toList();
   }
@@ -1525,10 +1538,10 @@ class _TallyReceiptVoucherDialogState
       _selectAllAndFocusAmt();
       return;
     }
-    if (amt > _selectedBill.balanceDue + 0.50) {
+    if (amt > _selectedBill.balanceDue + 0.005 && !_excessAsAdvance) {
       setState(
         () => _errorText =
-            'Amount exceeds due ₹${_selectedBill.balanceDue.toStringAsFixed(2)}.',
+            'Select Advance below to carry extra above ₹${_selectedBill.balanceDue.toStringAsFixed(2)} to next bill.',
       );
       _selectAllAndFocusAmt();
       return;
@@ -1539,15 +1552,22 @@ class _TallyReceiptVoucherDialogState
 
   Future<void> _submitAccept() async {
     var amt = double.tryParse(_amtCtrl.text.trim()) ?? 0.0;
+    final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
+    final adj = computePaymentAdjustments(
+      billDue: _selectedBill.balanceDue,
+      enteredAmount: amt,
+      typedDiscount: typedDis,
+      excessAsAdvance: _excessAsAdvance,
+    );
     if (amt <= 0) {
       setState(() => _errorText = 'Enter valid receipt amount (> 0).');
       _selectAllAndFocusAmt();
       return;
     }
-    if (amt > _selectedBill.balanceDue + 0.50) {
+    if (amt > _selectedBill.balanceDue + 0.005 && !_excessAsAdvance) {
       setState(
         () => _errorText =
-            'Amount exceeds due ₹${_selectedBill.balanceDue.toStringAsFixed(2)}.',
+            'Select Advance below to carry extra above ₹${_selectedBill.balanceDue.toStringAsFixed(2)} to next bill.',
       );
       _selectAllAndFocusAmt();
       return;
@@ -1567,6 +1587,11 @@ class _TallyReceiptVoucherDialogState
         initialAmount: amt,
         initialMode: _mode,
         showCashCounter: true,
+        availableOutletAdvance: widget.provider.getAvailableAdvanceForShop(
+          _selectedBill.shopId,
+          firm: _selectedBill.businessName,
+          billingType: _selectedBill.billingType,
+        ),
         submitLabel: 'Review Receipt',
       );
       if (!mounted || payment == null) return;
@@ -1591,6 +1616,8 @@ class _TallyReceiptVoucherDialogState
         reference: '',
         printAfterSave: action == 'save_print' || action == 'preview',
         payment: payment,
+        discountAmount: payment?.discountAmount ?? adj.discount,
+        advanceCredited: payment?.advanceCredited ?? adj.advanceCredited,
       ),
     );
   }
@@ -1667,6 +1694,8 @@ class _TallyReceiptVoucherDialogState
                   setState(() {
                     _selectedBill = bill;
                     _amtCtrl.text = _formatEditableAmount(bill.balanceDue);
+                    _discountCtrl.clear();
+                    _excessAsAdvance = true;
                     _errorText = null;
                   });
                 },
@@ -1777,6 +1806,7 @@ class _TallyReceiptVoucherDialogState
                           decimal: true,
                         ),
                         textInputAction: TextInputAction.next,
+                        onChanged: (_) => setState(() => _errorText = null),
                         onSubmitted: (_) {
                           if (_handledAmtEnter) return;
                           _advanceFromAmount();
@@ -1800,6 +1830,23 @@ class _TallyReceiptVoucherDialogState
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              PaymentAdjustmentControls(
+                billDue: _selectedBill.balanceDue,
+                enteredAmount: double.tryParse(_amtCtrl.text.trim()) ?? 0.0,
+                discountController: _discountCtrl,
+                excessAsAdvance: _excessAsAdvance,
+                availableOutletAdvance: widget.provider
+                    .getAvailableAdvanceForShop(
+                      _selectedBill.shopId,
+                      firm: _selectedBill.businessName,
+                      billingType: _selectedBill.billingType,
+                    ),
+                compact: true,
+                onExcessModeChanged: (asAdv) =>
+                    setState(() => _excessAsAdvance = asAdv),
+                onChanged: () => setState(() => _errorText = null),
               ),
               const SizedBox(height: 10),
               TallyKeyboardDropdown<PaymentMode>(

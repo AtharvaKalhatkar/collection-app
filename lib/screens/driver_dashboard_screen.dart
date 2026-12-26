@@ -237,6 +237,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         bill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        discountAmount: res.discountAmount,
+        advanceCredited: res.advanceCredited,
         chequeDate: res.chequeDate,
         chequePhotoBase64: res.chequePhotoBase64,
         remarks: res.note,
@@ -248,6 +250,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         pendingBill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        discountAmount: res.discountAmount,
+        advanceCredited: res.advanceCredited,
         chequeDate: res.chequeDate,
         chequePhotoBase64: res.chequePhotoBase64,
         remarks: res.note,
@@ -257,8 +261,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     }
 
     if (!context.mounted) return;
-    final remaining = (bill.balanceDue - res.totalPaid) > 0
-        ? (bill.balanceDue - res.totalPaid)
+    final remaining =
+        (bill.balanceDue -
+                (res.totalPaid - res.advanceCredited + res.discountAmount)) >
+            0
+        ? (bill.balanceDue -
+              (res.totalPaid - res.advanceCredited + res.discountAmount))
         : 0.0;
     await PaymentReceiptDialog.show(
       context,
@@ -268,6 +276,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       billNo: bill.billNumber,
       billTotal: bill.totalAmount,
       amountCollected: res.totalPaid,
+      discountAmount: res.discountAmount,
+      advanceCredited: res.advanceCredited,
       balanceRemaining: remaining,
       paymentMode: res.primaryMode,
       modeBreakdownText: res.breakdownSummary,

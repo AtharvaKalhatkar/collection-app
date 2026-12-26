@@ -2722,11 +2722,42 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Open Billing ERP'), findsOneWidget);
+          expect(find.text('Quick Staff Sign-In'), findsNothing);
+          expect(find.text('Super Admin'), findsNothing);
+          expect(find.text('Default staff password: pass123'), findsNothing);
+          final logo = find.byKey(const ValueKey('login_brand_logo'));
+          for (final size in [const Size(360, 800), const Size(600, 818)]) {
+            tester.view.physicalSize = size;
+            await tester.pumpAndSettle();
+            expect(find.text('Welcome back'), findsOneWidget);
+            expect(find.text('Quick Staff Sign-In'), findsNothing);
+            expect(tester.takeException(), isNull);
+            await tester.ensureVisible(find.text('Open Billing ERP'));
+          }
+          tester.view.physicalSize = const Size(1440, 900);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(logo);
+          for (var tap = 0; tap < 4; tap++) {
+            await tester.tap(logo);
+            await tester.pump();
+          }
+          expect(find.text('Quick Staff Sign-In'), findsNothing);
+          await tester.tap(logo);
+          await tester.pumpAndSettle();
+          expect(find.text('Quick Staff Sign-In'), findsOneWidget);
+          expect(find.text('Default staff password: pass123'), findsOneWidget);
           expect(find.textContaining('Office • Laptop ERP'), findsWidgets);
           expect(find.text('Super Admin'), findsWidgets);
           expect(find.text('Delivery Driver'), findsNothing);
           expect(find.text('Collection'), findsNothing);
           expect(find.text('Order 1'), findsNothing);
+
+          await tester.ensureVisible(find.byTooltip('Hide quick sign-in'));
+          await tester.tap(find.byTooltip('Hide quick sign-in'));
+          await tester.pumpAndSettle();
+          expect(find.text('Quick Staff Sign-In'), findsNothing);
+          expect(find.text('Super Admin'), findsNothing);
+          expect(find.text('Default staff password: pass123'), findsNothing);
 
           // 2. Office Staff login opens straight into OfficeBillingHubScreen (Tally ERP)
           final officeUser = UserModel.getInitialUsers().firstWhere(

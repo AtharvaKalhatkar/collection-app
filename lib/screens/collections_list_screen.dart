@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/billing_type_dropdown.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -20,6 +21,7 @@ import '../utils/marathi_search_helper.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/nearby_proximity_trigger.dart';
 import '../widgets/cash_counter_card.dart';
+import '../widgets/edit_invoice_payment_dialog.dart';
 import 'cash_handover_screen.dart';
 
 class CollectionsListScreen extends StatefulWidget {
@@ -39,16 +41,25 @@ class CollectionsListScreen extends StatefulWidget {
 enum InvoiceFilterStatus { pending, paid, all }
 
 class _CollectionsListScreenState extends State<CollectionsListScreen> {
+  BillingType? _billingType;
   PaymentMode? _selectedModeFilter;
   InvoiceFilterStatus _invoiceStatusFilter = InvoiceFilterStatus.all;
   String _invoiceSearchQuery = '';
   DateTime? _invoiceDateFilter;
   String? _invoiceRouteIdFilter;
   String? _invoiceShopIdFilter;
+  final TextEditingController _overdueDaysCtrl = TextEditingController();
+  int? _overdueDaysFilter;
 
   @override
   void initState() {
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    _overdueDaysCtrl.dispose();
+    super.dispose();
   }
 
   Color _getModeColor(PaymentMode mode) {
@@ -1393,7 +1404,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
   // --- TAB 2: INVOICE STATUS TRACKER (PENDING VS PAID) ---
   Widget _buildInvoiceStatusTab(BuildContext context, CollectionProvider provider) {
     final activeFirm = provider.filterBusiness;
-    var allSummaries = provider.getAllBillSummaries(forBusiness: activeFirm);
+    var allSummaries = provider.getAllBillSummaries(forBusiness: activeFirm, billingType: _billingType);
 
     // Apply Route filter
     if (_invoiceRouteIdFilter != null && _invoiceRouteIdFilter!.isNotEmpty) {
@@ -1412,6 +1423,20 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
         final bDateStr = DateFormat('yyyy-MM-dd').format(b.billDate);
         return bDateStr == filterDateStr;
       }).toList();
+    }
+
+    // Apply Overdue Days from Delivery Date filter (exceeded N days while still due)
+    final overdueLimit = _overdueDaysFilter;
+    if (overdueLimit != null) {
+      allSummaries = allSummaries
+          .where(
+            (b) => b.isPending && b.dueDaysFromDelivery() > overdueLimit,
+          )
+          .toList()
+        ..sort(
+          (a, b) =>
+              b.dueDaysFromDelivery().compareTo(a.dueDaysFromDelivery()),
+        );
     }
 
     final pendingBills = allSummaries.where((b) => b.isPending).toList();
@@ -1442,7 +1467,10 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
 
     final totalPendingDue = pendingBills.fold(0.0, (s, b) => s + b.balanceDue);
     final totalInvoiced = allSummaries.fold(0.0, (s, b) => s + b.billTotal);
-    final auth = context.read<AuthProvider>();
+    final auth = context.watch<AuthProvider>();
+    final canEditPayments =
+        (auth.currentUser ?? provider.currentUser)?.canEditRecordedPayments ??
+        false;
 
     return ValueListenableBuilder<({double latitude, double longitude})?>(
       valueListenable: LocationTrackingService().livePositionNotifier,
@@ -1473,83 +1501,176 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     child: Column(
             children: [
               _buildFirmFilterBar(provider),
-              // Date & Reset Filters Row
-              Row(
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: BillingTypeDropdown(key: const ValueKey('ledger_billing_type'),
+                  value: _billingType, allowAll: true,
+                  onChanged: (type) => setState(() => _billingType = type)),
+              ),
+              // Date, Delivery Overdue Days & Reset Filters Row
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  InkWell(
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _invoiceDateFilter ?? DateTime.now(),
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
-                      );
-                      if (picked != null) {
-                        setState(() => _invoiceDateFilter = picked);
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: _invoiceDateFilter != null
-                            ? AppTheme.primary.withValues(alpha: 0.1)
-                            : Colors.grey.shade100,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _invoiceDateFilter ?? DateTime.now(),
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) {
+                            setState(() => _invoiceDateFilter = picked);
+                          }
+                        },
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: _invoiceDateFilter != null ? AppTheme.primary : AppTheme.border,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.calendar_month_outlined,
-                            size: 15,
-                            color: _invoiceDateFilter != null ? AppTheme.primary : Colors.blueGrey,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _invoiceDateFilter != null
-                                ? 'Date: ${DateFormat('dd MMM yyyy').format(_invoiceDateFilter!)}'
-                                : 'All Dates',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                              color: _invoiceDateFilter != null ? AppTheme.primary : Colors.blueGrey.shade800,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: _invoiceDateFilter != null
+                                ? AppTheme.primary.withValues(alpha: 0.1)
+                                : Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: _invoiceDateFilter != null ? AppTheme.primary : AppTheme.border,
                             ),
                           ),
-                        ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.calendar_month_outlined,
+                                size: 15,
+                                color: _invoiceDateFilter != null ? AppTheme.primary : Colors.blueGrey,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _invoiceDateFilter != null
+                                    ? 'Date: ${DateFormat('dd MMM yyyy').format(_invoiceDateFilter!)}'
+                                    : 'All Dates',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                  color: _invoiceDateFilter != null ? AppTheme.primary : Colors.blueGrey.shade800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
+                      if (_invoiceDateFilter != null) ...[
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () => setState(() => _invoiceDateFilter = null),
+                          child: Container(
+                            padding: const EdgeInsets.all(5),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade200,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Icon(Icons.close, size: 14, color: Colors.blueGrey),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  SizedBox(
+                    width: 122,
+                    height: 31,
+                    child: TextField(
+                      key: const ValueKey('ledger_invoice_overdue_days_input'),
+                      controller: _overdueDaysCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: _overdueDaysFilter != null
+                            ? AppTheme.balanceDueColor
+                            : const Color(0xFF0F172A),
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Days >',
+                        prefixText: 'Due > ',
+                        prefixStyle: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _overdueDaysFilter != null
+                              ? AppTheme.balanceDueColor
+                              : Colors.blueGrey.shade700,
+                        ),
+                        suffixText: 'd',
+                        suffixStyle: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.blueGrey,
+                        ),
+                        suffixIcon: _overdueDaysCtrl.text.isNotEmpty
+                            ? GestureDetector(
+                                onTap: () {
+                                  _overdueDaysCtrl.clear();
+                                  setState(() => _overdueDaysFilter = null);
+                                },
+                                child: const Icon(Icons.close, size: 14),
+                              )
+                            : null,
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 22,
+                          minHeight: 22,
+                        ),
+                        isDense: true,
+                        filled: true,
+                        fillColor: _overdueDaysFilter != null
+                            ? const Color(0xFFFEF2F2)
+                            : Colors.grey.shade100,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6),
+                          borderSide: BorderSide(
+                            color: _overdueDaysFilter != null
+                                ? AppTheme.balanceDueColor
+                                : AppTheme.border,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6),
+                          borderSide: const BorderSide(
+                            color: AppTheme.primary,
+                            width: 1.4,
+                          ),
+                        ),
+                      ),
+                      onChanged: (raw) {
+                        final parsed = int.tryParse(raw.trim());
+                        setState(() => _overdueDaysFilter = parsed);
+                      },
                     ),
                   ),
-                  if (_invoiceDateFilter != null) ...[
-                    const SizedBox(width: 4),
-                    InkWell(
-                      onTap: () => setState(() => _invoiceDateFilter = null),
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade200,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Icon(Icons.close, size: 14, color: Colors.blueGrey),
-                      ),
-                    ),
-                  ],
-                  const Spacer(),
-                  if (_invoiceRouteIdFilter != null || _invoiceShopIdFilter != null || _invoiceDateFilter != null)
+                  if (_invoiceRouteIdFilter != null ||
+                      _invoiceShopIdFilter != null ||
+                      _invoiceDateFilter != null ||
+                      _overdueDaysFilter != null)
                     InkWell(
                       onTap: () {
+                        _overdueDaysCtrl.clear();
                         setState(() {
                           _invoiceDateFilter = null;
                           _invoiceRouteIdFilter = null;
                           _invoiceShopIdFilter = null;
+                          _overdueDaysFilter = null;
                         });
                       },
                       borderRadius: BorderRadius.circular(6),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                         decoration: BoxDecoration(
                           color: Colors.red.shade50,
                           borderRadius: BorderRadius.circular(6),
@@ -1969,6 +2090,53 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                           ),
                                         ],
                                       ),
+                                      const SizedBox(height: 3),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 3,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            'Deliv: ${DateFormat('dd MMM yyyy').format(bill.effectiveDeliveryDate)}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.blueGrey.shade600,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          if (isPending)
+                                            Builder(
+                                              builder: (_) {
+                                                final dueDays = bill.dueDaysFromDelivery();
+                                                final Color badgeBg = dueDays >= 7
+                                                    ? const Color(0xFFFEE2E2)
+                                                    : (dueDays >= 3
+                                                        ? const Color(0xFFFEF3C7)
+                                                        : const Color(0xFFF1F5F9));
+                                                final Color badgeFg = dueDays >= 7
+                                                    ? const Color(0xFFB91C1C)
+                                                    : (dueDays >= 3
+                                                        ? const Color(0xFF92400E)
+                                                        : Colors.blueGrey.shade700);
+                                                return Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                  decoration: BoxDecoration(
+                                                    color: badgeBg,
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    dueDays == 0 ? 'Due Today' : '$dueDays d due',
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight: FontWeight.w800,
+                                                      color: badgeFg,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                        ],
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -2009,6 +2177,41 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                         ],
                                       ),
                                     ),
+                                    if (canEditPayments) ...[
+                                      const SizedBox(width: 6),
+                                      Tooltip(
+                                        message: 'Edit Payment',
+                                        child: InkWell(
+                                          key: ValueKey(
+                                            'invoice_edit_payment_btn_${bill.shopId}_${bill.billNumber}',
+                                          ),
+                                          onTap: () =>
+                                              EditInvoicePaymentDialog.show(
+                                                context,
+                                                bill,
+                                              ),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEFF6FF),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                            border: Border.all(
+                                              color: const Color(0xFF93C5FD),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 16,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ),
+                                      ),
+                                    ],
                                     const SizedBox(width: 6),
                                     InkWell(
                                       onTap: () => _confirmDeleteBill(context, provider, bill),
@@ -2061,6 +2264,24 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                     color: isPending ? Colors.blueGrey.shade800 : AppTheme.cashColor,
                                   ),
                                 ),
+                                if (bill.discountAmount > 0.005)
+                                  Text(
+                                    'Dis: ${CurrencyFormatter.format(bill.discountAmount)}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                if (bill.advanceAmount > 0.005)
+                                  Text(
+                                    'Adv: ${CurrencyFormatter.format(bill.advanceAmount)}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF0F766E),
+                                    ),
+                                  ),
                                 Text(
                                   isPending
                                       ? 'Due: ${CurrencyFormatter.format(bill.balanceDue)}'

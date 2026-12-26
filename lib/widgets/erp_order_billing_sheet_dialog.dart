@@ -114,6 +114,8 @@ class _MutableLineState {
   double rate;
   final double initialRate;
   double discPercent;
+  bool userOverrodeDisc;
+  bool userEditedRate = false;
   final double gstPercent;
   final int unitsPerCase;
   final String unit;
@@ -136,6 +138,7 @@ class _MutableLineState {
     required this.mrp,
     required this.rate,
     required this.discPercent,
+    this.userOverrodeDisc = false,
     required this.gstPercent,
     required this.unitsPerCase,
     required this.unit,
@@ -194,6 +197,9 @@ class _SkuGroup {
   final String itemKey;
   final String productId;
   final String? variantLabel;
+  final String? catalogProductId;
+  final String? catalogVariantLabel;
+  final bool hasCatalogTarget;
   final String displayName;
   final String skuCode;
   final String company;
@@ -208,6 +214,9 @@ class _SkuGroup {
     required this.itemKey,
     required this.productId,
     this.variantLabel,
+    this.catalogProductId,
+    this.catalogVariantLabel,
+    this.hasCatalogTarget = false,
     required this.displayName,
     required this.skuCode,
     required this.company,
@@ -220,12 +229,24 @@ class _SkuGroup {
 
   int get totalToBeBilled => lines.fold<int>(0, (s, l) => s + l.toBeBilledQty);
   int get totalFreeQty {
-    final prod = OrderCatalogService.findProductById(productId);
-    final res = prod?.resolveVariant(prod.variantByLabel(variantLabel));
+    if (!hasCatalogTarget || catalogProductId == null) return 0;
+    final prod = OrderCatalogService.findProductById(catalogProductId!);
+    final effVariant = prod != null && prod.hasVariants
+        ? OrderCatalogService.findLiveVariant(
+            prod,
+            catalogVariantLabel,
+            fallbackToFirst: (catalogVariantLabel ?? '').trim().isEmpty,
+          )
+        : null;
+    final res = prod != null
+        ? (prod.hasVariants ? prod.resolveVariant(effVariant) : prod)
+        : null;
     final scheme = res?.scheme ?? '';
+    final targetId = catalogProductId!;
+    final targetVar = effVariant?.label ?? catalogVariantLabel;
     final sameItem = !FreeQuantityScheme.isCrossProductScheme(
-      paidProductId: productId,
-      paidVariantLabel: variantLabel,
+      paidProductId: targetId,
+      paidVariantLabel: targetVar,
       freeProductId: res?.freeProductId,
       freeVariantLabel: res?.freeVariantLabel,
     );
@@ -254,9 +275,16 @@ class _ErpOrderBillingSheetDialogState
   late List<SalesOrderModel> _orders;
   final Map<String, bool> _createBillByOrderId = {};
   final Map<String, Map<String, _MutableLineState>> _linesByOrder = {};
+  final Map<String, List<OrderItem>> _syntheticComboItemsByOrder = {};
   final Map<String, TextEditingController> _skuStockCtrls = {};
   final Set<String> _removedLineKeys = {}; // "$orderId::$itemKey"
   final Set<String> _excludedCompanies = {};
+
+  int _dialogDataRev = 0;
+  int _cachedRev = -1;
+  int _cachedCatalogRev = -1;
+  List<_SkuGroup>? _cachedAllSkus;
+  Map<String, ({int totalQty, String summary})>? _cachedComboOffers;
 
   String? _selectedOrderId;
   String? _selectedSkuKey;
@@ -264,6 +292,44 @@ class _ErpOrderBillingSheetDialogState
   bool _hasUnsavedEdits = false;
   bool _includeItemSheet = true;
   bool _includeBillingSheet = true;
+
+  void _invalidateSkuCache() {
+    _dialogDataRev++;
+    _cachedAllSkus = null;
+    _cachedComboOffers = null;
+  }
+
+  ({
+    CatalogProduct? product,
+    ProductPackVariant? variant,
+    bool hasCatalogTarget,
+    double liveStock,
+  })
+  _resolveStockForOrderItem(SalesOrderModel ord, OrderItem it) {
+    final resolved = OrderCatalogService.resolveOrderItemTarget(
+      it,
+      firm: ord.firm,
+    );
+    final double stk;
+    if (resolved.hasCatalogTarget && resolved.product != null) {
+      stk = OrderCatalogService.getLiveStock(
+        resolved.product!.id,
+        variantLabel: resolved.variant?.label ?? it.variantLabel,
+        includeOrderReservations: false,
+      );
+    } else {
+      stk = OrderCatalogService.getLegacyOrderStock(
+        it.productId,
+        variantLabel: it.variantLabel,
+      );
+    }
+    return (
+      product: resolved.product,
+      variant: resolved.variant,
+      hasCatalogTarget: resolved.hasCatalogTarget,
+      liveStock: stk,
+    );
+  }
 
   @override
   void initState() {
@@ -281,36 +347,89 @@ class _ErpOrderBillingSheetDialogState
   void _initStateMaps() {
     _disposeLineControllers();
     _linesByOrder.clear();
+    _syntheticComboItemsByOrder.clear();
     _skuStockCtrls.clear();
 
     for (final ord in _orders) {
       _createBillByOrderId.putIfAbsent(ord.id, () => true);
       final map = <String, _MutableLineState>{};
-      for (final it in ord.items) {
+      final missingCombos =
+          OrderCatalogService.expandMissingComboChildrenForOrder(ord);
+      if (missingCombos.isNotEmpty) {
+        _syntheticComboItemsByOrder[ord.id] = missingCombos;
+      }
+      final effectiveItems = missingCombos.isEmpty
+          ? ord.items
+          : <OrderItem>[...ord.items, ...missingCombos];
+      for (final it in effectiveItems) {
         final key = it.cartKey;
+        final stockKey = it.baseCartKey;
         if (_removedLineKeys.contains('${ord.id}::$key')) continue;
-        final pricing = OrderCatalogService.getLivePricing(
-          it.productId,
-          variantLabel: it.variantLabel,
-        );
-        final prod = OrderCatalogService.findProductById(it.productId);
-        final resolvedMrp = pricing.mrp > 0 ? pricing.mrp : (prod?.mrp ?? 0.0);
+        final resolved = _resolveStockForOrderItem(ord, it);
+        final prod = resolved.product;
+        final effPid = prod?.id ?? it.productId;
+        final effVarLabel = resolved.variant?.label ?? it.variantLabel;
+        final pricing = resolved.hasCatalogTarget
+            ? OrderCatalogService.getLivePricing(
+                effPid,
+                variantLabel: effVarLabel,
+              )
+            : (
+                rate: 0.0,
+                purchaseRate: 0.0,
+                mrp: 0.0,
+                gstPercent: it.gstPercent,
+                hsnCode: '',
+                unitsPerCase: it.unitsPerCase > 0 ? it.unitsPerCase : 24,
+                unit: it.unit,
+              );
+        final resolvedMrp = pricing.mrp > 0
+            ? pricing.mrp
+            : (resolved.hasCatalogTarget ? (prod?.mrp ?? 0.0) : 0.0);
+        final catalogRate = pricing.rate > 0
+            ? pricing.rate
+            : pricing.purchaseRate;
+        final useLiveCatalogRate =
+            !it.isFreeGift &&
+            resolved.hasCatalogTarget &&
+            !it.customRateLock &&
+            it.gheeMarginPerKg <= 0 &&
+            catalogRate > 0;
         final resolvedRate = it.isFreeGift
             ? 0.0
-            : (it.rate > 0
-                  ? it.rate
-                  : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate));
+            : (useLiveCatalogRate
+                  ? catalogRate
+                  : (it.rate > 0 ? it.rate : catalogRate));
         final resolvedGst = it.isFreeGift
             ? 0.0
-            : (pricing.gstPercent > 0 ? pricing.gstPercent : it.gstPercent);
+            : (resolved.hasCatalogTarget
+                  ? pricing.gstPercent
+                  : (pricing.gstPercent > 0
+                        ? pricing.gstPercent
+                        : it.gstPercent));
         final upc = it.unitsPerCase > 0
             ? it.unitsPerCase
             : pricing.unitsPerCase;
-        final liveStk = OrderCatalogService.getLiveStock(
-          it.productId,
-          variantLabel: it.variantLabel,
-          includeOrderReservations: false,
-        );
+        final liveStk = resolved.liveStock;
+
+        final initialDisc = it.isFreeGift
+            ? 0.0
+            : (it.schemePerCase > 0
+                  ? OrderItem.discountPercentForCaseScheme(
+                      schemePerCase: it.schemePerCase,
+                      rate: resolvedRate,
+                      gstPercent: resolvedGst,
+                      unitsPerCase: upc,
+                    )
+                  : (it.discountPercent > 0.0001
+                        ? it.discountPercent
+                        : _resolveLineAutoDisc(
+                            ord,
+                            it,
+                            it.totalUnits,
+                            upc,
+                            fallbackCompany: prod?.company,
+                          )));
 
         map[key] = _MutableLineState(
           order: ord,
@@ -320,13 +439,14 @@ class _ErpOrderBillingSheetDialogState
           toBeBilledQty: it.totalUnits,
           mrp: resolvedMrp,
           rate: resolvedRate,
-          discPercent: it.discountPercent,
+          discPercent: initialDisc,
+          userOverrodeDisc: it.discountPercent > 0.0001,
           gstPercent: resolvedGst,
           unitsPerCase: upc,
           unit: it.unit.toUpperCase(),
         );
         _skuStockCtrls.putIfAbsent(
-          key,
+          stockKey,
           () => TextEditingController(text: '${liveStk.toInt()}'),
         );
       }
@@ -339,7 +459,8 @@ class _ErpOrderBillingSheetDialogState
         _selectedOrderId = _orders.first.id;
       }
     }
-    final skus = _buildSkuGroups();
+    _invalidateSkuCache();
+    final skus = _getAllSkuGroups();
     if (skus.isNotEmpty &&
         (_selectedSkuKey == null ||
             !skus.any((s) => s.itemKey == _selectedSkuKey))) {
@@ -413,43 +534,42 @@ class _ErpOrderBillingSheetDialogState
         .toUpperCase();
   }
 
-  List<_SkuGroup> _buildSkuGroups({bool applyCompanyFilter = true}) {
+  List<_SkuGroup> _getAllSkuGroups() {
+    final catRev = OrderCatalogService.catalogRevision;
+    if (_cachedAllSkus != null &&
+        _cachedRev == _dialogDataRev &&
+        _cachedCatalogRev == catRev) {
+      return _cachedAllSkus!;
+    }
     final map = <String, _SkuGroup>{};
     for (final ord in _selectedOrders) {
       final lineMap = _linesByOrder[ord.id];
       if (lineMap == null) continue;
       for (final l in lineMap.values) {
-        if (applyCompanyFilter &&
-            _excludedCompanies.contains(l.sourceItem.company.trim())) {
+        final stkKey = l.sourceItem.baseCartKey;
+        final existing = map[stkKey];
+        if (existing != null) {
+          existing.lines.add(l);
           continue;
         }
-        final stk = OrderCatalogService.getLiveStock(
-          l.sourceItem.productId,
+        final resolved = _resolveStockForOrderItem(ord, l.sourceItem);
+        final prod = resolved.product;
+        map[stkKey] = _SkuGroup(
+          itemKey: stkKey,
+          productId: l.sourceItem.productId,
           variantLabel: l.sourceItem.variantLabel,
-          includeOrderReservations: false,
-        );
-        final prod = OrderCatalogService.findProductById(
-          l.sourceItem.productId,
-        );
-        map
-            .putIfAbsent(
-              l.itemKey,
-              () => _SkuGroup(
-                itemKey: l.itemKey,
-                productId: l.sourceItem.productId,
-                variantLabel: l.sourceItem.variantLabel,
-                displayName: l.displayName,
-                skuCode: _resolveSkuCode(l.sourceItem, prod),
-                company: l.sourceItem.company,
-                unit: l.unit,
-                unitsPerCase: l.unitsPerCase,
-                mrp: l.mrp,
-                rate: l.rate,
-                liveStock: stk,
-              ),
-            )
-            .lines
-            .add(l);
+          catalogProductId: prod?.id,
+          catalogVariantLabel: resolved.variant?.label ?? l.sourceItem.variantLabel,
+          hasCatalogTarget: resolved.hasCatalogTarget,
+          displayName: l.displayName,
+          skuCode: _resolveSkuCode(l.sourceItem, prod),
+          company: l.sourceItem.company,
+          unit: l.unit,
+          unitsPerCase: l.unitsPerCase,
+          mrp: l.mrp,
+          rate: l.rate,
+          liveStock: resolved.liveStock,
+        )..lines.add(l);
       }
     }
     final list = map.values.toList()
@@ -461,8 +581,218 @@ class _ErpOrderBillingSheetDialogState
           b.displayName.toLowerCase(),
         );
       });
+    _cachedAllSkus = list;
+    _cachedRev = _dialogDataRev;
+    _cachedCatalogRev = catRev;
+    _cachedComboOffers = _computeComboOfferMap(list);
     return list;
   }
+
+  List<_SkuGroup> _buildSkuGroups({bool applyCompanyFilter = true}) {
+    final all = _getAllSkuGroups();
+    if (!applyCompanyFilter || _excludedCompanies.isEmpty) return all;
+    return all
+        .where((s) => !_excludedCompanies.contains(s.company.trim()))
+        .toList(growable: false);
+  }
+
+  Map<String, ({int totalQty, String summary})> _computeComboOfferMap(
+    List<_SkuGroup> skus,
+  ) {
+    final result = <String, ({int totalQty, String summary})>{};
+    for (final sku in skus) {
+      final qtyByName = <String, int>{};
+      var total = 0;
+      for (final parentLine in sku.lines) {
+        final pCombo = parentLine.sourceItem.comboParentKey;
+        if (pCombo != null && pCombo.trim().isNotEmpty) continue;
+        final map = _linesByOrder[parentLine.order.id];
+        if (map == null) continue;
+        final parentKey = parentLine.sourceItem.baseCartKey;
+        for (final childLine in map.values) {
+          if (childLine.sourceItem.comboParentKey?.trim() != parentKey) {
+            continue;
+          }
+          if (childLine.toBeBilledQty <= 0) continue;
+          final label =
+              '${childLine.displayName}${childLine.sourceItem.isFreeGift ? " (FREE)" : ""}';
+          qtyByName[label] = (qtyByName[label] ?? 0) + childLine.toBeBilledQty;
+          total += childLine.toBeBilledQty;
+        }
+      }
+      result[sku.itemKey] = (
+        totalQty: total,
+        summary: qtyByName.entries
+            .map((e) => '+${e.value} ${e.key}')
+            .join(', '),
+      );
+    }
+    return result;
+  }
+
+  ({int totalQty, String summary}) _comboOfferForSku(_SkuGroup sku) {
+    final cached = _cachedComboOffers;
+    if (cached != null && cached.containsKey(sku.itemKey)) {
+      return cached[sku.itemKey]!;
+    }
+    final map = _computeComboOfferMap([sku]);
+    return map[sku.itemKey] ?? (totalQty: 0, summary: '');
+  }
+
+  Future<void> _handleSetStock(
+    _SkuGroup sku,
+    CollectionProvider provider,
+    String rawText,
+  ) async {
+    final trimmed = rawText.trim();
+    final parsed = trimmed.isEmpty ? sku.liveStock : double.tryParse(trimmed);
+    if (parsed == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Enter a valid stock number for ${sku.displayName}.'),
+        ),
+      );
+      return;
+    }
+    final safeStock = parsed < 0 ? 0.0 : parsed;
+    final ctrl = _skuStockCtrls[sku.itemKey];
+    if (ctrl != null) {
+      final str = '${safeStock.toInt()}';
+      if (ctrl.text != str) ctrl.text = str;
+    }
+    if (sku.hasCatalogTarget && sku.catalogProductId != null) {
+      await provider.adjustProductVariantStock(
+        productId: sku.catalogProductId!,
+        variantLabel: sku.catalogVariantLabel,
+        newStockUnits: safeStock,
+      );
+    } else {
+      await provider.setLegacyOrderAllocationStock(
+        productId: sku.productId,
+        variantLabel: sku.variantLabel,
+        newStockUnits: safeStock,
+      );
+    }
+    _invalidateSkuCache();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            sku.hasCatalogTarget
+                ? 'Stock set: ${sku.displayName} → ${safeStock.toInt()} UT'
+                : 'Stock set for billing: ${sku.displayName} → ${safeStock.toInt()} UT',
+          ),
+        ),
+      );
+  }
+
+  double _resolveLineAutoDisc(
+    SalesOrderModel ord,
+    OrderItem it,
+    int totalUnits,
+    int upc, {
+    String? fallbackCompany,
+  }) {
+    final safeUpc = upc > 0 ? upc : 1;
+    final cases = safeUpc > 1 ? (totalUnits ~/ safeUpc) : 0;
+    final units = safeUpc > 1 ? (totalUnits % safeUpc) : totalUnits;
+    return OrderCatalogService.resolveEffectiveSchemePercent(
+      firm: ord.firm,
+      company: it.company.isNotEmpty ? it.company : (fallbackCompany ?? ''),
+      productId: it.productId,
+      variantLabel: it.variantLabel,
+      cases: cases,
+      units: units,
+      unitsPerCase: safeUpc,
+    );
+  }
+
+  void _refreshAutoDiscForLine(_MutableLineState line) {
+    if (line.userOverrodeDisc || line.sourceItem.isFreeGift) return;
+    final prod = OrderCatalogService.findProductById(line.sourceItem.productId);
+    final nextDisc = _resolveLineAutoDisc(
+      line.order,
+      line.sourceItem,
+      line.toBeBilledQty,
+      line.unitsPerCase,
+      fallbackCompany: prod?.company,
+    );
+    line.discPercent = nextDisc;
+    final str = _MutableLineState._fmtNum(nextDisc);
+    if (line.discCtrl.text != str) {
+      line.discCtrl.value = TextEditingValue(
+        text: str,
+        selection: TextSelection.collapsed(offset: str.length),
+      );
+    }
+  }
+
+  void _syncComboChildrenForParentLine(_MutableLineState parentLine) {
+    final pCombo = parentLine.sourceItem.comboParentKey;
+    if (pCombo != null && pCombo.trim().isNotEmpty) return;
+    final map = _linesByOrder[parentLine.order.id];
+    if (map == null) return;
+    final parentBaseKey = parentLine.sourceItem.baseCartKey;
+    final linked = map.values
+        .where((l) => l.sourceItem.comboParentKey?.trim() == parentBaseKey)
+        .toList();
+    if (linked.isEmpty) return;
+
+    final rules = OrderCatalogService.findComboRulesFor(
+      firm: parentLine.order.firm,
+      parentProductId: parentLine.sourceItem.productId,
+      parentVariantLabel: parentLine.sourceItem.variantLabel,
+    );
+    if (rules.isEmpty) return;
+
+    final expectedByChildBase = <String, int>{};
+    final quantities = OrderCatalogService.comboQuantityForOrderItem(
+      parentLine.order, parentLine.sourceItem, parentLine.toBeBilledQty,
+    );
+    if (parentLine.toBeBilledQty > 0) {
+      for (final rule in rules) {
+        for (final g in rule.computeGrants(
+          parentTotalUnits: parentLine.toBeBilledQty,
+          parentUnitsPerCase: parentLine.unitsPerCase,
+          parentCases: quantities.cases,
+          parentLooseUnits: quantities.units,
+          parentPcsPerPatti: parentLine.sourceItem.pcsPerPatti,
+          lookupProduct: OrderCatalogService.findProductById,
+        )) {
+          final ck = OrderItem.cartKeyFor(
+            g.child.childProductId,
+            g.childVariant?.label ?? g.child.childVariantLabel,
+          );
+          expectedByChildBase[ck] =
+              (expectedByChildBase[ck] ?? 0) + g.totalUnits;
+        }
+      }
+    }
+
+    for (final childLine in linked) {
+      final nextQty =
+          expectedByChildBase[childLine.sourceItem.baseCartKey] ?? 0;
+      childLine.toBeBilledQty = nextQty;
+      final str = '$nextQty';
+      if (childLine.qtyCtrl.text != str) {
+        childLine.qtyCtrl.value = TextEditingValue(
+          text: str,
+          selection: TextSelection.collapsed(offset: str.length),
+        );
+      }
+      _refreshAutoDiscForLine(childLine);
+    }
+  }
+
+  /// Checks whether the precomputed combo cache exists or computes for [sku].
+  ({int totalQty, String summary}) _lookupComboOfferForSku(_SkuGroup sku) =>
+      _comboOfferForSku(sku);
 
   void _syncQtyText(_MutableLineState line, int newQty) {
     final safe = newQty.clamp(0, 1000000);
@@ -474,6 +804,8 @@ class _ErpOrderBillingSheetDialogState
         selection: TextSelection.collapsed(offset: str.length),
       );
     }
+    _refreshAutoDiscForLine(line);
+    _syncComboChildrenForParentLine(line);
   }
 
   void _syncDamageOrReturns(_MutableLineState line, {int? dmg, int? ret}) {
@@ -493,11 +825,7 @@ class _ErpOrderBillingSheetDialogState
       if (lineMap == null) continue;
       final keysToRemove = <String>[];
       for (final entry in lineMap.entries) {
-        final stk = OrderCatalogService.getLiveStock(
-          entry.value.sourceItem.productId,
-          variantLabel: entry.value.sourceItem.variantLabel,
-          includeOrderReservations: false,
-        );
+        final stk = _resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock;
         if (stk <= 0.0001 || entry.value.toBeBilledQty <= 0) {
           keysToRemove.add(entry.key);
         }
@@ -509,6 +837,7 @@ class _ErpOrderBillingSheetDialogState
         removed++;
       }
     }
+    _invalidateSkuCache();
     final skus = _buildSkuGroups();
     if (skus.isNotEmpty && !skus.any((s) => s.itemKey == _selectedSkuKey)) {
       _selectedSkuKey = skus.first.itemKey;
@@ -539,12 +868,18 @@ class _ErpOrderBillingSheetDialogState
     final finalUnits = <String, Map<String, int>>{};
     final finalDiscounts = <String, Map<String, double>>{};
     final finalRates = <String, Map<String, double>>{};
+    final manualRateLocks = <String, Set<String>>{};
     for (final ord in _selectedOrders) {
       finalUnits[ord.id] = {};
       finalDiscounts[ord.id] = {};
       finalRates[ord.id] = {};
+      manualRateLocks[ord.id] = <String>{};
       final map = _linesByOrder[ord.id] ?? {};
-      for (final it in ord.items) {
+      final synth = _syntheticComboItemsByOrder[ord.id] ?? const <OrderItem>[];
+      final allOrderItems = synth.isEmpty
+          ? ord.items
+          : <OrderItem>[...ord.items, ...synth];
+      for (final it in allOrderItems) {
         final line = map[it.cartKey];
         if (line == null) {
           finalUnits[ord.id]![it.cartKey] = 0;
@@ -552,6 +887,10 @@ class _ErpOrderBillingSheetDialogState
           finalUnits[ord.id]![it.cartKey] = line.toBeBilledQty;
           finalDiscounts[ord.id]![it.cartKey] = line.discPercent;
           finalRates[ord.id]![it.cartKey] = line.rate;
+          if (line.userEditedRate &&
+              (line.rate - line.initialRate).abs() > 0.0001) {
+            manualRateLocks[ord.id]!.add(it.cartKey);
+          }
         }
       }
     }
@@ -560,6 +899,9 @@ class _ErpOrderBillingSheetDialogState
       finalUnitsByOrderAndItemKey: finalUnits,
       discountPercentByOrderAndItemKey: finalDiscounts,
       rateByOrderAndItemKey: finalRates,
+      manualRateLockedKeysByOrder: manualRateLocks,
+      extraItemsForOrder: (ord) =>
+          _syntheticComboItemsByOrder[ord.id] ?? const <OrderItem>[],
       removeZeroQtyLines: true,
     );
   }
@@ -686,7 +1028,8 @@ class _ErpOrderBillingSheetDialogState
               for (final line
                   in (_linesByOrder[order.id]?.values ??
                       const <_MutableLineState>[]))
-                if (line.toBeBilledQty > 0 &&
+                if (line.userEditedRate &&
+                    line.toBeBilledQty > 0 &&
                     (line.rate - line.initialRate).abs() > 0.00005)
                   line.itemKey,
             },
@@ -711,8 +1054,12 @@ class _ErpOrderBillingSheetDialogState
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final allSkus = _buildSkuGroups(applyCompanyFilter: false);
-    final visibleSkus = _buildSkuGroups(applyCompanyFilter: true);
+    final allSkus = _getAllSkuGroups();
+    final visibleSkus = _excludedCompanies.isEmpty
+        ? allSkus
+        : allSkus
+              .where((s) => !_excludedCompanies.contains(s.company.trim()))
+              .toList(growable: false);
     final companies = _availableCompanies;
     final shortageCount = allSkus
         .where((s) => s.totalToBeBilledWithFree > s.liveStock + 0.0001)
@@ -1302,6 +1649,7 @@ class _ErpOrderBillingSheetDialogState
                                         MaterialTapTargetSize.shrinkWrap,
                                     onChanged: (v) => setState(() {
                                       _createBillByOrderId[ord.id] = v == true;
+                                      _invalidateSkuCache();
                                     }),
                                   ),
                                 ),
@@ -1378,7 +1726,12 @@ class _ErpOrderBillingSheetDialogState
                               align: TextAlign.center,
                             ),
                             _gridTextCell(
-                              line.displayName,
+                              (line.sourceItem.comboParentKey != null &&
+                                      line.sourceItem.comboParentKey!
+                                          .trim()
+                                          .isNotEmpty)
+                                  ? '${line.displayName} (Combo Offer)'
+                                  : line.displayName,
                               widths[1],
                               height: 36,
                               bold: true,
@@ -1408,6 +1761,9 @@ class _ErpOrderBillingSheetDialogState
                                           0,
                                           1000000,
                                         );
+                                    _refreshAutoDiscForLine(line);
+                                    _syncComboChildrenForParentLine(line);
+                                    _invalidateSkuCache();
                                     _hasUnsavedEdits = true;
                                   });
                                 },
@@ -1435,6 +1791,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.rate =
                                       double.tryParse(v.trim()) ?? line.rate;
+                                  line.userEditedRate = true;
                                   _hasUnsavedEdits = true;
                                 }),
                               ),
@@ -1449,6 +1806,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     dmg: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _invalidateSkuCache();
                                   _hasUnsavedEdits = true;
                                 }),
                               ),
@@ -1463,6 +1821,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     ret: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _invalidateSkuCache();
                                   _hasUnsavedEdits = true;
                                 }),
                               ),
@@ -1474,6 +1833,7 @@ class _ErpOrderBillingSheetDialogState
                                 ctrl: line.discCtrl,
                                 decimal: true,
                                 onChanged: (v) => setState(() {
+                                  line.userOverrodeDisc = true;
                                   line.discPercent =
                                       (double.tryParse(v.trim()) ?? 0.0).clamp(
                                         0.0,
@@ -1613,9 +1973,20 @@ class _ErpOrderBillingSheetDialogState
                                 align: TextAlign.right,
                               ),
                               _gridTextCell(
-                                sku.totalFreeQty > 0
-                                    ? '${sku.totalToBeBilled} (+${sku.totalFreeQty} Free)'
-                                    : '${sku.totalToBeBilled}',
+                                () {
+                                  final combo = _lookupComboOfferForSku(sku);
+                                  if (sku.totalFreeQty > 0 &&
+                                      combo.totalQty > 0) {
+                                    return '${sku.totalToBeBilled} (+${sku.totalFreeQty} Free, +${combo.totalQty} Offer)';
+                                  }
+                                  if (sku.totalFreeQty > 0) {
+                                    return '${sku.totalToBeBilled} (+${sku.totalFreeQty} Free)';
+                                  }
+                                  if (combo.totalQty > 0) {
+                                    return '${sku.totalToBeBilled} (+${combo.totalQty} Offer)';
+                                  }
+                                  return '${sku.totalToBeBilled}';
+                                }(),
                                 widths[4],
                                 height: 36,
                                 align: TextAlign.right,
@@ -1645,9 +2016,17 @@ class _ErpOrderBillingSheetDialogState
                                       width: 68,
                                       height: 26,
                                       child: TextField(
+                                        key: ValueKey(
+                                          'sfa_sku_stock_input_${sku.itemKey}',
+                                        ),
                                         controller: stockCtrl,
                                         keyboardType: TextInputType.number,
                                         textAlign: TextAlign.right,
+                                        onSubmitted: (val) => _handleSetStock(
+                                          sku,
+                                          provider,
+                                          val,
+                                        ),
                                         style: const TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w800,
@@ -1665,38 +2044,31 @@ class _ErpOrderBillingSheetDialogState
                                       ),
                                     ),
                                     const SizedBox(width: 5),
-                                    InkWell(
-                                      onTap: () async {
-                                        final parsed =
-                                            double.tryParse(
-                                              stockCtrl?.text.trim() ?? '',
-                                            ) ??
-                                            sku.liveStock;
-                                        await provider
-                                            .adjustProductVariantStock(
-                                              productId: sku.productId,
-                                              variantLabel: sku.variantLabel,
-                                              newStockUnits: parsed,
-                                            );
-                                        setState(() {});
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 4,
+                                    Material(
+                                      color: const Color(0xFF1E3A5F),
+                                      borderRadius: BorderRadius.circular(3),
+                                      child: InkWell(
+                                        key: ValueKey(
+                                          'sfa_sku_set_btn_${sku.itemKey}',
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF1E3A5F),
-                                          borderRadius: BorderRadius.circular(
-                                            3,
+                                        borderRadius: BorderRadius.circular(3),
+                                        onTap: () => _handleSetStock(
+                                          sku,
+                                          provider,
+                                          stockCtrl?.text ?? '',
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 4,
                                           ),
-                                        ),
-                                        child: const Text(
-                                          'Set',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
+                                          child: const Text(
+                                            'Set',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1728,8 +2100,15 @@ class _ErpOrderBillingSheetDialogState
               child: Text(
                 activeSku == null
                     ? 'Order Details'
-                    : 'Order Details  •  ${activeSku.displayName}  (Ordered: ${activeSku.totalToBeBilled} / Org: ${activeSku.totalOrgQty} / Live Stock: ${activeSku.liveStock.toInt()})',
-                maxLines: 1,
+                    : () {
+                        final combo = _lookupComboOfferForSku(activeSku);
+                        final base =
+                            'Order Details  •  ${activeSku.displayName}  (Ordered: ${activeSku.totalToBeBilled} / Org: ${activeSku.totalOrgQty} / Live Stock: ${activeSku.liveStock.toInt()})';
+                        return combo.totalQty > 0
+                            ? '$base  •  Offer: ${combo.summary}'
+                            : base;
+                      }(),
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 12,
@@ -1776,9 +2155,14 @@ class _ErpOrderBillingSheetDialogState
                               color: const Color(0xFF475569),
                             ),
                             _gridTextCell(
-                              MarathiSearchHelper.toProperEnglishName(
-                                line.order.shopName,
-                              ).toUpperCase(),
+                              (line.sourceItem.comboParentKey != null &&
+                                      line.sourceItem.comboParentKey!
+                                          .trim()
+                                          .isNotEmpty)
+                                  ? '${MarathiSearchHelper.toProperEnglishName(line.order.shopName).toUpperCase()} (Combo)'
+                                  : MarathiSearchHelper.toProperEnglishName(
+                                      line.order.shopName,
+                                    ).toUpperCase(),
                               widths[2],
                               height: 36,
                               bold: true,
@@ -1810,6 +2194,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.rate =
                                       double.tryParse(v.trim()) ?? line.rate;
+                                  line.userEditedRate = true;
                                   _hasUnsavedEdits = true;
                                 }),
                               ),
@@ -1830,6 +2215,9 @@ class _ErpOrderBillingSheetDialogState
                                           0,
                                           1000000,
                                         );
+                                    _refreshAutoDiscForLine(line);
+                                    _syncComboChildrenForParentLine(line);
+                                    _invalidateSkuCache();
                                     _hasUnsavedEdits = true;
                                   });
                                 },
@@ -1845,6 +2233,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     dmg: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _invalidateSkuCache();
                                   _hasUnsavedEdits = true;
                                 }),
                               ),
@@ -1859,6 +2248,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     ret: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _invalidateSkuCache();
                                   _hasUnsavedEdits = true;
                                 }),
                               ),

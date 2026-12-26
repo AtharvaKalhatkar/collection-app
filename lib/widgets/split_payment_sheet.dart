@@ -7,6 +7,7 @@ import '../utils/currency_formatter.dart';
 import 'cash_counter_card.dart';
 import 'cheque_camera_capture.dart';
 import '../services/cheque_ocr_service.dart';
+import 'payment_adjustment_controls.dart';
 import 'payment_qr_dialog.dart';
 
 /// Represents a single mode leg in a split or single-mode bill receipt
@@ -26,6 +27,8 @@ class SplitPaymentResult {
   final DateTime? chequeDate;
   final String? chequePhotoBase64;
   final String? note;
+  final double discountAmount;
+  final double advanceCredited;
 
   const SplitPaymentResult({
     required this.legs,
@@ -33,6 +36,8 @@ class SplitPaymentResult {
     this.chequeDate,
     this.chequePhotoBase64,
     this.note,
+    this.discountAmount = 0.0,
+    this.advanceCredited = 0.0,
   });
 
   double get totalPaid => legs.fold<double>(0.0, (s, l) => s + l.amount);
@@ -66,7 +71,20 @@ class SplitPaymentEntryForm extends StatefulWidget {
   final PaymentMode? initialMode;
   final bool showCashCounter;
   final bool showCashCounterOnCash;
+  final bool requireCashCounter;
   final bool compact;
+  final double availableOutletAdvance;
+  final Map<PaymentMode, double>? initialModeAmounts;
+  final Map<int, int>? initialCashDenominations;
+  final double initialDiscount;
+  final bool initialExcessAsAdvance;
+  final String? initialBankName;
+  final String? initialReferenceNumber;
+  final String? initialChequeBankName;
+  final String? initialChequeNumber;
+  final DateTime? initialChequeDate;
+  final String? initialChequePhotoBase64;
+  final String? initialNote;
   final String submitLabel;
   final ValueChanged<SplitPaymentResult> onSubmit;
   final VoidCallback? onCancel;
@@ -82,7 +100,20 @@ class SplitPaymentEntryForm extends StatefulWidget {
     this.initialMode,
     this.showCashCounter = false,
     this.showCashCounterOnCash = false,
+    this.requireCashCounter = true,
     this.compact = false,
+    this.availableOutletAdvance = 0.0,
+    this.initialModeAmounts,
+    this.initialCashDenominations,
+    this.initialDiscount = 0.0,
+    this.initialExcessAsAdvance = true,
+    this.initialBankName,
+    this.initialReferenceNumber,
+    this.initialChequeBankName,
+    this.initialChequeNumber,
+    this.initialChequeDate,
+    this.initialChequePhotoBase64,
+    this.initialNote,
     this.submitLabel = 'Save Receipt',
     required this.onSubmit,
     this.onCancel,
@@ -110,6 +141,8 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   final TextEditingController _chequeNoCtrl = TextEditingController();
   final TextEditingController _chequeBankCtrl = TextEditingController();
   final TextEditingController _noteCtrl = TextEditingController();
+  final TextEditingController _discountCtrl = TextEditingController();
+  bool _excessAsAdvance = true;
   final Set<PaymentMode> _selectedModes = {};
   String? _selectedBank;
   DateTime? _chequeDate;
@@ -130,25 +163,65 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   }
 
   void _applyInitialPrefill() {
-    _cashCtrl.clear();
-    _upiCtrl.clear();
-    _bankCtrl.clear();
-    _chequeCtrl.clear();
-    _selectedModes.clear();
+    _updatingCashFromCounter = true;
+    try {
+      _cashCtrl.clear();
+      _upiCtrl.clear();
+      _bankCtrl.clear();
+      _chequeCtrl.clear();
+      _selectedModes.clear();
+      _clearCashCounterCounts();
 
-    final initAmt = widget.initialAmount;
-    if (initAmt != null && initAmt > 0.001) {
-      final capped = widget.balanceDue > 0
-          ? initAmt.clamp(0.0, widget.balanceDue).toDouble()
-          : initAmt;
-      final mode = widget.initialMode ?? PaymentMode.cash;
-      _controllerFor(mode).text = _fmtInit(capped);
-      _selectedModes.add(mode);
-      return;
-    }
-    if (widget.prefillFullCash && widget.balanceDue > 0) {
-      _cashCtrl.text = _fmtInit(widget.balanceDue);
-      _selectedModes.add(PaymentMode.cash);
+      _excessAsAdvance = widget.initialExcessAsAdvance;
+      if (widget.initialDiscount > 0.001) {
+        _discountCtrl.text = _fmtInit(widget.initialDiscount);
+      } else {
+        _discountCtrl.clear();
+      }
+      _selectedBank =
+          (widget.initialBankName != null &&
+              widget.initialBankName!.trim().isNotEmpty)
+          ? widget.initialBankName
+          : null;
+      _refNoCtrl.text = widget.initialReferenceNumber ?? '';
+      _chequeBankCtrl.text = widget.initialChequeBankName ?? '';
+      _chequeNoCtrl.text = widget.initialChequeNumber ?? '';
+      _chequeDate = widget.initialChequeDate;
+      _chequePhotoBase64 = widget.initialChequePhotoBase64;
+      _noteCtrl.text = widget.initialNote ?? '';
+
+      if (widget.initialCashDenominations != null) {
+        for (final entry in widget.initialCashDenominations!.entries) {
+          if (entry.value > 0 && _cashCountCtrls.containsKey(entry.key)) {
+            _cashCountCtrls[entry.key]!.text = '${entry.value}';
+          }
+        }
+      }
+
+      final modeAmounts = widget.initialModeAmounts;
+      if (modeAmounts != null && modeAmounts.isNotEmpty) {
+        for (final entry in modeAmounts.entries) {
+          if (entry.value > 0.001) {
+            _controllerFor(entry.key).text = _fmtInit(entry.value);
+            _selectedModes.add(entry.key);
+          }
+        }
+        return;
+      }
+
+      final initAmt = widget.initialAmount;
+      if (initAmt != null && initAmt > 0.001) {
+        final mode = widget.initialMode ?? PaymentMode.cash;
+        _controllerFor(mode).text = _fmtInit(initAmt);
+        _selectedModes.add(mode);
+        return;
+      }
+      if (widget.prefillFullCash && widget.balanceDue > 0) {
+        _cashCtrl.text = _fmtInit(widget.balanceDue);
+        _selectedModes.add(PaymentMode.cash);
+      }
+    } finally {
+      _updatingCashFromCounter = false;
     }
   }
 
@@ -160,14 +233,6 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         oldWidget.initialAmount != widget.initialAmount ||
         oldWidget.initialMode != widget.initialMode ||
         oldWidget.firmName != widget.firmName) {
-      _refNoCtrl.clear();
-      _chequeNoCtrl.clear();
-      _chequeBankCtrl.clear();
-      _noteCtrl.clear();
-      _selectedBank = null;
-      _chequeDate = null;
-      _chequePhotoBase64 = null;
-      _clearCashCounterCounts();
       _applyInitialPrefill();
     }
   }
@@ -219,6 +284,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     _chequeNoCtrl.dispose();
     _chequeBankCtrl.dispose();
     _noteCtrl.dispose();
+    _discountCtrl.dispose();
     super.dispose();
   }
 
@@ -345,10 +411,13 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     if (_isReadingCheque) return;
     final total = _totalReceiving;
     final counts = _cashCounts();
-    if ((widget.showCashCounter ||
-            (widget.showCashCounterOnCash && counts.isNotEmpty)) &&
+    if (((widget.showCashCounter && widget.requireCashCounter) ||
+            (counts.isNotEmpty &&
+                (widget.showCashCounter || widget.showCashCounterOnCash))) &&
         _cashAmt > 0.001) {
-      if (widget.showCashCounter && counts.isEmpty) {
+      if (widget.showCashCounter &&
+          widget.requireCashCounter &&
+          counts.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Enter cash note or coin counts before saving'),
@@ -377,11 +446,18 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
       );
       return;
     }
-    if (total > widget.balanceDue + 1.0) {
+    final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
+    final adj = computePaymentAdjustments(
+      billDue: widget.balanceDue,
+      enteredAmount: total,
+      typedDiscount: typedDis,
+      excessAsAdvance: _excessAsAdvance,
+    );
+    if (total > widget.balanceDue + 0.005 && !_excessAsAdvance) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Total (${CurrencyFormatter.format(total)}) exceeds balance due (${CurrencyFormatter.format(widget.balanceDue)})',
+            'Extra amount exceeds balance due (${CurrencyFormatter.format(widget.balanceDue)}). Select Advance to carry extra to next bill.',
           ),
         ),
       );
@@ -459,6 +535,8 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         chequeDate: _chequeAmt > 0.001 ? _chequeDate : null,
         chequePhotoBase64: _chequeAmt > 0.001 ? _chequePhotoBase64 : null,
         note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        discountAmount: adj.discount,
+        advanceCredited: adj.advanceCredited,
       ),
     );
   }
@@ -523,9 +601,14 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         (_selectedBank != null && banks.contains(_selectedBank))
         ? _selectedBank
         : banks.first;
-    final remainingPending = (widget.balanceDue - _totalReceiving) > 0
-        ? (widget.balanceDue - _totalReceiving)
-        : 0.0;
+    final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
+    final adj = computePaymentAdjustments(
+      billDue: widget.balanceDue,
+      enteredAmount: _totalReceiving,
+      typedDiscount: typedDis,
+      excessAsAdvance: _excessAsAdvance,
+    );
+    final remainingPending = adj.remainingDue;
     final needsOnlineBankOrRef = _upiAmt > 0 || _bankAmt > 0;
     final hasChequeAmt =
         _chequeAmt > 0 || _selectedModes.contains(PaymentMode.cheque);
@@ -941,6 +1024,18 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
           ),
         ],
         const SizedBox(height: 8),
+        PaymentAdjustmentControls(
+          billDue: widget.balanceDue,
+          enteredAmount: _totalReceiving,
+          discountController: _discountCtrl,
+          excessAsAdvance: _excessAsAdvance,
+          availableOutletAdvance: widget.availableOutletAdvance,
+          compact: widget.compact,
+          onExcessModeChanged: (asAdv) =>
+              setState(() => _excessAsAdvance = asAdv),
+          onChanged: () => setState(() {}),
+        ),
+        const SizedBox(height: 8),
         // Live Settlement Math Readout
         Container(
           padding: const EdgeInsets.all(10),
@@ -981,6 +1076,56 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   ),
                 ],
               ),
+              if (adj.discount > 0.005) ...[
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Outlet Dis:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      CurrencyFormatter.format(adj.discount),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (adj.advanceCredited > 0.005) ...[
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Advance (Next Bill):',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '+${CurrencyFormatter.format(adj.advanceCredited)}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 3),
               Row(
                 children: [
@@ -1120,6 +1265,7 @@ class SplitPaymentBottomSheet {
     double? initialAmount,
     PaymentMode? initialMode,
     bool showCashCounter = false,
+    double availableOutletAdvance = 0.0,
     String submitLabel = 'Save & Verify',
   }) {
     return showModalBottomSheet<SplitPaymentResult>(
@@ -1209,6 +1355,7 @@ class SplitPaymentBottomSheet {
                         initialAmount: initialAmount,
                         initialMode: initialMode,
                         showCashCounter: showCashCounter,
+                        availableOutletAdvance: availableOutletAdvance,
                         submitLabel: submitLabel,
                         onCancel: () => Navigator.of(sheetCtx).pop(),
                         onSubmit: (res) => Navigator.of(sheetCtx).pop(res),

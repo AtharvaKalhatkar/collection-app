@@ -10,7 +10,9 @@ import 'record_collection_screen.dart';
 import 'send_reminder_dialog.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/payment_receipt_dialog.dart';
+import '../widgets/edit_invoice_payment_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../models/bill_summary.dart';
 
 class CollectionDetailsDialog extends StatelessWidget {
   final CollectionModel collection;
@@ -64,7 +66,7 @@ class CollectionDetailsDialog extends StatelessWidget {
         : collection.billAmount;
     final totalCollectedOnBill = billSummary != null
         ? billSummary.totalCollected
-        : collection.collectedAmount;
+        : collection.billAppliedCashAmount;
 
     final modeColor = _getModeColor(collection.paymentMode);
     final timeStr = DateFormat(
@@ -92,7 +94,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Container(
+                      Flexible(child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 4,
@@ -118,7 +120,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                             fontSize: 12,
                           ),
                         ),
-                      ),
+                      )),
                       IconButton(
                         icon: const Icon(Icons.close, size: 20),
                         visualDensity: VisualDensity.compact,
@@ -175,11 +177,14 @@ class CollectionDetailsDialog extends StatelessWidget {
                             color: Colors.blueGrey,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            timeStr,
-                            style: TextStyle(
-                              color: Colors.blueGrey.shade700,
-                              fontSize: 13,
+                          Flexible(
+                            child: Text(
+                              timeStr,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.blueGrey.shade700,
+                                fontSize: 13,
+                              ),
                             ),
                           ),
                         ],
@@ -384,7 +389,14 @@ class CollectionDetailsDialog extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
 
-                  if (collection.hasBillAllocations) ...[
+                  if (collection.isAccountingReceipt) ...[
+                    _buildInfoRow('Receiving firm', collection.businessName, Icons.account_balance),
+                    _buildInfoRow('On Account', CurrencyFormatter.format(collection.advanceCredited), Icons.account_balance_wallet_outlined),
+                    for (final journal in collection.interFirmJournals)
+                      _buildInfoRow('Inter-firm entry · ${DateFormat('dd MMM yyyy').format(journal.date)}',
+                        '${journal.number}\n${collection.businessName} → ${journal.targetFirm}\n${CurrencyFormatter.format(journal.amount)} · ${journal.narration}', Icons.swap_horiz),
+                  ],
+                  if (collection.hasBillAllocations || collection.isAccountingReceipt) ...[
                     const Text(
                       'Bill allocations',
                       style: TextStyle(
@@ -396,7 +408,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          '${allocation.billNumber}: ${CurrencyFormatter.format(allocation.amount)} applied • Remaining ${CurrencyFormatter.format(provider.getPendingBillById(allocation.pendingBillId)?.balanceDue ?? allocation.balanceRemaining)}',
+                          '${allocation.businessName ?? collection.businessName} • ${allocation.billNumber}: ${CurrencyFormatter.format(allocation.amount)} applied • Remaining ${CurrencyFormatter.format(provider.getPendingBillById(allocation.pendingBillId)?.balanceDue ?? allocation.balanceRemaining)}',
                         ),
                       ),
                     if (collection.isAwaitingClearance ||
@@ -499,6 +511,18 @@ class CollectionDetailsDialog extends StatelessWidget {
                     collection.salesmanName,
                     Icons.person_outline,
                   ),
+                  if (collection.discountAmount > 0.005)
+                    _buildInfoRow(
+                      'Outlet Discount (Dis)',
+                      CurrencyFormatter.format(collection.discountAmount),
+                      Icons.discount_outlined,
+                    ),
+                  if (collection.advanceCredited > 0.005)
+                    _buildInfoRow(
+                      'Advance Credit (Next Bill)',
+                      '+${CurrencyFormatter.format(collection.advanceCredited)}',
+                      Icons.savings_outlined,
+                    ),
                   if (collection.remarks != null &&
                       collection.remarks!.isNotEmpty)
                     _buildInfoRow(
@@ -927,6 +951,67 @@ class CollectionDetailsDialog extends StatelessWidget {
                   // Action Buttons
                   Row(
                     children: [
+                      if ((provider.currentUser?.canEditRecordedPayments ??
+                              false) &&
+                          !collection.hasBillAllocations &&
+                          !collection.isAccountingReceipt &&
+                          collection.billNumber.trim().isNotEmpty) ...[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: ValueKey(
+                              'collection_details_edit_btn_${collection.id}',
+                            ),
+                            icon: const Icon(
+                              Icons.edit_outlined,
+                              color: Color(0xFF1D4ED8),
+                              size: 17,
+                            ),
+                            label: const Text(
+                              'Edit',
+                              style: TextStyle(
+                                color: Color(0xFF1D4ED8),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              side: const BorderSide(color: Color(0xFF93C5FD)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: () async {
+                              final targetBill =
+                                  billSummary ??
+                                  BillSummary(
+                                    billingType: collection.billingType,
+                                    billNumber: collection.billNumber,
+                                    shopId: collection.shopId,
+                                    shopName: collection.shopName,
+                                    routeId: collection.routeId,
+                                    routeName: collection.routeName,
+                                    businessName: collection.businessName,
+                                    billTotal: totalBill,
+                                    totalCollected: totalCollectedOnBill,
+                                    discountAmount: collection.discountAmount,
+                                    collections: [collection],
+                                    lastPaymentDate: collection.collectedAt,
+                                  );
+                              final saved = await EditInvoicePaymentDialog.show(
+                                context,
+                                targetBill,
+                              );
+                              if (saved == true && context.mounted) {
+                                Navigator.pop(context);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(
@@ -934,12 +1019,16 @@ class CollectionDetailsDialog extends StatelessWidget {
                             color: AppTheme.balanceDueColor,
                             size: 18,
                           ),
-                          label: const Text(
-                            'Delete Entry',
-                            style: TextStyle(color: AppTheme.balanceDueColor),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Delete Entry',
+                              style: TextStyle(color: AppTheme.balanceDueColor),
+                            ),
                           ),
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
                             side: const BorderSide(color: AppTheme.border),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8),
@@ -950,7 +1039,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                               context: context,
                               builder: (ctx) => AlertDialog(
                                 title: const Text('Delete Record?'),
-                                content: const Text('This cannot be undone.'),
+                                content: Text(collection.hasInterFirmJournals
+                                  ? 'Delete this receipt and its linked inter-firm entries? All affected bill allocations will be reversed. This cannot be undone.'
+                                  : 'This cannot be undone.'),
                                 actions: [
                                   TextButton(
                                     onPressed: () => Navigator.pop(ctx, false),

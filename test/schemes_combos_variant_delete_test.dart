@@ -20,6 +20,7 @@ import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
+import 'package:daily_collection_app/widgets/erp_order_billing_sheet_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_sales_invoice_builder.dart';
 import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
 
@@ -58,8 +59,9 @@ void main() {
       'app_users_cache_v1': jsonEncode([office.toJson()]),
       'current_logged_in_user_id_v1': office.id,
       if (customProducts.isNotEmpty)
-        'app_custom_products_v1':
-            customProducts.map((p) => jsonEncode(p.toJson())).toList(),
+        'app_custom_products_v1': customProducts
+            .map((p) => jsonEncode(p.toJson()))
+            .toList(),
     });
     OrderCatalogService.setCustomProducts(const []);
     OrderCatalogService.setHiddenProductIds(const []);
@@ -128,15 +130,29 @@ void main() {
 
       final updated = OrderCatalogService.findProductById(safelite.id)!;
       expect(updated.scheme, isEmpty);
-      expect(updated.resolveVariant(updated.variantByLabel(v100w.label)).scheme, '25 + 2');
-      expect(updated.resolveVariant(updated.variantByLabel(v60w.label)).scheme, '25 + 2');
-      expect(updated.resolveVariant(updated.variantByLabel(vWarmWhite.label)).scheme, isEmpty);
+      expect(
+        updated.resolveVariant(updated.variantByLabel(v100w.label)).scheme,
+        '25 + 2',
+      );
+      expect(
+        updated.resolveVariant(updated.variantByLabel(v60w.label)).scheme,
+        '25 + 2',
+      );
+      expect(
+        updated.resolveVariant(updated.variantByLabel(vWarmWhite.label)).scheme,
+        isEmpty,
+      );
 
       // Even if legacy corrupted parent had parent.scheme = '25 + 2', sibling LED Warm White stays isolated.
       final pollutedParent = updated.copyWith(scheme: '25 + 2');
       await provider.addCustomProduct(pollutedParent);
       final reFetched = OrderCatalogService.findProductById(safelite.id)!;
-      expect(reFetched.resolveVariant(reFetched.variantByLabel(vWarmWhite.label)).scheme, isEmpty);
+      expect(
+        reFetched
+            .resolveVariant(reFetched.variantByLabel(vWarmWhite.label))
+            .scheme,
+        isEmpty,
+      );
 
       // Opening AddProductDialog for LED SAFELITE WARM WHITE Rs.100 shows empty scheme field.
       await tester.pumpWidget(
@@ -259,7 +275,9 @@ void main() {
         totalAmount: 25 * v100w.saleRateWithGst,
         totalQuantity: 25,
       );
-      final orderLoadRows = LoadSheetPdfService.aggregateItemRows(orders: [ord]);
+      final orderLoadRows = LoadSheetPdfService.aggregateItemRows(
+        orders: [ord],
+      );
       expect(orderLoadRows.length, 1);
       expect(orderLoadRows.first.totalQuantity, 27);
 
@@ -286,7 +304,10 @@ void main() {
       expect(savedBill!.totalUnits, 27);
       // 50 - 27 = 23 remaining in stock
       expect(
-        OrderCatalogService.getBaseStock(safelite.id, variantLabel: v100w.label),
+        OrderCatalogService.getBaseStock(
+          safelite.id,
+          variantLabel: v100w.label,
+        ),
         23.0,
       );
 
@@ -334,7 +355,10 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
       await tester.pumpWidget(
-        wrapWidget(const OfficeBillingHubScreen(initialTab: 6), size: const Size(1440, 900)),
+        wrapWidget(
+          const OfficeBillingHubScreen(initialTab: 6),
+          size: const Size(1440, 900),
+        ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Stock & Catalog'));
@@ -348,7 +372,10 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('company_scheme_save_wipro')));
       await tester.pumpAndSettle();
-      expect(provider.getCompanySchemePercent(OrderCatalogService.purva, 'Wipro'), 2.0);
+      expect(
+        provider.getCompanySchemePercent(OrderCatalogService.purva, 'Wipro'),
+        2.0,
+      );
 
       // 2. Save a Parent -> Child combo rule: 25 PCS GLS 100W -> +2 PCS Soap (FREE)
       final comboRule = ParentChildComboRule(
@@ -386,23 +413,32 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.enterText(
-        find.byType(TextField).first,
-        '100 W SAFELITE',
-      );
+      await tester.enterText(find.byType(TextField).first, '100 W SAFELITE');
       await tester.pumpAndSettle();
 
       final parentCartKey = OrderItem.cartKeyFor(safelite.id, v100w.label);
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w.key is ValueKey<String> &&
+                  (w.key! as ValueKey<String>).value.startsWith(
+                    'order_compact_product_',
+                  ),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
       final utInputFinder = find.byKey(
-        ValueKey('order_ut_input_$parentCartKey'),
+        ValueKey('modal_ut_input_$parentCartKey'),
       );
       expect(utInputFinder, findsOneWidget);
 
-      // Verify Company Scheme 2% is prefilled in the scheme box
+      // Company Scheme 2% is hidden from Salesman Order screen (calculated in ERP backend instead)
       final orderSchemeField = tester.widget<TextField>(
-        find.byKey(ValueKey('order_scheme_input_$parentCartKey')),
+        find.byKey(ValueKey('modal_scheme_input_$parentCartKey')),
       );
-      expect(orderSchemeField.controller?.text, '2');
+      expect(orderSchemeField.controller?.text, isEmpty);
 
       // Enter 25 units -> child item auto-appears!
       await tester.enterText(utInputFinder, '25');
@@ -413,9 +449,7 @@ void main() {
       SalesBillModel? savedBill;
       await tester.pumpWidget(
         wrapWidget(
-          ErpSalesInvoiceBuilder(
-            onBillSaved: (b) => savedBill = b,
-          ),
+          ErpSalesInvoiceBuilder(onBillSaved: (b) => savedBill = b),
           size: const Size(1440, 900),
         ),
       );
@@ -461,7 +495,10 @@ void main() {
       expect(savedBill!.items[1].isSchemeFree, isTrue);
       expect(savedBill!.items[1].totalUnits, 2);
       expect(
-        OrderCatalogService.getBaseStock(safelite.id, variantLabel: v100w.label),
+        OrderCatalogService.getBaseStock(
+          safelite.id,
+          variantLabel: v100w.label,
+        ),
         75.0,
       );
       expect(
@@ -477,9 +514,7 @@ void main() {
       // 5. Verify deleting the auto child row in a new bill removes it cleanly and keeps it deleted!
       await tester.pumpWidget(
         wrapWidget(
-          ErpSalesInvoiceBuilder(
-            onBillSaved: (_) {},
-          ),
+          ErpSalesInvoiceBuilder(onBillSaved: (_) {}),
           size: const Size(1440, 900),
         ),
       );
@@ -742,12 +777,208 @@ void main() {
       expect(OrderCatalogService.findProductById(builtInSku.id), isNull);
     },
   );
+
+  testWidgets(
+    '9W Garnet LED Bulb combo (+2 PCS T SOAP STR ORG per 1 PCS) appears in Load Sheet PDF, SFA Load Sheet dialog, and Order->Bill without double-counting',
+    (tester) async {
+      await initProviders();
+
+      final garnet = OrderCatalogService.findProductById(
+        'purva_wipro_led_bulbs_wipro_garnet_led_bulb',
+      )!;
+      final v9w = garnet.variants.firstWhere(
+        (v) => v.label.contains('9W LED BULB'),
+      );
+      final soapProduct =
+          OrderCatalogService.getProducts(
+            firm: OrderCatalogService.purva,
+            company: 'Wipro',
+          ).firstWhere(
+            (p) => p.name.toUpperCase().contains('SOAP') && p.id != garnet.id,
+          );
+      final soapVar = soapProduct.hasVariants
+          ? soapProduct.variants.first
+          : null;
+      final soapRes = soapProduct.resolveVariant(soapVar);
+      final garnetRes = garnet.resolveVariant(v9w);
+
+      await provider.adjustProductVariantStock(
+        productId: garnet.id,
+        variantLabel: v9w.label,
+        newStockUnits: 200,
+      );
+      await provider.adjustProductVariantStock(
+        productId: soapProduct.id,
+        variantLabel: soapVar?.label,
+        newStockUnits: 200,
+      );
+
+      final rule = ParentChildComboRule(
+        id: 'combo_garnet_9w_soap',
+        firm: OrderCatalogService.purva,
+        parentProductId: garnet.id,
+        parentVariantLabel: v9w.label,
+        parentProductName: garnet.tallyDisplayName(v9w),
+        triggerQty: 1,
+        triggerUnit: 'PCS',
+        enabled: true,
+        children: [
+          ParentChildComboChild(
+            childProductId: soapProduct.id,
+            childVariantLabel: soapVar?.label,
+            childProductName: soapProduct.tallyDisplayName(soapVar),
+            childQty: 2,
+            childUnit: 'PCS',
+            isFree: false,
+          ),
+        ],
+      );
+      await provider.saveComboRule(rule);
+
+      // Case 1: Order booked WITHOUT combo child pre-attached (e.g. older phone / before rule sync)
+      final parentItem = OrderItem(
+        productId: garnet.id,
+        productName: '${garnet.name} (${v9w.label})',
+        company: 'Wipro',
+        category: garnetRes.category,
+        subcategory: garnetRes.subcategory,
+        packing: v9w.label,
+        rate: garnetRes.rate,
+        gstPercent: garnetRes.gstPercent,
+        quantity: 6,
+        unit: garnetRes.defaultUnit,
+        cases: 0,
+        units: 6,
+        unitsPerCase: garnetRes.unitsPerCase,
+        variantLabel: v9w.label,
+      );
+      final orderWithoutChild = SalesOrderModel(
+        id: 'ord_9w_no_child',
+        orderNumber: 'ORD-9W-1',
+        firm: OrderCatalogService.purva,
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: 'Appa Provision',
+        shopMobile: shop.mobileNumber,
+        salesmanName: 'Test',
+        orderDate: DateTime(2026, 12, 24),
+        items: [parentItem],
+        totalAmount: parentItem.total,
+        totalQuantity: 6,
+      );
+
+      final lsRowsMissing = LoadSheetPdfService.aggregateItemRows(
+        orders: [orderWithoutChild],
+      );
+      expect(lsRowsMissing.length, 2);
+      final soapDisplay = ErpBillLineItem.formatTallyStockItemName(
+        productId: soapProduct.id,
+        productName: soapProduct.name,
+        variantLabel: soapVar?.label,
+        packing: soapVar?.label ?? soapRes.packing,
+        unitsPerCase: soapRes.unitsPerCase,
+      );
+      final soapRowMissing = lsRowsMissing.firstWhere(
+        (r) => r.itemName.startsWith(soapDisplay),
+        orElse: () => throw StateError(
+          'Expected soap "$soapDisplay" in ${lsRowsMissing.map((r) => r.itemName).toList()}',
+        ),
+      );
+      final garnetRowMissing = lsRowsMissing.firstWhere(
+        (r) => r.itemName.contains('9W LED BULB'),
+      );
+      expect(garnetRowMissing.totalQuantity, 6);
+      expect(soapRowMissing.totalQuantity, 12);
+
+      // Order -> Bill expansion also includes the 12 soaps automatically
+      final billItems = provider.buildBillItemsFromOrder(orderWithoutChild);
+      expect(billItems.length, 2);
+      expect(
+        billItems.firstWhere((b) => b.productId == soapProduct.id).totalUnits,
+        12,
+      );
+
+      // Case 2: Order ALREADY has combo child attached -> zero double counting!
+      final childItem = OrderItem(
+        productId: soapProduct.id,
+        productName: soapProduct.name,
+        company: 'Wipro',
+        category: soapRes.category,
+        subcategory: soapRes.subcategory,
+        packing: soapVar?.label ?? soapRes.packing,
+        rate: soapRes.rate,
+        gstPercent: soapRes.gstPercent,
+        quantity: 12,
+        unit: soapRes.defaultUnit,
+        cases: 0,
+        units: 12,
+        unitsPerCase: soapRes.unitsPerCase,
+        variantLabel: soapVar?.label,
+        comboParentKey: parentItem.baseCartKey,
+      );
+      final orderWithChild = orderWithoutChild.copyWith(
+        id: 'ord_9w_with_child',
+        items: [parentItem, childItem],
+        totalAmount: parentItem.total + childItem.total,
+        totalQuantity: 18,
+      );
+      final lsRowsExisting = LoadSheetPdfService.aggregateItemRows(
+        orders: [orderWithChild],
+      );
+      expect(lsRowsExisting.length, 2);
+      expect(
+        lsRowsExisting
+            .firstWhere((r) => r.itemName.startsWith(soapDisplay))
+            .totalQuantity,
+        12,
+      );
+
+      // Case 3: SFA Auto Order Billing & Load Sheet dialog shows "6 (+12 Offer)" and live-syncs qty edits
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await provider.addSalesOrder(orderWithoutChild);
+      await tester.pumpWidget(
+        wrapWidget(
+          ErpOrderBillingSheetDialog(
+            firmName: OrderCatalogService.purva,
+            orders: [orderWithoutChild],
+            initialStep: 1,
+          ),
+          size: const Size(1440, 900),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('6 (+12 Offer)'), findsOneWidget);
+      // Edit parent qty from 6 -> 4 -> child soap auto-updates 12 -> 8!
+      await tester.tap(find.text('6 (+12 Offer)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Offer: +12'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(
+          ValueKey(
+            'sfa_sku_qty_input_${orderWithoutChild.id}__${parentItem.baseCartKey}',
+          ),
+        ),
+        '4',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('4 (+8 Offer)'), findsOneWidget);
+      expect(find.textContaining('Offer: +8'), findsOneWidget);
+    },
+  );
 }
 
 class _DeleteResurrectionFakeSupabase extends SupabaseService {
   final List<CatalogProduct> staleCloudProducts;
   _DeleteResurrectionFakeSupabase({required this.staleCloudProducts})
-      : super.forTesting();
+    : super.forTesting();
 
   @override
   bool get isInitialized => true;

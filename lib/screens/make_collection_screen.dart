@@ -1,3 +1,4 @@
+import '../utils/payment_bank_options.dart';
 import 'multi_bill_payment_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -25,6 +26,7 @@ import '../widgets/nearby_proximity_trigger.dart';
 import '../widgets/pending_bill_photo_attach_sheet.dart';
 import '../widgets/cash_counter_card.dart';
 import '../widgets/cheque_photo_button.dart';
+import '../widgets/payment_adjustment_controls.dart';
 
 class MakeCollectionScreen extends StatefulWidget {
   final String? initialPendingBillId;
@@ -54,6 +56,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   DateTime _collectionDate = DateTime.now();
 
   final _collectedAmountController = TextEditingController();
+  final _discountController = TextEditingController();
+  bool _excessAsAdvance = true;
   PaymentMode _selectedMode = PaymentMode.cash;
 
   // Optional quick payment details
@@ -75,6 +79,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       _readingCheque = false;
       _chequeNoController.clear();
       _bankNameController.clear();
+      _discountController.clear();
+      _excessAsAdvance = true;
       _clearCashCounterCounts();
     }
     _selectedPendingBillId = id;
@@ -107,19 +113,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     setState(() {});
   }
 
-  List<String> _getBanksForSelection(String firm, PaymentMode mode) {
-    final isPurva = firm == 'Purva Enterprises';
-    switch (mode) {
-      case PaymentMode.upi:
-        return isPurva ? ['Union Bank'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.netBanking:
-        return isPurva ? ['Union Bank', 'RSBL'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.cheque:
-        return isPurva ? ['RSBL', 'Union Bank'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.cash:
-        return [];
-    }
-  }
+  List<String> _getBanksForSelection(String firm, PaymentMode mode) =>
+      paymentBanksForFirm(firm, mode);
 
   void _syncDefaultBank() {
     final available = _getBanksForSelection(_selectedBusiness, _selectedMode);
@@ -194,6 +189,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       controller.dispose();
     }
     _collectedAmountController.dispose();
+    _discountController.dispose();
     _chequeNoController.dispose();
     _bankNameController.dispose();
     _refNoController.dispose();
@@ -678,6 +674,13 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
     final amount =
         double.tryParse(_collectedAmountController.text.trim()) ?? 0.0;
+    final typedDis = double.tryParse(_discountController.text.trim()) ?? 0.0;
+    final adj = computePaymentAdjustments(
+      billDue: pendingBill.balanceDue,
+      enteredAmount: amount,
+      typedDiscount: typedDis,
+      excessAsAdvance: _excessAsAdvance,
+    );
     if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -688,11 +691,11 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       return;
     }
 
-    if (amount > pendingBill.balanceDue + 1.0) {
+    if (amount > pendingBill.balanceDue + 0.005 && !_excessAsAdvance) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Amount exceeds pending balance (${CurrencyFormatter.format(pendingBill.balanceDue)})',
+            'Extra amount exceeds due (${CurrencyFormatter.format(pendingBill.balanceDue)}). Select Advance to carry extra to next bill.',
           ),
           backgroundColor: AppTheme.error,
         ),
@@ -739,6 +742,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
         collectedAmount: amount,
         paymentMode: _selectedMode,
         collectionDate: _collectionDate,
+        discountAmount: adj.discount,
+        advanceCredited: adj.advanceCredited,
         chequeNumber: _selectedMode == PaymentMode.cheque
             ? _chequeNoController.text.trim()
             : null,
@@ -767,7 +772,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
           _persistRoute(_selectedRouteId!);
         }
 
-        final remainingAfter = pendingBill.balanceDue - amount;
+        final remainingAfter = adj.remainingDue;
         final shop = provider.getShopById(pendingBill.shopId);
 
         // 2-Factor Verification: Show Customer Confirmation Receipt
@@ -779,6 +784,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
           billNo: pendingBill.billNumber,
           billTotal: pendingBill.totalAmount,
           amountCollected: amount,
+          discountAmount: adj.discount,
+          advanceCredited: adj.advanceCredited,
           balanceRemaining: remainingAfter > 0 ? remainingAfter : 0.0,
           paymentMode: _selectedMode,
           salesmanName: provider.salesmanName,
@@ -2449,15 +2456,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               _collectedAmountController.text.trim(),
                             ) ??
                             0.0;
+                        final typedDis =
+                            double.tryParse(_discountController.text.trim()) ??
+                            0.0;
+                        final adj = computePaymentAdjustments(
+                          billDue: selectedBill.balanceDue,
+                          enteredAmount: enteredAmt,
+                          typedDiscount: typedDis,
+                          excessAsAdvance: _excessAsAdvance,
+                        );
                         final exceeds =
-                            enteredAmt > selectedBill.balanceDue + 1.0;
-                        final effectivePay = enteredAmt
-                            .clamp(0.0, selectedBill.balanceDue)
-                            .toDouble();
-                        final remAfter =
-                            (selectedBill.balanceDue - effectivePay) > 0
-                            ? (selectedBill.balanceDue - effectivePay)
-                            : 0.0;
+                            enteredAmt > selectedBill.balanceDue + 0.005;
+                        final remAfter = adj.remainingDue;
                         final isFull =
                             !exceeds && enteredAmt > 0 && remAfter <= 0.50;
                         final Color bgColor;
@@ -2465,96 +2475,140 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                         final Color accentColor;
                         final String title;
                         if (exceeds) {
-                          bgColor = const Color(0xFFFEF2F2);
-                          borderColor = const Color(0xFFFCA5A5);
-                          accentColor = AppTheme.error;
-                          title =
-                              'Exceeds due (${CurrencyFormatter.format(selectedBill.balanceDue)})';
+                          bgColor = _excessAsAdvance
+                              ? const Color(0xFFF0FDFA)
+                              : const Color(0xFFFEF2F2);
+                          borderColor = _excessAsAdvance
+                              ? const Color(0xFF5EEAD4)
+                              : const Color(0xFFFCA5A5);
+                          accentColor = _excessAsAdvance
+                              ? const Color(0xFF0F766E)
+                              : AppTheme.error;
+                          title = _excessAsAdvance
+                              ? 'Full Bill + Advance ${CurrencyFormatter.format(adj.advanceCredited)} (${_selectedMode.label})'
+                              : 'Exceeds due (${CurrencyFormatter.format(selectedBill.balanceDue)})';
                         } else if (isFull) {
                           bgColor = const Color(0xFFF0FDF4);
                           borderColor = const Color(0xFF86EFAC);
                           accentColor = const Color(0xFF15803D);
-                          title = 'Full Settlement (${_selectedMode.label})';
+                          title = adj.discount > 0.005
+                              ? 'Full Settlement + Dis ${CurrencyFormatter.format(adj.discount)} (${_selectedMode.label})'
+                              : 'Full Settlement (${_selectedMode.label})';
                         } else {
                           bgColor = const Color(0xFFFFFBEB);
                           borderColor = const Color(0xFFFCD34D);
                           accentColor = const Color(0xFFB45309);
-                          title = 'Partial Payment (${_selectedMode.label})';
+                          title = adj.discount > 0.005
+                              ? 'Partial + Dis ${CurrencyFormatter.format(adj.discount)} (${_selectedMode.label})'
+                              : 'Partial Payment (${_selectedMode.label})';
                         }
-                        return Container(
-                          key: const ValueKey('make_coll_live_due_card'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: bgColor,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: accentColor,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Paying: ${CurrencyFormatter.format(enteredAmt > 0 ? enteredAmt : 0)}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Container(
+                              key: const ValueKey('make_coll_live_due_card'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
                               ),
-                              const SizedBox(width: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
+                              decoration: BoxDecoration(
+                                color: bgColor,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: borderColor),
+                              ),
+                              child: Row(
                                 children: [
-                                  const Text(
-                                    'REMAINING DUE',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.blueGrey,
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: accentColor,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Paying: ${CurrencyFormatter.format(enteredAmt > 0 ? enteredAmt : 0)}'
+                                          '${adj.discount > 0.005 ? ' • Dis: ${CurrencyFormatter.format(adj.discount)}' : ''}'
+                                          '${adj.advanceCredited > 0.005 ? ' • Adv: ${CurrencyFormatter.format(adj.advanceCredited)}' : ''}',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  Text(
-                                    exceeds
-                                        ? CurrencyFormatter.format(0)
-                                        : CurrencyFormatter.format(remAfter),
-                                    key: const ValueKey(
-                                      'make_coll_remaining_due_text',
-                                    ),
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w900,
-                                      color: exceeds
-                                          ? AppTheme.error
-                                          : (remAfter <= 0.50
-                                                ? const Color(0xFF15803D)
-                                                : AppTheme.balanceDueColor),
-                                    ),
+                                  const SizedBox(width: 8),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        adj.advanceCredited > 0.005
+                                            ? 'ADVANCE CREDIT'
+                                            : 'REMAINING DUE',
+                                        style: const TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.blueGrey,
+                                        ),
+                                      ),
+                                      Text(
+                                        adj.advanceCredited > 0.005
+                                            ? '+${CurrencyFormatter.format(adj.advanceCredited)}'
+                                            : CurrencyFormatter.format(
+                                                remAfter,
+                                              ),
+                                        key: const ValueKey(
+                                          'make_coll_remaining_due_text',
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w900,
+                                          color: adj.advanceCredited > 0.005
+                                              ? const Color(0xFF0F766E)
+                                              : (exceeds
+                                                    ? AppTheme.error
+                                                    : (remAfter <= 0.50
+                                                          ? const Color(
+                                                              0xFF15803D,
+                                                            )
+                                                          : AppTheme
+                                                                .balanceDueColor)),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: 8),
+                            PaymentAdjustmentControls(
+                              billDue: selectedBill.balanceDue,
+                              enteredAmount: enteredAmt,
+                              discountController: _discountController,
+                              excessAsAdvance: _excessAsAdvance,
+                              availableOutletAdvance: provider
+                                  .getAvailableAdvanceForShop(
+                                    selectedBill.shopId,
+                                    firm: selectedBill.businessName,
+                                    billingType: selectedBill.billingType,
+                                  ),
+                              onExcessModeChanged: (asAdv) =>
+                                  setState(() => _excessAsAdvance = asAdv),
+                              onChanged: () => setState(() {}),
+                            ),
+                          ],
                         );
                       },
                     ),
@@ -3359,6 +3413,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                       pendingBill: selectedBill,
                                       splits: res.legs,
                                       collectionDate: _collectionDate,
+                                      discountAmount: res.discountAmount,
+                                      advanceCredited: res.advanceCredited,
                                       chequeDate: res.chequeDate,
                                       chequePhotoBase64: res.chequePhotoBase64,
                                       cashDenominations: res.cashDenominations,
@@ -3375,10 +3431,14 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   );
                                   final rem =
                                       (selectedBill.balanceDue -
-                                              res.totalPaid) >
+                                              (res.totalPaid -
+                                                  res.advanceCredited +
+                                                  res.discountAmount)) >
                                           0
                                       ? (selectedBill.balanceDue -
-                                            res.totalPaid)
+                                            (res.totalPaid -
+                                                res.advanceCredited +
+                                                res.discountAmount))
                                       : 0.0;
                                   await PaymentReceiptDialog.show(
                                     context,
@@ -3390,6 +3450,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     billNo: selectedBill.billNumber,
                                     billTotal: selectedBill.totalAmount,
                                     amountCollected: res.totalPaid,
+                                    discountAmount: res.discountAmount,
+                                    advanceCredited: res.advanceCredited,
                                     balanceRemaining: rem,
                                     paymentMode: res.primaryMode,
                                     modeBreakdownText: res.breakdownSummary,
@@ -3435,7 +3497,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                 final canShowAmt =
                     selectedBill != null &&
                     enteredAmt > 0 &&
-                    enteredAmt <= selectedBill.balanceDue + 1.0;
+                    (enteredAmt <= selectedBill.balanceDue + 0.005 ||
+                        _excessAsAdvance);
                 return ElevatedButton.icon(
                   key: const ValueKey('make_coll_save_btn'),
                   icon: _isSaving

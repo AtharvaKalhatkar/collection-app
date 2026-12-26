@@ -321,13 +321,13 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         bool ignoreSearch = false,
       }) {
     final q = ignoreSearch ? '' : _productQuery.trim().toLowerCase();
+    final tokens = OrderCatalogService.tokenizeProductQuery(q);
     final filtered = q.isEmpty
         ? products
         : products.where((p) {
             final grp = OrderCatalogService.effectiveOrderGroupTitle(p) ?? '';
             if (grp.toLowerCase().contains(q)) return true;
             final corpus = OrderCatalogService.buildSearchCorpus(p);
-            final tokens = OrderCatalogService.tokenizeProductQuery(q);
             return tokens.isNotEmpty &&
                 tokens.every(
                   (t) => OrderCatalogService.tokenMatchesCorpus(corpus, t),

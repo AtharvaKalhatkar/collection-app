@@ -88,6 +88,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       for (final d in provider.deliveryDispatches) d.pendingBillId: d,
     };
 
+    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
     final filteredBills = provider.allPendingBills.where((bill) {
       if (!provider.isBillForDeliveryDispatch(bill)) return false;
       final disp = dispatchMap[bill.id];
@@ -119,18 +120,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       if (_selectedRouteId != 'All' && bill.routeId != _selectedRouteId) {
         return false;
       }
-      if (_searchQuery.trim().isNotEmpty) {
-        final q = _searchQuery.trim().toLowerCase();
-        if (!MarathiSearchHelper.matches(bill.shopName, q) &&
-            !provider
-                .formatOutletDisplay(bill.shopName)
-                .toLowerCase()
-                .contains(q) &&
-            !bill.billNumber.toLowerCase().contains(q) &&
-            !MarathiSearchHelper.matches(bill.routeName, q)) {
-          return false;
-        }
-      }
+      if (!search.matchesFields([bill.shopName, bill.billNumber, bill.routeName,
+          provider.englishNameOverrideFor(bill.shopName)])) return false;
       return true;
     }).toList();
 
@@ -476,12 +467,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 _dispatching = false;
                               });
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
+                                final messenger = ScaffoldMessenger.of(context);
+                                messenger.clearSnackBars();
+                                messenger.showSnackBar(
                                   SnackBar(
                                     content: Text(
                                       'Assigned $assignedCount bill(s) to ${driver.plainName}',
                                     ),
                                     backgroundColor: const Color(0xFF0284C7),
+                                    duration: const Duration(seconds: 2),
+                                    showCloseIcon: true,
+                                    closeIconColor: Colors.white,
                                   ),
                                 );
                                 await _showAssignedDispatchesDialog(
@@ -524,11 +520,16 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           final driverBills = provider
                               .getDispatchedBillsForDriver(driver);
                           if (driverBills.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            final messenger = ScaffoldMessenger.of(context);
+                            messenger.clearSnackBars();
+                            messenger.showSnackBar(
                               SnackBar(
                                 content: Text(
                                   'No active dispatched bills for ${driver.plainName} yet.',
                                 ),
+                                duration: const Duration(seconds: 2),
+                                showCloseIcon: true,
+                                closeIconColor: Colors.white,
                               ),
                             );
                             return;
@@ -1326,9 +1327,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                           d.pendingBillId,
                                                         );
                                                     if (context.mounted) {
-                                                      ScaffoldMessenger.of(
-                                                        context,
-                                                      ).showSnackBar(
+                                                      final messenger =
+                                                          ScaffoldMessenger.of(
+                                                            context,
+                                                          );
+                                                      messenger.clearSnackBars();
+                                                      messenger.showSnackBar(
                                                         SnackBar(
                                                           content: Text(
                                                             'Bill ${bill != null ? "#${bill.billNumber}" : ""} returned to Assign queue',
@@ -1337,6 +1341,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                               const Color(
                                                                 0xFF0F766E,
                                                               ),
+                                                          duration: const Duration(
+                                                            seconds: 2,
+                                                          ),
+                                                          showCloseIcon: true,
+                                                          closeIconColor:
+                                                              Colors.white,
                                                         ),
                                                       );
                                                     }

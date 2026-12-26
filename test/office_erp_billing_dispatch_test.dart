@@ -9996,6 +9996,13 @@ Grand Total: 3613.63
         );
         expect(find.textContaining('PE-SEP-001'), findsWidgets);
         expect(find.textContaining('MS-SEP-001'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('send_sales_tally_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Match Tally Ledgers'), findsOneWidget);
+        expect(find.text('Purva Enterprises • 1 bills • 1 outlet ledgers'), findsOneWidget);
+        expect(find.textContaining('Manas Kirana Agency'), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Peek Items (I)').first);
         await tester.pumpAndSettle();
         expect(find.textContaining('FENA POWDER 2KG'), findsWidgets);

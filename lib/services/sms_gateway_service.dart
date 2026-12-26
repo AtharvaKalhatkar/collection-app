@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/collection_model.dart';
+import '../utils/marathi_search_helper.dart';
 import 'whatsapp_cloud_service.dart';
 
 class SmsGatewayConfig {
@@ -113,9 +114,9 @@ class SmsSendResult {
 
 /// Device-local **Office Mobile Auto-SMS Gateway** using Android's native
 /// `SmsManager` (`com.purva.daily_collection/sms`) so an Android phone kept in
-/// the office sends concise <=160-character single-part receipt SMS automatically
-/// on the SIM's daily pack (`₹0` extra cost) whenever any device records a
-/// payment.
+/// the office sends detailed receipt SMS (supporting multipart >160 chars)
+/// automatically on the SIM's daily pack (`₹0` extra cost) whenever any device
+/// records a payment.
 class SmsGatewayService {
   SmsGatewayService._();
   static final SmsGatewayService instance = SmsGatewayService._();
@@ -183,14 +184,6 @@ class SmsGatewayService {
     return '+$e164Digits';
   }
 
-  static String _shortFirm(String firm) {
-    final f = firm.trim().toLowerCase();
-    if (f.contains('manas')) return 'Manas';
-    if (f.contains('purva')) return 'Purva';
-    final clean = firm.trim();
-    return clean.length <= 12 ? clean : clean.substring(0, 12);
-  }
-
   static String _formatAmountPlain(double val) {
     if ((val - val.roundToDouble()).abs() < 0.01) {
       return '${val.round()}';
@@ -198,8 +191,18 @@ class SmsGatewayService {
     return val.toStringAsFixed(2);
   }
 
-  /// Builds a concise **<= 160 character** ASCII receipt SMS so every receipt
-  /// consumes **1 SIM SMS credit** on Jio/Airtel/Vi 100-SMS/day packs.
+  static String _cleanSmsAscii(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'[\r\n\s]+'), ' ').trim();
+    if (normalized.isEmpty) return '';
+    return MarathiSearchHelper.toEnglishDisplay(
+      normalized,
+    ).replaceAll(RegExp(r'[\r\n\s]+'), ' ').trim();
+  }
+
+  /// Builds a clear, complete ASCII receipt SMS with full firm name, outlet
+  /// name, full bill number(s), received amount & mode, optional bill total,
+  /// date, balance due / paid status, and collector name. Android `SmsManager`
+  /// handles multipart delivery cleanly when longer than 160 characters.
   static String buildCompactReceiptSms({
     required String firmName,
     required String customerName,
@@ -207,28 +210,44 @@ class SmsGatewayService {
     required double amountCollected,
     required double balanceRemaining,
     required String modeLabel,
+    double? billTotal,
+    DateTime? collectionDate,
+    String? salesmanName,
     bool includeBalance = true,
   }) {
-    final firm = _shortFirm(firmName);
+    final cleanFirmRaw = firmName.replaceAll(RegExp(r'[\r\n\s]+'), ' ').trim();
+    final firm = cleanFirmRaw.isEmpty ? 'Purva Enterprises' : cleanFirmRaw;
     final recd = _formatAmountPlain(amountCollected);
-    final mode = modeLabel.trim().isEmpty ? 'Cash' : modeLabel.trim();
-    final bill = billNo.trim().isEmpty ? '-' : billNo.trim();
+    final mode = modeLabel.replaceAll(RegExp(r'[\r\n\s]+'), ' ').trim().isEmpty
+        ? 'Cash'
+        : modeLabel.replaceAll(RegExp(r'[\r\n\s]+'), ' ').trim();
+    final cleanBill = billNo
+        .replaceAll(RegExp(r'[\r\n\s]+'), ' ')
+        .trim()
+        .replaceFirst(RegExp(r'^#+'), '');
+    final bill = cleanBill.isEmpty ? 'On Account' : cleanBill;
+
+    var shop = _cleanSmsAscii(customerName);
+    if (shop.isEmpty) shop = 'Valued Customer';
+
+    final billAmtPart = (billTotal != null && billTotal > 0.50)
+        ? ' (Bill Amt: Rs.${_formatAmountPlain(billTotal)})'
+        : '';
+    final datePart = collectionDate != null
+        ? ' on ${DateFormat('dd-MMM-yy').format(collectionDate)}'
+        : '';
     final balPart = !includeBalance
         ? ''
         : (balanceRemaining <= 0.50
-              ? ' Paid.'
-              : ' Due Rs.${_formatAmountPlain(balanceRemaining)}.');
+              ? ' Status: Fully Paid.'
+              : ' Balance Due: Rs.${_formatAmountPlain(balanceRemaining)}.');
+    final collector = _cleanSmsAscii(salesmanName ?? '');
+    final byPart =
+        collector.isNotEmpty && collector.toLowerCase() != 'office staff'
+        ? ' Collected by: $collector.'
+        : '';
 
-    final prefix = '$firm: Recd Rs.$recd ($mode) Bill#$bill.$balPart ';
-    const suffix = 'Thanks!';
-    final maxShopLen = (160 - prefix.length - suffix.length - 1).clamp(8, 36);
-    var shop = customerName.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
-    if (shop.isEmpty) shop = 'Shop';
-    if (shop.length > maxShopLen) {
-      shop = '${shop.substring(0, maxShopLen - 1)}.';
-    }
-    final text = '$prefix$shop $suffix';
-    return text.length <= 160 ? text : text.substring(0, 160);
+    return 'Payment Receipt - $firm: Dear $shop, thank you! Payment of Rs.$recd ($mode) received against Bill No: $bill$billAmtPart$datePart.$balPart$byPart';
   }
 
   Future<bool> hasSmsPermission() async {
@@ -392,6 +411,9 @@ class SmsGatewayService {
     required double amountCollected,
     required double balanceRemaining,
     required String modeLabel,
+    double? billTotal,
+    DateTime? collectionDate,
+    String? salesmanName,
     String? dedupeKey,
     List<String> extraDedupeIds = const [],
     bool forceSendEvenIfDisabled = false,
@@ -452,6 +474,9 @@ class SmsGatewayService {
       amountCollected: amountCollected,
       balanceRemaining: balanceRemaining,
       modeLabel: modeLabel,
+      billTotal: billTotal,
+      collectionDate: collectionDate,
+      salesmanName: salesmanName,
       includeBalance: cfg.includeBalance,
     );
 
@@ -567,6 +592,10 @@ class SmsGatewayService {
       if (rawPhone == null || rawPhone.trim().isEmpty) continue;
 
       final totalAmount = legs.fold<double>(0.0, (s, e) => s + e.collectedAmount);
+      final maxBillTotal = legs.fold<double>(
+        0.0,
+        (m, e) => e.billAmount > m ? e.billAmount : m,
+      );
       final minRemaining = legs
           .map((e) => e.balanceRemaining ?? 0.0)
           .reduce((a, b) => a < b ? a : b);
@@ -587,6 +616,9 @@ class SmsGatewayService {
         amountCollected: totalAmount,
         balanceRemaining: minRemaining,
         modeLabel: modesText,
+        billTotal: maxBillTotal > 0 ? maxBillTotal : null,
+        collectionDate: first.collectedAt,
+        salesmanName: first.salesmanName,
         dedupeKey: first.id,
         extraDedupeIds: legs.map((e) => e.id).toList(),
       );

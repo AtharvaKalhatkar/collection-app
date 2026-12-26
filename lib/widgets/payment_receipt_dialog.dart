@@ -18,6 +18,8 @@ class PaymentReceiptDialog extends StatefulWidget {
   final String billNo;
   final double billTotal;
   final double amountCollected;
+  final double discountAmount;
+  final double advanceCredited;
   final double balanceRemaining;
   final PaymentMode paymentMode;
   final String? modeBreakdownText;
@@ -34,6 +36,8 @@ class PaymentReceiptDialog extends StatefulWidget {
     required this.billNo,
     required this.billTotal,
     required this.amountCollected,
+    this.discountAmount = 0.0,
+    this.advanceCredited = 0.0,
     required this.balanceRemaining,
     required this.paymentMode,
     this.modeBreakdownText,
@@ -51,6 +55,8 @@ class PaymentReceiptDialog extends StatefulWidget {
     required String billNo,
     required double billTotal,
     required double amountCollected,
+    double discountAmount = 0.0,
+    double advanceCredited = 0.0,
     required double balanceRemaining,
     required PaymentMode paymentMode,
     String? modeBreakdownText,
@@ -71,6 +77,8 @@ class PaymentReceiptDialog extends StatefulWidget {
         billNo: billNo,
         billTotal: billTotal,
         amountCollected: amountCollected,
+        discountAmount: discountAmount,
+        advanceCredited: advanceCredited,
         balanceRemaining: balanceRemaining,
         paymentMode: paymentMode,
         modeBreakdownText: modeBreakdownText,
@@ -179,14 +187,14 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
         : 'PARTIAL PAYMENT';
     final allocationText = widget.billAllocations.isEmpty
         ? ''
-        : '\nBill-wise allocation:\n${widget.billAllocations.map((a) => '• ${a.billNumber}: ${CurrencyFormatter.format(a.amount)} applied; remaining at receipt: ${CurrencyFormatter.format(a.balanceRemaining)}').join('\n')}\n';
+        : '\nBill-wise allocation:\n${widget.billAllocations.map((a) => '• ${a.businessName ?? widget.firmName} • ${a.billNumber}: ${CurrencyFormatter.format(a.amount)} applied; remaining at receipt: ${CurrencyFormatter.format(a.balanceRemaining)}').join('\n')}\n';
 
     return '''*Payment Receipt ($statusHeader)*
 Dear ${widget.customerName},
 Payment received with thanks:
 • Bill No: ${widget.billNo}
 • Bill Amount: ${CurrencyFormatter.format(widget.billTotal)}
-• Received: ${CurrencyFormatter.format(widget.amountCollected)} (${widget.modeBreakdownText ?? widget.paymentMode.label})
+• Received: ${CurrencyFormatter.format(widget.amountCollected)} (${widget.modeBreakdownText ?? widget.paymentMode.label})${widget.discountAmount > 0.005 ? '\n• Discount (Dis): ${CurrencyFormatter.format(widget.discountAmount)}' : ''}${widget.advanceCredited > 0.005 ? '\n• Advance (Next Bill): ${CurrencyFormatter.format(widget.advanceCredited)}' : ''}
 • Balance Remaining: ${CurrencyFormatter.format(widget.balanceRemaining <= 0 ? 0 : widget.balanceRemaining)}
 • Collected By: ${widget.salesmanName}
 • Date: $dateStr

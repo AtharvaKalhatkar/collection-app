@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'billing_type_dropdown.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -81,6 +84,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   bool _externalFocusHandled = false;
   String _sideContext = 'items';
   String _salesLedger = TallyLedgerCatalog.autoLedger;
+  BillingType _billingType = BillingType.withGst;
   final List<_SalesDraftRow> _rows = [];
   final Set<String> _dismissedComboChildKeys = {};
 
@@ -102,6 +106,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final provider = context.read<CollectionProvider>();
     final order = widget.sourceOrder;
     final existing = widget.existingBill;
+    _billingType = existing?.billingType ?? BillingType.withGst;
     _firm =
         existing?.firm ??
         order?.firm ??
@@ -160,8 +165,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         allocatedUnitsByItemKey: widget.initialAllocatedUnits,
         removeZeros: false,
       );
+      final orderDiscByItemKey = {
+        for (final oi in order.items) oi.cartKey: oi.discountPercent,
+      };
       for (final it in items) {
-        _rows.add(_SalesDraftRow.fromLineItem(it));
+        final row = _SalesDraftRow.fromLineItem(it);
+        row.userOverrodeDisc =
+            (orderDiscByItemKey[OrderItem.cartKeyFor(
+                  it.productId,
+                  it.variantLabel,
+                )] ??
+                0.0) >
+            0.0001;
+        _rows.add(row);
       }
     } else {
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
@@ -584,6 +600,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         ? existing!.salesmanPhone
         : _resolveSalesmanPhone(auth, salesmanName);
     return SalesBillModel(
+      billingType: _billingType,
+      buyerGstin: _billingType == BillingType.withGst && shop != null
+          ? (() {
+              final ledgerGst =
+                  provider.findLedgerForShop(shop, firm: _firm)?.gstin.trim() ??
+                  '';
+              if (ledgerGst.isNotEmpty) return ledgerGst;
+              if (shop.isGstRegistered && shop.gstin.trim().isNotEmpty) {
+                return shop.gstin.trim();
+              }
+              return existing?.buyerGstin ?? '';
+            })()
+          : '',
       id: existing?.id ?? 'preview_sb',
       billNumber: _billNoCtrl.text.trim().isEmpty
           ? (existing?.billNumber ??
@@ -657,6 +686,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   void _syncComboChildrenForParent(_SalesDraftRow parentRow) {
     if (parentRow.isAutoChild) return;
     final parentKey = parentRow.itemKey;
+    final parentProduct = OrderCatalogService.findProductById(parentRow.productId);
+    final parentResolved = parentProduct?.resolveVariant(
+      parentProduct.variantByLabel(parentRow.variantLabel),
+    );
     final rules = OrderCatalogService.findComboRulesFor(
       firm: _firm,
       parentProductId: parentRow.productId,
@@ -682,6 +715,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final grants = rule.computeGrants(
           parentTotalUnits: parentRow.totalUnits,
           parentUnitsPerCase: parentRow.unitsPerCase,
+          parentCases: parentRow.cases,
+          parentLooseUnits: parentRow.units,
+          parentPcsPerPatti: parentResolved?.pcsPerPatti ?? 0,
           lookupProduct: OrderCatalogService.findProductById,
         );
         for (final g in grants) {
@@ -748,7 +784,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       final prod = g.childProduct;
       final resolved = prod?.resolveVariant(g.childVariant);
       final coScheme = resolved != null
-          ? OrderCatalogService.getCompanySchemePercent(_firm, resolved.company)
+          ? OrderCatalogService.resolveEffectiveSchemePercent(
+              firm: _firm,
+              company: resolved.company,
+              productId: resolved.id,
+              variantLabel: g.childVariant?.label ?? g.child.childVariantLabel,
+              cases: g.cases,
+              units: g.units,
+              unitsPerCase: g.unitsPerCase,
+            )
           : 0.0;
       final childRate = g.child.isFree
           ? 0.0
@@ -1008,10 +1052,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     );
     final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger);
     final existingRow = existingIdx != -1 ? _rows[existingIdx] : null;
-    final defaultCompanyScheme = OrderCatalogService.getCompanySchemePercent(
-      _firm,
-      resolved.company,
-    );
+    final defaultCompanyScheme =
+        OrderCatalogService.resolveEffectiveSchemePercent(
+          firm: _firm,
+          company: resolved.company,
+          productId: base.id,
+          variantLabel: chosen?.label,
+          cases: 0,
+          units: 0,
+          unitsPerCase: resolved.unitsPerCase,
+        );
     final alloc = await TallyItemAllocationDialog.show(
       context,
       product: base,
@@ -1026,6 +1076,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialGstPercent: existingRow?.gstPercent,
       fixedLedgerGst: fixedGst,
       isEditingRow: existingRow != null,
+      initialDiscountManuallyEdited: existingRow?.userOverrodeDisc ?? false,
       liveStockResolver: ({variantLabel, batchId, batchNo}) {
         final vRes = base.resolveVariant(base.variantByLabel(variantLabel));
         return FreeQuantityScheme.maxPaidUnitsForStock(
@@ -1077,6 +1128,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         target.discCtrl.text = alloc.discountPercent == 0
             ? '0'
             : alloc.discountPercent.toStringAsFixed(2);
+        target.userOverrodeDisc = alloc.discountManuallyEdited;
         target.gstPercent = alloc.gstPercent;
         target.batchId = finalBatch?.id;
         target.batchNo = finalBatch?.batchNo;
@@ -1115,6 +1167,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           freeVariantLabel: finalRes.freeVariantLabel,
           freeProductName: finalRes.freeProductName,
         );
+        newRow.userOverrodeDisc = alloc.discountManuallyEdited;
         _rows.add(newRow);
         affectedRow = newRow;
       }
@@ -1142,6 +1195,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialGstPercent: r.gstPercent,
       fixedLedgerGst: TallyLedgerCatalog.fixedGstForLedger(_salesLedger),
       isEditingRow: true,
+      initialDiscountManuallyEdited: r.userOverrodeDisc,
       liveStockResolver: ({variantLabel, batchId, batchNo}) {
         final vRes = prod.resolveVariant(prod.variantByLabel(variantLabel));
         final sameVariant = variantLabel?.trim() == r.variantLabel?.trim();
@@ -1179,12 +1233,27 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       r.discCtrl.text = alloc.discountPercent == 0
           ? '0'
           : alloc.discountPercent.toStringAsFixed(2);
+      r.userOverrodeDisc = alloc.discountManuallyEdited;
       r.gstPercent = alloc.gstPercent;
       r.batchId = alloc.batch?.id;
       r.batchNo = alloc.batch?.batchNo;
       _syncComboChildrenForParent(r);
     });
     _focusAndSelect(_itemSearchFocus);
+  }
+
+  void _refreshAutoSchemeForRow(_SalesDraftRow r) {
+    if (r.isComboFree || r.userOverrodeDisc) return;
+    final pct = OrderCatalogService.resolveEffectiveSchemePercent(
+      firm: _firm,
+      company: r.company,
+      productId: r.productId,
+      variantLabel: r.variantLabel,
+      cases: r.cases,
+      units: r.units,
+      unitsPerCase: r.unitsPerCase,
+    );
+    r.discCtrl.text = pct > 0 ? _SalesDraftRow.formatEditableDisc(pct) : '0';
   }
 
   Future<void> _saveBill({bool? printAfterSave}) async {
@@ -1279,6 +1348,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final existing = widget.existingBill!;
         final s = shop;
         final draftUpdate = SalesBillModel(
+          billingType: _billingType,
+          buyerGstin: _billingType == BillingType.withGst && s != null
+              ? (() {
+                  final ledgerGst =
+                      provider.findLedgerForShop(s, firm: _firm)?.gstin.trim() ??
+                      '';
+                  if (ledgerGst.isNotEmpty) return ledgerGst;
+                  if (s.isGstRegistered && s.gstin.trim().isNotEmpty) {
+                    return s.gstin.trim();
+                  }
+                  return existing.buyerGstin;
+                })()
+              : '',
           id: existing.id,
           billNumber: _billNoCtrl.text.trim().isEmpty
               ? existing.billNumber
@@ -1315,6 +1397,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         );
       } else if (widget.sourceOrder != null) {
         result = await provider.convertOrderToBill(
+          billingType: _billingType,
           order: widget.sourceOrder!,
           items: validItems,
           invoiceNumber: _billNoCtrl.text.trim(),
@@ -1328,6 +1411,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final s = shop!;
         result = await provider.createSalesBill(
           SalesBillModel(
+            billingType: _billingType,
             id: 'sb_${const Uuid().v4()}',
             billNumber: _billNoCtrl.text.trim().isEmpty
                 ? provider.generateNextSalesInvoiceNumber(_firm)
@@ -1797,7 +1881,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   children: [
                     LayoutBuilder(
                       builder: (context, metaBox) {
-                        final singleRow = metaBox.maxWidth >= 930;
+                        // Keep space for the party search alongside all metadata
+                        // fields, including the billing-type selector.
+                        final singleRow = metaBox.maxWidth >= 1400;
                         final firmField = SizedBox(
                           width: 112,
                           child: TallyKeyboardDropdown<String>(
@@ -1863,6 +1949,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 _focusAndSelect(_ledgerFocus),
                             onPreviousFocus: () =>
                                 _focusAndSelect(_billNoFocus, _billNoCtrl),
+                          ),
+                        );
+                        final billingTypeField = SizedBox(
+                          width: 132,
+                          child: BillingTypeDropdown(
+                            key: const ValueKey('manual_billing_type'),
+                            value: _billingType,
+                            onChanged: _saving ? null : (type) => setState(() => _billingType = type!),
                           ),
                         );
                         final salesLedgerField = SizedBox(
@@ -2179,6 +2273,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               const SizedBox(width: 3),
                               salesLedgerField,
                               const SizedBox(width: 3),
+                              billingTypeField,
+                              const SizedBox(width: 3),
                               rateModeChip,
                               const SizedBox(width: 3),
                               if (widget.sourceOrder == null) ...[
@@ -2204,6 +2300,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             billNoField,
                             billDateField,
                             salesLedgerField,
+                            billingTypeField,
                             rateModeChip,
                             if (widget.sourceOrder == null) ...[
                               routeField!,
@@ -2407,16 +2504,21 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           ),
                         ),
                       )
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.all(6),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: DataTable(
-                            headingRowHeight: 28,
-                            dataRowMinHeight: 38,
-                            dataRowMaxHeight: 84,
-                            columnSpacing: 8,
-                            horizontalMargin: 6,
+                    : LayoutBuilder(
+                        builder: (context, tableBox) {
+                          final itemColWidth = math
+                              .max(360.0, tableBox.maxWidth - 690.0)
+                              .clamp(360.0, 560.0);
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.all(6),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: DataTable(
+                                headingRowHeight: 28,
+                                dataRowMinHeight: 42,
+                                dataRowMaxHeight: 96,
+                                columnSpacing: 8,
+                                horizontalMargin: 6,
                             border: TableBorder.all(
                               color: const Color(0xFFCBD5E1),
                               width: 0.7,
@@ -2623,7 +2725,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                     InkWell(
                                       onTap: () => _editSalesRowViaPopup(r),
                                       child: SizedBox(
-                                        width: 215,
+                                        width: itemColWidth,
                                         child: Column(
                                           mainAxisSize: MainAxisSize.min,
                                           mainAxisAlignment:
@@ -2633,7 +2735,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                           children: [
                                             Text(
                                               r.displayName,
-                                              maxLines: 1,
+                                              maxLines: 2,
+                                              softWrap: true,
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w700,
@@ -2838,6 +2941,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       width: 48,
                                       focusNode: r.csFocus,
                                       onChanged: () => setState(() {
+                                        _refreshAutoSchemeForRow(r);
                                         _syncComboChildrenForParent(r);
                                       }),
                                       onFocusGained: () =>
@@ -2871,6 +2975,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       width: 48,
                                       focusNode: r.utFocus,
                                       onChanged: () => setState(() {
+                                        _refreshAutoSchemeForRow(r);
                                         _syncComboChildrenForParent(r);
                                       }),
                                       onFocusGained: () =>
@@ -2988,7 +3093,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       decimal: true,
                                       focusNode: r.discFocus,
                                       nextAction: TextInputAction.done,
-                                      onChanged: () => setState(() {}),
+                                      onChanged: () => setState(() {
+                                        r.userOverrodeDisc = true;
+                                      }),
                                       onFocusGained: () =>
                                           _setSideContext('items'),
                                       onAdvance: () =>
@@ -3071,6 +3178,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             }),
                           ),
                         ),
+                      );
+                        },
                       ),
               ),
 
@@ -3226,55 +3335,25 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     List<ShopModel> candidates,
     String rawQuery,
   ) {
-    final q = rawQuery.trim();
-    if (q.isEmpty) return candidates.take(60).toList();
-    final qLower = q.toLowerCase();
+    final query = MarathiSearchHelper.prepareQuery(rawQuery);
+    if (query.isEmpty) return candidates.take(60).toList();
 
-    final scored = <({ShopModel shop, int rank})>[];
+    final scored = <({ShopModel shop, int rank, String label})>[];
     for (final s in candidates) {
-      final rawLower = s.name.trim().toLowerCase();
-      final display = provider.formatBillingDisplay(s.name);
-      final displayLower = display.toLowerCase();
-      final override = provider.englishNameOverrideFor(s.name).trim();
-      final overrideLower = override.toLowerCase();
-      final alias = provider.ledgerAliasForShop(s);
-      final aliasLower = alias.toLowerCase();
-
-      int? rank;
-      if (rawLower == qLower ||
-          displayLower == qLower ||
-          (overrideLower.isNotEmpty && overrideLower == qLower) ||
-          (aliasLower.isNotEmpty && aliasLower == qLower)) {
-        rank = 0;
-      } else if (rawLower.startsWith(qLower) ||
-          displayLower.startsWith(qLower) ||
-          (overrideLower.isNotEmpty && overrideLower.startsWith(qLower)) ||
-          (aliasLower.isNotEmpty && aliasLower.startsWith(qLower))) {
-        rank = 1;
-      } else if (rawLower.contains(qLower) ||
-          displayLower.contains(qLower) ||
-          (overrideLower.isNotEmpty && overrideLower.contains(qLower)) ||
-          (aliasLower.isNotEmpty && aliasLower.contains(qLower)) ||
-          s.mobileNumber.contains(q)) {
-        rank = 2;
-      } else if (MarathiSearchHelper.matches(s.name, q) ||
-          (display != s.name && MarathiSearchHelper.matches(display, q)) ||
-          (override.isNotEmpty && MarathiSearchHelper.matches(override, q)) ||
-          MarathiSearchHelper.matches(s.routeName, q)) {
-        rank = 3;
-      }
+      final rank = query.rankFields([s.name, provider.englishNameOverrideFor(s.name),
+          provider.ledgerAliasForShop(s), s.mobileNumber]) ??
+          (query.matchesFields([s.name, s.routeName, s.mobileNumber,
+              provider.englishNameOverrideFor(s.name), provider.ledgerAliasForShop(s)]) ? 3 : null);
       if (rank != null) {
-        scored.add((shop: s, rank: rank));
+        scored.add((shop: s, rank: rank,
+            label: provider.formatBillingDisplay(s.name).toLowerCase()));
       }
     }
 
     scored.sort((a, b) {
       final r = a.rank.compareTo(b.rank);
       if (r != 0) return r;
-      return provider
-          .formatBillingDisplay(a.shop.name)
-          .toLowerCase()
-          .compareTo(provider.formatBillingDisplay(b.shop.name).toLowerCase());
+      return a.label.compareTo(b.label);
     });
     return scored.take(60).map((e) => e.shop).toList();
   }
@@ -3314,6 +3393,7 @@ class _SalesDraftRow {
   String? comboParentLabel;
   bool isComboFree;
   bool included = true;
+  bool userOverrodeDisc = false;
   final double originalTaxableRate;
 
   final TextEditingController csCtrl;
@@ -3361,10 +3441,10 @@ class _SalesDraftRow {
          text: rate > 0 ? RatePrecision.format(rate) : '0',
        ),
        discCtrl = TextEditingController(
-         text: discountPercent > 0 ? _formatEditableDisc(discountPercent) : '0',
+         text: discountPercent > 0 ? formatEditableDisc(discountPercent) : '0',
        );
 
-  static String _formatEditableDisc(double pct) {
+  static String formatEditableDisc(double pct) {
     final rounded2 = (pct * 100).round() / 100.0;
     if ((rounded2 - rounded2.roundToDouble()).abs() < 0.005) {
       return '${rounded2.round()}';

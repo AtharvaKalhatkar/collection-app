@@ -103,6 +103,28 @@ class TallyLocalServerTest(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIsNone(self.tally_server.received_body)
 
+    def test_forwards_read_only_collection_requests(self):
+        request = (
+            b"<ENVELOPE><HEADER><TALLYREQUEST>Export</TALLYREQUEST>"
+            b"<TYPE>Collection</TYPE></HEADER></ENVELOPE>"
+        )
+        status, _ = self._post(
+            "/api/tally/export", request,
+            f"http://localhost:{self.app_server.server_address[1]}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.tally_server.received_body, request)
+
+    def test_export_endpoint_rejects_import_requests(self):
+        status, _ = self._post(
+            "/api/tally/export",
+            b"<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST>"
+            b"</HEADER></ENVELOPE>",
+            f"http://localhost:{self.app_server.server_address[1]}",
+        )
+        self.assertEqual(status, 400)
+        self.assertIsNone(self.tally_server.received_body)
+
     def test_rejects_non_tally_xml(self):
         status, _ = self._post(
             "/api/tally/import",

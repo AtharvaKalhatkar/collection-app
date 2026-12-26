@@ -1,9 +1,13 @@
+#ifndef AppReleaseVersion
+  #define AppReleaseVersion "1.0.7"
+#endif
+
 [Setup]
 AppId={{B7F2D9A1-4E53-4C8E-9A41-2C8B7D6E1F01}
 AppName=Purva Enterprises ERP
-AppVersion=1.0.0
+AppVersion={#AppReleaseVersion}
 AppPublisher=Purva Enterprises
-AppPublisherURL=https://atharvakalhatkar.github.io/collection-app/
+AppPublisherURL=https://purva-enterprises.kalhatkaratharva01.workers.dev/
 DefaultDirName={localappdata}\Purva Enterprises ERP
 DefaultGroupName=Purva Enterprises ERP
 DisableProgramGroupPage=yes

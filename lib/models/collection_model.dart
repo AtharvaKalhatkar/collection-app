@@ -1,5 +1,9 @@
 import 'dart:convert';
+import 'billing_type.dart';
+export 'billing_type.dart';
 import 'bill_payment_allocation.dart';
+import 'inter_firm_journal.dart';
+export 'inter_firm_journal.dart';
 export 'bill_payment_allocation.dart';
 import 'package:intl/intl.dart';
 
@@ -7,6 +11,7 @@ export 'payment_mode.dart';
 import 'payment_mode.dart';
 
 class CollectionModel {
+  final BillingType billingType;
   static const String _cashCounterCloudPrefix = '__CASH_COUNTER_V1__:';
 
   final String id;
@@ -18,32 +23,127 @@ class CollectionModel {
   final String billNumber;
   final double billAmount;
   final double receivedAmount;
+  final double discountAmount;
+  final double advanceCredited;
   final List<BillPaymentAllocation> billAllocations;
+  final List<InterFirmJournal> interFirmJournals;
+
+  /// Marked receipts use the explicit receiving company and bank for accounting.
+  final bool isAccountingReceipt;
+
+  /// One physical cash receipt, apportioned to each bill's firm in the books.
+  /// Explicitly persisted so historical receipts are never reinterpreted.
+  final bool isConsolidatedCash;
+  bool get hasInterFirmJournals => interFirmJournals.isNotEmpty;
   final String receiptStatus;
+  final DateTime? chequeClearedAt;
 
   double get collectedAmount => isBounced ? 0 : receivedAmount;
   bool get isBounced => receiptStatus == 'bounced';
   bool get isAwaitingClearance => receiptStatus == 'awaiting_clearance';
   bool get hasBillAllocations => billAllocations.isNotEmpty;
 
+  /// Portion of this receipt credited directly toward settling invoice(s)
+  /// (physical cash/UPI applied to bill + discount allowed, excluding carry-forward advance).
+  double get billAppliedCashAmount {
+    if (isBounced) return 0.0;
+    final net = receivedAmount - advanceCredited;
+    return net > 0 ? net : 0.0;
+  }
+
+  /// Effective reduction on the invoice balance (cash applied + discount).
+  double get billSettledAmount =>
+      isBounced ? 0.0 : billAppliedCashAmount + discountAmount;
+
   /// Ledger projections only; the receipt register retains this one record.
   Iterable<CollectionModel> get billEntries sync* {
     if (billAllocations.isEmpty) {
+      if (isAccountingReceipt && billNumber.isEmpty) return;
       yield this;
       return;
     }
     for (final allocation in billAllocations) {
+      final journal = interFirmJournals
+          .where((j) => j.id == allocation.journalId)
+          .firstOrNull;
       yield copyWith(
+        billingType: allocation.billingType,
+        businessName: allocation.businessName ?? businessName,
         billNumber: allocation.billNumber,
         billAmount: allocation.billAmount,
         collectedAmount: allocation.amount,
+        discountAmount: allocation.discountAmount,
+        advanceCredited: 0.0,
         balanceRemaining: allocation.balanceRemaining,
         billDate: allocation.billDate,
+        collectedAt: journal?.date,
         billAllocations: const [],
         clearCashDenominations: true,
       );
     }
   }
+
+  /// A read-only report view of this receipt for a single firm. Never persist
+  /// this projection: its id still opens the complete original receipt.
+  CollectionModel? forBusiness(String? firm) {
+    if (firm == null || firm.trim().isEmpty || firm.toLowerCase() == 'all')
+      return this;
+    // Accounting statements count actual receipts in the receiving firm.
+    // Other-firm settlements appear in the journal register and billEntries.
+    if (isAccountingReceipt) return businessName == firm ? this : null;
+    if (!hasBillAllocations) return businessName == firm ? this : null;
+    final matching = billAllocations
+        .where((a) => (a.businessName ?? businessName) == firm)
+        .toList();
+    if (matching.isEmpty) return null;
+    if (matching.length == billAllocations.length && businessName == firm)
+      return this;
+    return copyWith(
+      businessName: firm,
+      billNumber: matching.map((a) => a.billNumber).join(', '),
+      billAmount: matching.fold<double>(0, (s, a) => s + a.billAmount),
+      collectedAmount: matching.fold<double>(0, (s, a) => s + a.amount),
+      discountAmount: matching.fold<double>(0, (s, a) => s + a.discountAmount),
+      advanceCredited: 0.0,
+      balanceRemaining: matching.fold<double>(
+        0,
+        (s, a) => s + a.balanceRemaining,
+      ),
+      billAllocations: matching,
+      clearCashDenominations: true,
+    );
+  }
+
+  CollectionModel? forBillingType(BillingType? type) {
+    if (type == null) return this;
+    if (!hasBillAllocations) return billingType == type ? this : null;
+    final matching = billAllocations
+        .where((a) => a.billingType == type)
+        .toList();
+    if (matching.isEmpty) return null;
+    if (matching.length == billAllocations.length && billingType == type)
+      return this;
+    final advance = billingType == type ? advanceCredited : 0.0;
+    return copyWith(
+      billingType: type,
+      billNumber: matching.map((a) => a.billNumber).join(', '),
+      billAmount: matching.fold<double>(0, (s, a) => s + a.billAmount),
+      collectedAmount: matching.fold<double>(advance, (s, a) => s + a.amount),
+      discountAmount: matching.fold<double>(0, (s, a) => s + a.discountAmount),
+      advanceCredited: advance,
+      balanceRemaining: matching.fold<double>(
+        0,
+        (s, a) => s + a.balanceRemaining,
+      ),
+      billAllocations: matching,
+      clearCashDenominations: true,
+    );
+  }
+
+  String get billingTypeLabel =>
+      billAllocations.map((a) => a.billingType).toSet().length > 1
+      ? 'Mixed billing types'
+      : (billAllocations.firstOrNull?.billingType ?? billingType).label;
 
   final double? balanceRemaining;
   final PaymentMode paymentMode;
@@ -60,7 +160,19 @@ class CollectionModel {
   final DateTime collectedAt;
   final DateTime billDate;
 
+  /// Reports use the recorded calendar day, also shown on the receipt. Legacy
+  /// cloud rows may carry a UTC suffix although clients saved wall-clock dates
+  /// without an offset. Comparing those instants with local midnight can hide
+  /// a receipt on the very date printed in its details. Do not shift history.
+  bool isCollectedInDateRange(DateTime start, DateTime end) {
+    int dayKey(DateTime date) =>
+        date.year * 10000 + date.month * 100 + date.day;
+    final day = dayKey(collectedAt);
+    return day >= dayKey(start) && day <= dayKey(end);
+  }
+
   CollectionModel({
+    this.billingType = BillingType.withGst,
     required this.id,
     required this.businessName,
     required this.shopId,
@@ -70,8 +182,14 @@ class CollectionModel {
     required this.billNumber,
     required this.billAmount,
     required double collectedAmount,
+    this.discountAmount = 0.0,
+    this.advanceCredited = 0.0,
     List<BillPaymentAllocation> billAllocations = const [],
+    List<InterFirmJournal> interFirmJournals = const [],
+    this.isAccountingReceipt = false,
+    this.isConsolidatedCash = false,
     this.receiptStatus = 'received',
+    this.chequeClearedAt,
     this.balanceRemaining,
     required this.paymentMode,
     String? photoBase64,
@@ -88,6 +206,7 @@ class CollectionModel {
     DateTime? billDate,
   }) : receivedAmount = collectedAmount,
        billAllocations = List.unmodifiable(billAllocations),
+       interFirmJournals = List.unmodifiable(interFirmJournals),
        cashDenominations = _normalizeCashDenominations(cashDenominations),
        photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
            ? List.unmodifiable(photosBase64)
@@ -169,6 +288,7 @@ class CollectionModel {
 
   Map<String, dynamic> toJson() {
     return {
+      'billingType': billingType.name,
       'id': id,
       'businessName': businessName,
       'shopId': shopId,
@@ -178,8 +298,15 @@ class CollectionModel {
       'billNumber': billNumber,
       'billAmount': billAmount,
       'collectedAmount': receivedAmount,
+      if (discountAmount > 0.0001) 'discountAmount': discountAmount,
+      if (advanceCredited > 0.0001) 'advanceCredited': advanceCredited,
       'billAllocations': billAllocations.map((a) => a.toJson()).toList(),
+      'interFirmJournals': interFirmJournals.map((j) => j.toJson()).toList(),
+      'isAccountingReceipt': isAccountingReceipt,
+      'isConsolidatedCash': isConsolidatedCash,
       'receiptStatus': receiptStatus,
+      if (chequeClearedAt != null)
+        'chequeClearedAt': chequeClearedAt!.toIso8601String(),
       'balanceRemaining': balanceRemaining,
       'amount': collectedAmount,
       'paymentMode': paymentMode.name,
@@ -203,18 +330,41 @@ class CollectionModel {
 
   Map<String, dynamic> toSupabaseJson() {
     final json = toJson()
+      ..remove('billingType')
       ..remove('cashDenominations')
       ..remove('billAllocations')
-      ..remove('receiptStatus');
-    if (hasBillAllocations || receiptStatus != 'received') {
+      ..remove('receiptStatus')
+      ..remove('discountAmount')
+      ..remove('advanceCredited');
+    json.remove('interFirmJournals');
+    json.remove('isAccountingReceipt');
+    json.remove('isConsolidatedCash');
+    json.remove('chequeClearedAt');
+    if (chequeClearedAt != null ||
+        isConsolidatedCash ||
+        isAccountingReceipt ||
+        hasInterFirmJournals ||
+        billingType != BillingType.withGst ||
+        hasBillAllocations ||
+        receiptStatus != 'received' ||
+        discountAmount > 0.0001 ||
+        advanceCredited > 0.0001) {
       final metadata = {
+        'billingType': billingType.name,
         'remarks': remarks,
         'cashDenominations': cashDenominations?.map(
           (k, v) => MapEntry('$k', v),
         ),
         'billAllocations': billAllocations.map((a) => a.toJson()).toList(),
+        'interFirmJournals': interFirmJournals.map((j) => j.toJson()).toList(),
+        'isAccountingReceipt': isAccountingReceipt,
+        'isConsolidatedCash': isConsolidatedCash,
         'receiptStatus': receiptStatus,
+        if (chequeClearedAt != null)
+          'chequeClearedAt': chequeClearedAt!.toIso8601String(),
         'receivedAmount': receivedAmount,
+        if (discountAmount > 0.0001) 'discountAmount': discountAmount,
+        if (advanceCredited > 0.0001) 'advanceCredited': advanceCredited,
       };
       // Older clients do not understand the metadata envelope. They must still
       // see zero collected money for a bounced cheque.
@@ -275,6 +425,29 @@ class CollectionModel {
     final singlePhoto = json['photoBase64'] as String?;
 
     return CollectionModel(
+      chequeClearedAt: DateTime.tryParse(
+        (metadata?['chequeClearedAt'] ?? json['chequeClearedAt'])?.toString() ??
+            '',
+      ),
+      isConsolidatedCash:
+          (metadata?['isConsolidatedCash'] ?? json['isConsolidatedCash']) ==
+          true,
+      isAccountingReceipt:
+          (metadata?['isAccountingReceipt'] ?? json['isAccountingReceipt']) ==
+          true,
+      interFirmJournals:
+          ((metadata?['interFirmJournals'] ?? json['interFirmJournals'])
+                      as List? ??
+                  const [])
+              .map(
+                (j) => InterFirmJournal.fromJson(
+                  Map<String, dynamic>.from(j as Map),
+                ),
+              )
+              .toList(),
+      billingType: BillingType.fromJson(
+        metadata?['billingType'] ?? json['billingType'],
+      ),
       id: json['id'] as String,
       businessName: json['businessName'] as String? ?? 'Purva Enterprises',
       shopId: json['shopId'] as String,
@@ -284,7 +457,16 @@ class CollectionModel {
       billNumber: json['billNumber'] as String? ?? '',
       billAmount: bill.toDouble(),
       collectedAmount:
-          (metadata?['receivedAmount'] as num?)?.toDouble() ?? collected.toDouble(),
+          (metadata?['receivedAmount'] as num?)?.toDouble() ??
+          collected.toDouble(),
+      discountAmount:
+          ((metadata?['discountAmount'] ?? json['discountAmount']) as num?)
+              ?.toDouble() ??
+          0.0,
+      advanceCredited:
+          ((metadata?['advanceCredited'] ?? json['advanceCredited']) as num?)
+              ?.toDouble() ??
+          0.0,
       billAllocations:
           rawAllocations
               ?.map(
@@ -358,6 +540,7 @@ class CollectionModel {
   }
 
   CollectionModel copyWith({
+    BillingType? billingType,
     String? id,
     String? businessName,
     String? shopId,
@@ -367,8 +550,14 @@ class CollectionModel {
     String? billNumber,
     double? billAmount,
     double? collectedAmount,
+    double? discountAmount,
+    double? advanceCredited,
     List<BillPaymentAllocation>? billAllocations,
+    List<InterFirmJournal>? interFirmJournals,
+    bool? isAccountingReceipt,
+    bool? isConsolidatedCash,
     String? receiptStatus,
+    DateTime? chequeClearedAt,
     double? balanceRemaining,
     PaymentMode? paymentMode,
     String? photoBase64,
@@ -392,6 +581,7 @@ class CollectionModel {
               (photoBase64 != null ? [photoBase64] : this.photosBase64));
 
     return CollectionModel(
+      billingType: billingType ?? this.billingType,
       id: id ?? this.id,
       businessName: businessName ?? this.businessName,
       shopId: shopId ?? this.shopId,
@@ -401,8 +591,14 @@ class CollectionModel {
       billNumber: billNumber ?? this.billNumber,
       billAmount: billAmount ?? this.billAmount,
       collectedAmount: collectedAmount ?? receivedAmount,
+      discountAmount: discountAmount ?? this.discountAmount,
+      advanceCredited: advanceCredited ?? this.advanceCredited,
       billAllocations: billAllocations ?? this.billAllocations,
+      interFirmJournals: interFirmJournals ?? this.interFirmJournals,
+      isAccountingReceipt: isAccountingReceipt ?? this.isAccountingReceipt,
+      isConsolidatedCash: isConsolidatedCash ?? this.isConsolidatedCash,
       receiptStatus: receiptStatus ?? this.receiptStatus,
+      chequeClearedAt: chequeClearedAt ?? this.chequeClearedAt,
       balanceRemaining: balanceRemaining ?? this.balanceRemaining,
       paymentMode: paymentMode ?? this.paymentMode,
       photoBase64: clearPhoto
@@ -424,5 +620,14 @@ class CollectionModel {
       collectedAt: collectedAt ?? this.collectedAt,
       billDate: billDate ?? this.billDate,
     );
+  }
+}
+
+extension CollectionBusinessViews on Iterable<CollectionModel> {
+  Iterable<CollectionModel> forBusiness(String? firm) sync* {
+    for (final receipt in this) {
+      final view = receipt.forBusiness(firm);
+      if (view != null) yield view;
+    }
   }
 }

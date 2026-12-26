@@ -46,6 +46,7 @@ class PackHierarchyHelper {
   decomposeTotalUnits({
     required int totalUnits,
     required int unitsPerCase,
+    int? enteredCases,
     int pcsPerPatti = 0,
     int pattiPerOuter = 0,
     int pcsPerOuter = 0,
@@ -53,8 +54,8 @@ class PackHierarchyHelper {
   }) {
     var rem = totalUnits < 0 ? 0 : totalUnits;
     final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
-    final cases = safeUpc > 1 ? rem ~/ safeUpc : rem;
-    rem = safeUpc > 1 ? rem % safeUpc : 0;
+    final cases = enteredCases?.clamp(0, rem ~/ safeUpc) ?? rem ~/ safeUpc;
+    rem -= cases * safeUpc;
 
     final effOuter = effectivePcsPerOuter(
       pcsPerPatti: pcsPerPatti,
@@ -101,6 +102,7 @@ class PackHierarchyHelper {
   static String formatBreakdown({
     required int totalUnits,
     required int unitsPerCase,
+    int? enteredCases,
     int pcsPerPatti = 0,
     int pattiPerOuter = 0,
     int pcsPerOuter = 0,
@@ -110,6 +112,7 @@ class PackHierarchyHelper {
     final d = decomposeTotalUnits(
       totalUnits: totalUnits,
       unitsPerCase: unitsPerCase,
+      enteredCases: enteredCases,
       pcsPerPatti: pcsPerPatti,
       pattiPerOuter: pattiPerOuter,
       pcsPerOuter: pcsPerOuter,

@@ -13,8 +13,10 @@ import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../services/location_service.dart';
 import '../services/location_tracking_service.dart';
+import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/order_share_helper.dart';
 import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
@@ -28,6 +30,7 @@ import 'outlet_order_booking_screen.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/route_guidance_bar.dart';
 import '../widgets/smooth_map_controls.dart';
+import '../widgets/store_photo_thumbnail.dart';
 
 const Color _bizomBlue = Color(0xFF15429E);
 
@@ -42,6 +45,13 @@ class OrderDashboardScreen extends StatefulWidget {
     this.isEmbedded = false,
     this.onBackToOverview,
   });
+
+  static String formatOrderWhatsAppText(SalesOrderModel order) {
+    return order.toPlainShareText(
+      resolveCatalogFirm: (item) =>
+          OrderCatalogService.findProductById(item.productId)?.firm,
+    );
+  }
 
   @override
   State<OrderDashboardScreen> createState() => _OrderDashboardScreenState();
@@ -270,38 +280,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   }
 
   Future<void> _shareOrderWhatsApp(SalesOrderModel order) async {
-    final buf = StringBuffer()
-      ..writeln('*${order.firm.toUpperCase()} - STORE ORDER*')
-      ..writeln(
-        'Order #${order.orderNumber} • ${DateFormat('dd MMM yyyy').format(order.orderDate)}',
-      )
-      ..writeln('Store: ${order.shopName} (${order.routeName})');
-    for (int i = 0; i < order.items.length; i++) {
-      final it = order.items[i];
-      if (it.subtotal > 0) {
-        buf.writeln(
-          '${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT (${CurrencyFormatter.format(it.subtotal)})',
-        );
-      } else {
-        buf.writeln(
-          '${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT',
-        );
-      }
-    }
-    buf.writeln(
-      order.totalAmount > 0
-          ? '*Total: ${CurrencyFormatter.format(order.totalAmount)}* (${order.totalCases} CS, ${order.totalLooseUnits} UT)'
-          : '*Total: ${order.totalCases} CS, ${order.totalLooseUnits} UT (${order.items.length} items)*',
-    );
-    if (order.notes != null && order.notes!.isNotEmpty) {
-      buf.writeln('Notes: ${order.notes}');
-    }
-    final url = Uri.parse(
-      'https://api.whatsapp.com/send?text=${Uri.encodeComponent(buf.toString())}',
-    );
-    try {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    } catch (_) {}
+    await shareOrderCleanOnWhatsApp(context, order);
   }
 
   void _showCompletedShopSheet(ShopModel shop, List<SalesOrderModel> orders) {
@@ -1478,28 +1457,39 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Store Square Thumbnail
-                          Container(
+                          // Store Square Thumbnail (shows saved store photo if available)
+                          StorePhotoThumbnail(
+                            photoSource: shop.storePhoto,
                             width: 44,
                             height: 44,
-                            decoration: BoxDecoration(
-                              color: hasBookedOrder
-                                  ? const Color(0xFFECFDF5)
-                                  : (hasNoOrder
-                                        ? const Color(0xFFFEF3C7)
-                                        : const Color(0xFFF1F5F9)),
-                              borderRadius: BorderRadius.circular(8),
+                            viewerTitle: provider.formatOutletDisplay(
+                              shop.name,
                             ),
-                            child: Icon(
-                              hasNoOrder
-                                  ? Icons.event_busy_rounded
-                                  : Icons.storefront_rounded,
-                              color: hasBookedOrder
-                                  ? const Color(0xFF16A34A)
-                                  : (hasNoOrder
-                                        ? const Color(0xFFD97706)
-                                        : const Color(0xFF94A3B8)),
-                              size: 24,
+                            viewerSubtitle: shop.address.trim().isNotEmpty
+                                ? shop.address.trim()
+                                : null,
+                            fallback: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: hasBookedOrder
+                                    ? const Color(0xFFECFDF5)
+                                    : (hasNoOrder
+                                          ? const Color(0xFFFEF3C7)
+                                          : const Color(0xFFF1F5F9)),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                hasNoOrder
+                                    ? Icons.event_busy_rounded
+                                    : Icons.storefront_rounded,
+                                color: hasBookedOrder
+                                    ? const Color(0xFF16A34A)
+                                    : (hasNoOrder
+                                          ? const Color(0xFFD97706)
+                                          : const Color(0xFF94A3B8)),
+                                size: 24,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 11),
@@ -1527,6 +1517,32 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                                   : const Color(0xFF64748B)),
                                       ),
                                     ),
+                                    if (shop.hasGst) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEFF6FF),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(
+                                            color: const Color(0xFFBFDBFE),
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'GST',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                                 const SizedBox(height: 3),
@@ -3323,8 +3339,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final pendingDue = provider.getTotalBalanceForShop(shop.id);
-    final history = provider.getPreviousOrdersForShop(shop.id, limit: 15);
+    final liveShop = provider.getShopById(shop.id) ?? shop;
+    final pendingDue = provider.getTotalBalanceForShop(liveShop.id);
+    final history = provider.getPreviousOrdersForShop(liveShop.id, limit: 15);
     final todayOrder = history
         .where(
           (o) =>
@@ -3358,8 +3375,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
               await Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) =>
-                      AddShopScreen(existingShop: shop, allowDeleteShop: false),
+                  builder: (_) => AddShopScreen(
+                    existingShop: liveShop,
+                    allowDeleteShop: false,
+                  ),
                 ),
               );
             },
@@ -3391,17 +3410,29 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(10),
+                          StorePhotoThumbnail(
+                            photoSource: liveShop.storePhoto,
+                            width: 52,
+                            height: 52,
+                            borderRadius: BorderRadius.circular(10),
+                            viewerTitle: provider.formatOutletDisplay(
+                              liveShop.name,
                             ),
-                            child: const Icon(
-                              Icons.storefront_rounded,
-                              color: _bizomBlue,
-                              size: 26,
+                            viewerSubtitle: liveShop.address.trim().isNotEmpty
+                                ? liveShop.address.trim()
+                                : null,
+                            fallback: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.storefront_rounded,
+                                color: _bizomBlue,
+                                size: 26,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -3410,7 +3441,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  shop.name.toUpperCase(),
+                                  provider
+                                      .formatOutletDisplay(liveShop.name)
+                                      .toUpperCase(),
                                   style: const TextStyle(
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w800,
@@ -3418,10 +3451,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 2),
-                                if (shop.ownerName != null &&
-                                    shop.ownerName!.isNotEmpty)
+                                if (liveShop.ownerName != null &&
+                                    liveShop.ownerName!.isNotEmpty)
                                   Text(
-                                    'Owner: ${shop.ownerName}',
+                                    'Owner: ${liveShop.ownerName}',
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       color: Color(0xFF475569),
@@ -3443,7 +3476,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                       ),
                                       child: Text(
                                         provider
-                                            .formatOutletDisplay(shop.routeName)
+                                            .formatOutletDisplay(
+                                              liveShop.routeName,
+                                            )
                                             .toUpperCase(),
                                         style: const TextStyle(
                                           fontSize: 10,
@@ -3452,7 +3487,7 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    if (shop.address.isNotEmpty)
+                                    if (liveShop.address.isNotEmpty)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 8,
@@ -3465,7 +3500,7 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                           ),
                                         ),
                                         child: Text(
-                                          shop.address,
+                                          liveShop.address,
                                           style: const TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.w600,
@@ -3473,13 +3508,125 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                           ),
                                         ),
                                       ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: liveShop.isGstRegistered
+                                            ? const Color(0xFFECFDF5)
+                                            : const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        liveShop.isGstRegistered
+                                            ? 'GST Registered'
+                                            : 'Unregistered',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: liveShop.isGstRegistered
+                                              ? const Color(0xFF15803D)
+                                              : const Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ),
                                   ],
                                 ),
+                                if (liveShop.isGstRegistered &&
+                                    (liveShop.gstin.isNotEmpty ||
+                                        liveShop.panNo.isNotEmpty)) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    [
+                                      if (liveShop.gstin.isNotEmpty)
+                                        'GSTIN: ${liveShop.gstin}',
+                                      if (liveShop.panNo.isNotEmpty)
+                                        'PAN: ${liveShop.panNo}',
+                                    ].join(' • '),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
                         ],
                       ),
+                      if (liveShop.hasStorePhoto) ...[
+                        const SizedBox(height: 12),
+                        InkWell(
+                          key: const ValueKey('outlet_info_store_photo'),
+                          onTap: () => StorePhotoThumbnail.openViewer(
+                            context,
+                            photoSource: liveShop.storePhoto!,
+                            title: provider.formatOutletDisplay(liveShop.name),
+                            subtitle: liveShop.address.trim().isNotEmpty
+                                ? liveShop.address.trim()
+                                : null,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                StorePhotoThumbnail(
+                                  photoSource: liveShop.storePhoto,
+                                  width: 56,
+                                  height: 56,
+                                  openViewerOnTap: false,
+                                  fallback: const Icon(
+                                    Icons.storefront_rounded,
+                                    size: 28,
+                                    color: _bizomBlue,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Saved Store Photo',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Tap to view full screen',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.open_in_full_rounded,
+                                  size: 16,
+                                  color: _bizomBlue,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
 
                       // 4 Quick Icon Buttons Row (Directions, GPS Pin, WhatsApp, Call)
@@ -3489,11 +3636,11 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                           _buildActionIconBtn(
                             icon: Icons.directions_outlined,
                             label: 'Navigate',
-                            enabled: shop.mapsUrl != null,
+                            enabled: liveShop.mapsUrl != null,
                             onTap: () {
-                              if (shop.mapsUrl != null) {
+                              if (liveShop.mapsUrl != null) {
                                 launchUrl(
-                                  Uri.parse(shop.mapsUrl!),
+                                  Uri.parse(liveShop.mapsUrl!),
                                   mode: LaunchMode.externalApplication,
                                 );
                               }
@@ -3508,7 +3655,7 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) => AddShopScreen(
-                                    existingShop: shop,
+                                    existingShop: liveShop,
                                     allowDeleteShop: false,
                                   ),
                                 ),
@@ -3518,9 +3665,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                           _buildActionIconBtn(
                             icon: Icons.chat_outlined,
                             label: 'WhatsApp',
-                            enabled: shop.mobileNumber.isNotEmpty,
+                            enabled: liveShop.mobileNumber.isNotEmpty,
                             onTap: () {
-                              final clean = shop.mobileNumber.replaceAll(
+                              final clean = liveShop.mobileNumber.replaceAll(
                                 RegExp(r'[^0-9]'),
                                 '',
                               );
@@ -3536,9 +3683,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                           _buildActionIconBtn(
                             icon: Icons.call_outlined,
                             label: 'Call',
-                            enabled: shop.mobileNumber.isNotEmpty,
+                            enabled: liveShop.mobileNumber.isNotEmpty,
                             onTap: () => launchUrl(
-                              Uri.parse('tel:${shop.mobileNumber}'),
+                              Uri.parse('tel:${liveShop.mobileNumber}'),
                             ),
                           ),
                         ],

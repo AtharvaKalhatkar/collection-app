@@ -148,7 +148,7 @@ class TallyStockItemOption {
 
     final tokens = OrderCatalogService.tokenizeProductQuery(rawQuery);
     if (tokens.isEmpty) {
-      return List<TallyStockItemOption>.from(scopedOptions);
+      return scopedOptions.where((o) => MarathiSearchHelper.matches(o.displayName, rawQuery)).toList();
     }
 
     final customIds = OrderCatalogService.customProducts
@@ -2792,6 +2792,8 @@ class TallyAutoDropdownAutocomplete<T extends Object> extends StatefulWidget {
 
 class _TallyAutoDropdownAutocompleteState<T extends Object>
     extends State<TallyAutoDropdownAutocomplete<T>> {
+  String? _cachedOptionsQuery;
+  List<T>? _cachedOptions;
   final LayerLink _layerLink = LayerLink();
   final OverlayPortalController _overlayCtrl = OverlayPortalController();
   final ScrollController _scrollCtrl = ScrollController();
@@ -2812,6 +2814,9 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
   @override
   void didUpdateWidget(covariant TallyAutoDropdownAutocomplete<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Parent/provider changes may contain renamed products or updated stock.
+    _cachedOptions = null;
+    _cachedOptionsQuery = null;
     if (oldWidget.focusNode != widget.focusNode) {
       oldWidget.focusNode.removeListener(_onFocusChanged);
       widget.focusNode.addListener(_onFocusChanged);
@@ -2854,7 +2859,11 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
 
   List<T> _currentOptions() {
     final q = _showAllUntilEdited ? '' : widget.controller.text.trim();
-    final opts = widget.optionsBuilder(q);
+    if (_cachedOptions == null || _cachedOptionsQuery != q) {
+      _cachedOptions = widget.optionsBuilder(q);
+      _cachedOptionsQuery = q;
+    }
+    final opts = _cachedOptions!;
     if (_highlightedIndex >= opts.length) {
       _highlightedIndex = opts.isEmpty ? 0 : opts.length - 1;
     }
@@ -4842,6 +4851,7 @@ class TallyItemAllocationResult {
   final double mrp;
   final double saleRate;
   final double gstPercent;
+  final bool discountManuallyEdited;
 
   const TallyItemAllocationResult({
     this.variant,
@@ -4854,6 +4864,7 @@ class TallyItemAllocationResult {
     this.mrp = 0.0,
     this.saleRate = 0.0,
     required this.gstPercent,
+    this.discountManuallyEdited = false,
   });
 }
 
@@ -4876,6 +4887,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
   final double? initialGstPercent;
   final double? fixedLedgerGst;
   final bool isEditingRow;
+  final bool initialDiscountManuallyEdited;
   final double Function({
     String? variantLabel,
     String? batchId,
@@ -4900,6 +4912,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
     this.initialGstPercent,
     this.fixedLedgerGst,
     this.isEditingRow = false,
+    this.initialDiscountManuallyEdited = false,
     this.liveStockResolver,
   });
 
@@ -4920,6 +4933,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
     double? initialGstPercent,
     double? fixedLedgerGst,
     bool isEditingRow = false,
+    bool initialDiscountManuallyEdited = false,
     double Function({String? variantLabel, String? batchId, String? batchNo})?
     liveStockResolver,
   }) {
@@ -4942,6 +4956,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
         initialGstPercent: initialGstPercent,
         fixedLedgerGst: fixedLedgerGst,
         isEditingRow: isEditingRow,
+        initialDiscountManuallyEdited: initialDiscountManuallyEdited,
         liveStockResolver: liveStockResolver,
       ),
     );
@@ -4957,6 +4972,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
   ProductBatch? _batch;
   late double _gstPercent;
   String? _errorText;
+  late bool _discManuallyEdited;
 
   late final TextEditingController _csCtrl;
   late final TextEditingController _utCtrl;
@@ -5030,6 +5046,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     final String csInitialText = widget.initialCases != null
         ? '${widget.initialCases}'
         : (widget.isSales ? '' : '1');
+    _discManuallyEdited = widget.initialDiscountManuallyEdited;
     _csCtrl = TextEditingController(text: csInitialText);
     _utCtrl = TextEditingController(text: '${widget.initialUnits}');
     _freeCtrl = TextEditingController(text: '${widget.initialFreeUnits}');
@@ -5039,6 +5056,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
           ? '0'
           : widget.initialDiscountPercent.toStringAsFixed(2),
     );
+    _syncAutoProductSchemeDisc();
     _mrpCtrl = TextEditingController(
       text: (widget.initialMrp ?? r.mrp).toStringAsFixed(2),
     );
@@ -5090,6 +5108,24 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     }
   }
 
+  void _syncAutoProductSchemeDisc() {
+    if (!widget.isSales || _discManuallyEdited) return;
+    final rule = OrderCatalogService.getProductSchemeRule(
+      firm: widget.product.firm,
+      productId: widget.product.id,
+      variantLabel: _variant?.label,
+    );
+    if (rule == null) return;
+    final cs = (int.tryParse(_csCtrl.text.trim()) ?? 0).clamp(0, 99999);
+    final ut = (int.tryParse(_utCtrl.text.trim()) ?? 0).clamp(0, 999999);
+    final effPct = rule.effectivePercentFor(
+      cases: cs,
+      units: ut,
+      unitsPerCase: _unitsPerCase,
+    );
+    _discCtrl.text = effPct == 0 ? '0' : effPct.toStringAsFixed(2);
+  }
+
   void _syncRatesFromVariantOrBatch() {
     final r = _resolved;
     _gstPercent = widget.fixedLedgerGst ?? r.gstPercent;
@@ -5101,6 +5137,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     _rateCtrl.text = RatePrecision.format(nextRate);
     _mrpCtrl.text = r.mrp.toStringAsFixed(2);
     _saleRateCtrl.text = RatePrecision.format(r.rate);
+    _syncAutoProductSchemeDisc();
     _errorText = null;
   }
 
@@ -5148,6 +5185,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
         mrp: mrp,
         saleRate: sRate,
         gstPercent: _gstPercent,
+        discountManuallyEdited: _discManuallyEdited,
       ),
     );
   }
@@ -5376,6 +5414,50 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                         color: Color(0xFF475569),
                       ),
                     ),
+                    if (widget.isSales) ...[
+                      Builder(
+                        builder: (_) {
+                          final productSchemeRule =
+                              OrderCatalogService.getProductSchemeRule(
+                                firm: widget.product.firm,
+                                productId: widget.product.id,
+                                variantLabel: _variant?.label,
+                              );
+                          if (productSchemeRule == null) {
+                            return const SizedBox.shrink();
+                          }
+                          final pctStr = productSchemeRule.percent % 1 == 0
+                              ? '${productSchemeRule.percent.toInt()}%'
+                              : '${productSchemeRule.percent}%';
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B),
+                                ),
+                              ),
+                              child: Text(
+                                productSchemeRule.isCaseOnly
+                                    ? 'Design Scheme: $pctStr on Full Cases (CV only — loose PCS get 0%)'
+                                    : 'Design Scheme: $pctStr on all PCS / Cases',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                     if (widget.isSales && _resolved.scheme.trim().isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Container(
@@ -5669,7 +5751,14 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
           focusNode: focusNode,
           keyboardType: TextInputType.numberWithOptions(decimal: decimal),
           textAlign: TextAlign.right,
-          onChanged: (_) => setState(() => _errorText = null),
+          onChanged: (_) => setState(() {
+            _errorText = null;
+            if (controller == _discCtrl) {
+              _discManuallyEdited = true;
+            } else if (controller == _csCtrl || controller == _utCtrl) {
+              _syncAutoProductSchemeDisc();
+            }
+          }),
           onSubmitted: (_) => onAdvance(),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
           decoration: InputDecoration(

@@ -61,7 +61,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         )
 
     def do_POST(self):
-        if self.path != "/api/tally/import":
+        if self.path not in ("/api/tally/import", "/api/tally/export"):
             self.send_error(404)
             return
         if not self._is_allowed_origin(self.headers.get("Origin")):
@@ -93,10 +93,11 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json(400, "The request is not valid XML.")
             return
         tally_request = envelope.find(".//TALLYREQUEST")
-        if envelope.tag != "ENVELOPE" or (
-            tally_request is None or tally_request.text != "Import Data"
-        ):
-            self._send_json(400, "Only Tally Import Data XML is accepted.")
+        request_type = (tally_request.text or "").strip() if tally_request is not None else ""
+        is_import = self.path == "/api/tally/import" and request_type == "Import Data"
+        is_export = self.path == "/api/tally/export" and request_type.upper() == "EXPORT"
+        if envelope.tag != "ENVELOPE" or not (is_import or is_export):
+            self._send_json(400, "The Tally request does not match this endpoint.")
             return
 
         connection = http.client.HTTPConnection(

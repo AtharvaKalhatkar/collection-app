@@ -120,6 +120,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
     final cancelledCount = scopedByVehicle.where((d) => d.isCancelled).length;
     final totalGivenCount = scopedByVehicle.length;
 
+    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
     final filtered = scopedByVehicle.where((d) {
       if (_statusFilter == 'Delivered' && !d.isDelivered) return false;
       if (_statusFilter == 'Pending' &&
@@ -129,17 +130,8 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
       }
       if (_statusFilter == 'Cancelled' && !d.isCancelled) return false;
 
-      if (_searchQuery.trim().isNotEmpty) {
-        final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatBillingDisplay(d.shopName).toLowerCase();
-        if (!MarathiSearchHelper.matches(d.shopName, q) &&
-            !shopEn.contains(q) &&
-            !d.billNumber.toLowerCase().contains(q) &&
-            !d.driverName.toLowerCase().contains(q) &&
-            !d.vehicleNo.toLowerCase().contains(q)) {
-          return false;
-        }
-      }
+      if (!search.matchesFields([d.shopName, d.billNumber, d.driverName,
+          d.vehicleNo, provider.englishNameOverrideFor(d.shopName)])) return false;
       return true;
     }).toList()..sort((a, b) => b.dispatchDate.compareTo(a.dispatchDate));
 

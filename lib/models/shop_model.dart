@@ -9,6 +9,10 @@ class ShopModel {
   final String? locationUrl;
   final double? latitude;
   final double? longitude;
+  final bool isGstRegistered;
+  final String gstin;
+  final String panNo;
+  final String? storePhoto;
   final DateTime createdAt;
 
   ShopModel({
@@ -22,6 +26,10 @@ class ShopModel {
     this.locationUrl,
     this.latitude,
     this.longitude,
+    this.isGstRegistered = false,
+    this.gstin = '',
+    this.panNo = '',
+    this.storePhoto,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -42,7 +50,13 @@ class ShopModel {
 
   bool get hasLocation => mapsUrl != null && mapsUrl!.isNotEmpty;
 
-  Map<String, dynamic> toJson() {
+  bool get hasGst => isGstRegistered && gstin.trim().isNotEmpty;
+
+  bool get hasStorePhoto =>
+      storePhoto != null && storePhoto!.trim().isNotEmpty;
+
+  /// Columns present on the Supabase `shops` table.
+  Map<String, dynamic> toSupabaseJson() {
     return {
       'id': id,
       'name': name,
@@ -58,7 +72,27 @@ class ShopModel {
     };
   }
 
+  Map<String, dynamic> toJson() {
+    final cleanGstin = gstin.trim().toUpperCase();
+    final cleanPan = panNo.trim().toUpperCase();
+    final cleanPhoto = storePhoto?.trim() ?? '';
+    return {
+      ...toSupabaseJson(),
+      if (isGstRegistered) 'isGstRegistered': true,
+      if (cleanGstin.isNotEmpty) 'gstin': cleanGstin,
+      if (cleanPan.isNotEmpty) 'panNo': cleanPan,
+      if (cleanPhoto.isNotEmpty) 'storePhoto': cleanPhoto,
+    };
+  }
+
   factory ShopModel.fromJson(Map<String, dynamic> json) {
+    final rawGstin = (json['gstin'] as String? ?? '').trim().toUpperCase();
+    final rawPan = (json['panNo'] as String? ?? '').trim().toUpperCase();
+    final derivedPan =
+        rawPan.isEmpty && rawGstin.length >= 12 ? rawGstin.substring(2, 12) : rawPan;
+    final rawReg = json['isGstRegistered'];
+    final isReg = rawReg is bool ? rawReg : rawGstin.isNotEmpty;
+    final rawPhoto = (json['storePhoto'] as String? ?? '').trim();
     return ShopModel(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -70,6 +104,10 @@ class ShopModel {
       locationUrl: json['locationUrl'] as String?,
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
+      isGstRegistered: isReg,
+      gstin: isReg ? rawGstin : '',
+      panNo: isReg ? derivedPan : '',
+      storePhoto: rawPhoto.isNotEmpty ? rawPhoto : null,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
           : DateTime.now(),
@@ -87,8 +125,13 @@ class ShopModel {
     String? locationUrl,
     double? latitude,
     double? longitude,
+    bool? isGstRegistered,
+    String? gstin,
+    String? panNo,
+    String? storePhoto,
     DateTime? createdAt,
     bool clearLocation = false,
+    bool clearStorePhoto = false,
   }) {
     return ShopModel(
       id: id ?? this.id,
@@ -101,6 +144,10 @@ class ShopModel {
       locationUrl: clearLocation ? null : (locationUrl ?? this.locationUrl),
       latitude: clearLocation ? null : (latitude ?? this.latitude),
       longitude: clearLocation ? null : (longitude ?? this.longitude),
+      isGstRegistered: isGstRegistered ?? this.isGstRegistered,
+      gstin: gstin ?? this.gstin,
+      panNo: panNo ?? this.panNo,
+      storePhoto: clearStorePhoto ? null : (storePhoto ?? this.storePhoto),
       createdAt: createdAt ?? this.createdAt,
     );
   }

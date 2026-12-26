@@ -15,6 +15,7 @@ import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
 import '../models/route_model.dart';
 import 'order_catalog_service.dart';
+import 'receipt_accounting_service.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/marathi_search_helper.dart';
 
@@ -158,7 +159,65 @@ class TallyIntegrationService {
   static String generateReceiptsXml({
     required List<CollectionModel> collections,
     required String companyName,
+    DateTime? fromDate,
+    DateTime? toDate,
   }) {
+    if (collections.any(
+      (c) =>
+          c.isAccountingReceipt ||
+          c.hasInterFirmJournals ||
+          c.isConsolidatedCash,
+    )) {
+      if (!['Purva Enterprises', 'Manas Sales'].contains(companyName)) {
+        throw ArgumentError(
+          'Export each company separately for inter-firm accounting.',
+        );
+      }
+      final vouchers = collections
+          .where(
+            (c) =>
+                c.isAccountingReceipt ||
+                c.hasInterFirmJournals ||
+                c.isConsolidatedCash,
+          )
+          .expand(
+            (c) => ReceiptAccountingService.vouchers(
+              c,
+              partyName: _englishLedgerName,
+            ),
+          )
+          .where(
+            (v) =>
+                v.firm == companyName &&
+                _voucherInDates(v.date, fromDate, toDate),
+          )
+          .toList();
+      final legacy = collections
+          .where(
+            (c) =>
+                !c.isAccountingReceipt &&
+                !c.hasInterFirmJournals &&
+                !c.isConsolidatedCash &&
+                _voucherInDates(c.collectedAt, fromDate, toDate),
+          )
+          .toList();
+      final messages = legacy.isEmpty
+          ? ''
+          : xml.XmlDocument.parse(
+                  generateReceiptsXml(
+                    collections: legacy,
+                    companyName: companyName,
+                  ),
+                )
+                .findAllElements('TALLYMESSAGE')
+                .map((e) => e.toXmlString())
+                .join();
+      return generateAccountingVouchersXml(
+        vouchers: vouchers,
+        companyName: companyName,
+        additionalMessages: messages,
+      );
+    }
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
     buffer.writeln('<ENVELOPE>');
@@ -169,14 +228,14 @@ class TallyIntegrationService {
     buffer.writeln('    <DATA>');
 
     for (final col in collections) {
+      if (col.isBounced || col.collectedAmount <= 0) continue;
       final tallyDate = formatTallyDate(col.collectedAt);
       final voucherNo = xmlEscape(
         col.id.length > 16 ? col.id.substring(0, 16) : col.id,
       );
       final partyName = xmlEscape(
-        _englishLedgerName(col.shopName),
+        '${_englishLedgerName(col.shopName)}${col.billingType == BillingType.withoutGst ? ' [Without GST]' : ''}',
       );
-      final billNo = xmlEscape(col.billNumber.trim());
       final amount = col.collectedAmount;
       final amountStr = amount.toStringAsFixed(2);
 
@@ -229,11 +288,15 @@ class TallyIntegrationService {
       buffer.writeln('            <LEDGERNAME>$partyName</LEDGERNAME>');
       buffer.writeln('            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>');
       buffer.writeln('            <AMOUNT>$amountStr</AMOUNT>');
-      if (billNo.isNotEmpty) {
+      for (final entry in col.billEntries) {
+        final billNo = xmlEscape(entry.billNumber.trim());
+        if (billNo.isEmpty) continue;
         buffer.writeln('            <BILLALLOCATIONS.LIST>');
         buffer.writeln('              <NAME>$billNo</NAME>');
         buffer.writeln('              <BILLTYPE>Agst Ref</BILLTYPE>');
-        buffer.writeln('              <AMOUNT>$amountStr</AMOUNT>');
+        buffer.writeln(
+          '              <AMOUNT>${entry.collectedAmount.toStringAsFixed(2)}</AMOUNT>',
+        );
         buffer.writeln('            </BILLALLOCATIONS.LIST>');
       }
       buffer.writeln('          </ALLLEDGERENTRIES.LIST>');
@@ -259,10 +322,14 @@ class TallyIntegrationService {
   static Future<void> exportCollectionsToTallyXml({
     required List<CollectionModel> collections,
     required String companyName,
+    DateTime? fromDate,
+    DateTime? toDate,
   }) async {
     final xmlContent = generateReceiptsXml(
       collections: collections,
       companyName: companyName,
+      fromDate: fromDate,
+      toDate: toDate,
     );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
@@ -279,6 +346,72 @@ class TallyIntegrationService {
   // ===========================================================================
   // 2. EXPORT: Booked Orders -> Tally XML (Sales Order Vouchers)
   // ===========================================================================
+  static bool _voucherInDates(DateTime d, DateTime? from, DateTime? to) {
+    int key(DateTime v) => v.year * 10000 + v.month * 100 + v.day;
+    return (from == null || key(d) >= key(from)) &&
+        (to == null || key(d) <= key(to));
+  }
+
+  static List<ReceiptAccountingVoucher> accountingVouchersForReceipt(
+    CollectionModel receipt,
+  ) =>
+      ReceiptAccountingService.vouchers(receipt, partyName: _englishLedgerName);
+
+  static String generateAccountingVouchersXml({
+    required List<ReceiptAccountingVoucher> vouchers,
+    required String companyName,
+    String additionalMessages = '',
+  }) {
+    if (vouchers.any((v) => v.firm != companyName || !v.isBalanced)) {
+      throw ArgumentError(
+        'Export balanced vouchers for one company at a time.',
+      );
+    }
+    final b = StringBuffer(
+      '<?xml version="1.0" encoding="utf-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>',
+    );
+    b.write(additionalMessages);
+    for (final v in vouchers) {
+      b.write(
+        '<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${v.type}" ACTION="Create" OBJVIEW="Accounting Voucher View">',
+      );
+      b.write(
+        '<DATE>${formatTallyDate(v.date)}</DATE><EFFECTIVEDATE>${formatTallyDate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${v.type}</VOUCHERTYPENAME><VOUCHERNUMBER>${xmlEscape(v.number)}</VOUCHERNUMBER><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW><NARRATION>${xmlEscape(v.narration)}</NARRATION>',
+      );
+      for (final e in v.entries) {
+        final sign = e.isDebit ? '-' : '';
+        b.write(
+          '<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEscape(e.ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${e.isDebit ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>$sign${e.amount.toStringAsFixed(2)}</AMOUNT>',
+        );
+        for (final ref in e.references) {
+          b.write(
+            '<BILLALLOCATIONS.LIST><NAME>${xmlEscape(ref.name)}</NAME><BILLTYPE>${ref.type}</BILLTYPE><AMOUNT>$sign${ref.amount.toStringAsFixed(2)}</AMOUNT></BILLALLOCATIONS.LIST>',
+          );
+        }
+        b.write('</ALLLEDGERENTRIES.LIST>');
+      }
+      b.write('</VOUCHER></TALLYMESSAGE>');
+    }
+    b.write('</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>');
+    return b.toString();
+  }
+
+  static Future<void> exportAccountingVouchersToTallyXml({
+    required List<ReceiptAccountingVoucher> vouchers,
+    required String companyName,
+  }) async {
+    final content = generateAccountingVouchersXml(
+      vouchers: vouchers,
+      companyName: companyName,
+    );
+    await downloadFile(
+      bytes: utf8.encode(content),
+      fileName:
+          'Receipt_Journal_${companyName.replaceAll(' ', '_')}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xml',
+      mimeType: 'application/xml',
+    );
+  }
+
   /// Generates Tally XML containing Sales Order vouchers for field booked store orders.
   static String generateSalesOrdersXml({
     required List<SalesOrderModel> orders,
@@ -296,9 +429,7 @@ class TallyIntegrationService {
     for (final ord in orders) {
       final tallyDate = formatTallyDate(ord.orderDate);
       final voucherNo = xmlEscape(ord.orderNumber);
-      final partyName = xmlEscape(
-        _englishLedgerName(ord.shopName),
-      );
+      final partyName = xmlEscape(_englishLedgerName(ord.shopName));
       final totalStr = ord.totalAmount.toStringAsFixed(2);
       final narration = xmlEscape(
         'Booked by: ${MarathiSearchHelper.toEnglishDisplay(ord.salesmanName)} | Route: ${MarathiSearchHelper.toProperEnglishName(ord.routeName)}${ord.notes != null && ord.notes!.isNotEmpty ? " | Notes: ${MarathiSearchHelper.toEnglishDisplay(ord.notes!)}" : ""}',
@@ -398,9 +529,7 @@ class TallyIntegrationService {
     buffer.writeln('    <DATA>');
 
     for (final s in shops) {
-      final name = xmlEscape(
-        _englishLedgerName(s.name),
-      );
+      final name = xmlEscape(_englishLedgerName(s.name));
       final phone = xmlEscape(s.mobileNumber.trim());
       final addrEn = MarathiSearchHelper.toEnglishDisplay(s.address.trim());
       final routeEn = MarathiSearchHelper.toProperEnglishName(
@@ -451,7 +580,6 @@ class TallyIntegrationService {
       mimeType: 'application/xml',
     );
   }
-
 
   // ===========================================================================
   // 4. EXPORT: Sales / Purchase / Receipt Vouchers -> Tally Excel Template
@@ -506,6 +634,9 @@ class TallyIntegrationService {
     List<SalesBillModel> salesBills = const [],
     List<PurchaseBillModel> purchaseBills = const [],
     List<CollectionModel> collections = const [],
+    String? receiptCompanyName,
+    DateTime? receiptFromDate,
+    DateTime? receiptToDate,
     Map<String, String> partyNameOverridesByBillId = const {},
   }) {
     final excel = xl.Excel.createExcel();
@@ -641,8 +772,7 @@ class TallyIntegrationService {
             : item.tallyBillDisplayName;
         // Keep Qty x Rate == Item Amount even when a line discount exists
         // (the template has no discount column).
-        final effectiveRate =
-            (item.discountPercent > 0 && item.totalUnits > 0)
+        final effectiveRate = (item.discountPercent > 0 && item.totalUnits > 0)
             ? item.taxableAmount / item.totalUnits
             : item.rate;
         writeRow(
@@ -664,8 +794,7 @@ class TallyIntegrationService {
     for (final bill in salesBills) {
       final rawPartyOverride =
           partyNameOverridesByBillId[bill.id]?.trim() ?? '';
-      final resolvedPartyLedger = rawPartyOverride.isNotEmpty &&
-              !_hasDevanagari(rawPartyOverride)
+      final resolvedPartyLedger = rawPartyOverride.isNotEmpty
           ? rawPartyOverride
           : _englishLedgerName(bill.shopName);
       writeRow(
@@ -733,6 +862,16 @@ class TallyIntegrationService {
     }
 
     for (final c in collections) {
+      if (c.isAccountingReceipt ||
+          c.hasInterFirmJournals ||
+          (c.isConsolidatedCash &&
+              c.billAllocations.map((a) => a.businessName).toSet().length >
+                  1)) {
+        throw ArgumentError(
+          'Use Tally XML for Receipt / On Account and Journal vouchers. The Excel template cannot preserve their bill-wise references.',
+        );
+      }
+      if (c.isBounced) continue;
       String debitLedger;
       if (c.paymentMode == PaymentMode.cash) {
         debitLedger = 'Cash';
@@ -756,7 +895,8 @@ class TallyIntegrationService {
         date: c.collectedAt,
         voucherType: 'Receipt',
         voucherNumber: voucherNo,
-        ledgerName: _englishLedgerName(c.shopName),
+        ledgerName:
+            '${_englishLedgerName(c.shopName)}${c.billingType == BillingType.withoutGst ? ' [Without GST]' : ''}',
         amount: c.collectedAmount.abs(),
         drCr: 'Cr',
       );
@@ -769,8 +909,15 @@ class TallyIntegrationService {
   static Future<void> exportCollectionsToTallyExcel({
     required List<CollectionModel> collections,
     required String companyName,
+    DateTime? fromDate,
+    DateTime? toDate,
   }) async {
-    final bytes = buildAccountingVoucherExcelBytes(collections: collections);
+    final bytes = buildAccountingVoucherExcelBytes(
+      collections: collections,
+      receiptCompanyName: companyName,
+      receiptFromDate: fromDate,
+      receiptToDate: toDate,
+    );
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
     await downloadFile(
@@ -846,6 +993,7 @@ class TallyIntegrationService {
     required double roundOff,
     required double grandTotal,
     required String narration,
+    String? voucherGuid,
   }) {
     final vchType = isSales ? 'Sales' : 'Purchase';
     final tallyDate = formatTallyDate(billDate);
@@ -867,6 +1015,9 @@ class TallyIntegrationService {
       '        <VOUCHER VCHTYPE="$vchType" ACTION="Create" OBJVIEW="Invoice Voucher View">',
     );
     buffer.writeln('          <DATE>$tallyDate</DATE>');
+    if (voucherGuid != null) {
+      buffer.writeln('          <GUID>${xmlEscape(voucherGuid)}</GUID>');
+    }
     buffer.writeln('          <EFFECTIVEDATE>$tallyDate</EFFECTIVEDATE>');
     buffer.writeln('          <VOUCHERTYPENAME>$vchType</VOUCHERTYPENAME>');
     buffer.writeln('          <VOUCHERNUMBER>$escapedVchNo</VOUCHERNUMBER>');
@@ -1008,7 +1159,7 @@ class TallyIntegrationService {
     buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
     buffer.writeln('        <STATICVARIABLES>');
     buffer.writeln(
-      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim().toUpperCase())}</SVCURRENTCOMPANY>',
+      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim())}</SVCURRENTCOMPANY>',
     );
     buffer.writeln('        </STATICVARIABLES>');
     buffer.writeln('      </REQUESTDESC>');
@@ -1024,8 +1175,7 @@ class TallyIntegrationService {
           MarathiSearchHelper.toEnglishDisplay(bill.notes!.trim()),
       ];
       final rawOverride = partyNameOverridesByBillId[bill.id]?.trim() ?? '';
-      final resolvedParty =
-          rawOverride.isNotEmpty && !_hasDevanagari(rawOverride)
+      final resolvedParty = rawOverride.isNotEmpty
           ? rawOverride
           : _englishLedgerName(bill.shopName);
       _writeInventoryVoucherXml(
@@ -1041,6 +1191,7 @@ class TallyIntegrationService {
         roundOff: bill.roundOff,
         grandTotal: bill.grandTotal,
         narration: narrationParts.join(' | '),
+        voucherGuid: salesVoucherGuid(bill),
       );
     }
 
@@ -1071,10 +1222,74 @@ class TallyIntegrationService {
     );
   }
 
+  static String salesVoucherGuid(SalesBillModel bill) => _uuid.v5(
+    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+    'purva-erp/sales/${bill.firm}/${bill.id}',
+  );
+
+  static bool get canConnectToLocalTally => kIsWeb
+      ? Uri.base.scheme == 'http' &&
+            {'localhost', '127.0.0.1'}.contains(Uri.base.host) &&
+            Uri.base.port == 5050
+      : {
+          TargetPlatform.windows,
+          TargetPlatform.linux,
+          TargetPlatform.macOS,
+        }.contains(defaultTargetPlatform);
+
+  /// Tally often omits a charset header; decode its XML bytes, not HTTP's
+  /// Latin-1 default, so Marathi ledger names survive a round trip unchanged.
+  static String decodeTallyXmlBytes(List<int> bytes) {
+    if (bytes.length >= 2) {
+      final little = bytes[0] == 255 && bytes[1] == 254;
+      final big = bytes[0] == 254 && bytes[1] == 255;
+      final littleWithoutBom = bytes[0] == 60 && bytes[1] == 0;
+      final bigWithoutBom = bytes[0] == 0 && bytes[1] == 60;
+      if (little || big || littleWithoutBom || bigWithoutBom) {
+        if (bytes.length.isOdd) {
+          throw const FormatException('Incomplete Tally XML.');
+        }
+        return String.fromCharCodes([
+          for (var i = little || big ? 2 : 0; i + 1 < bytes.length; i += 2)
+            little || littleWithoutBom
+                ? bytes[i] | (bytes[i + 1] << 8)
+                : (bytes[i] << 8) | bytes[i + 1],
+        ]);
+      }
+    }
+    return utf8.decode(bytes).replaceFirst(RegExp('^\uFEFF'), '');
+  }
+
   static Future<TallySalesSendResult> sendSalesBillsToLocalTally({
     required List<SalesBillModel> bills,
     required String companyName,
     Map<String, String> partyNameOverridesByBillId = const {},
+    bool? isWebOverride,
+    bool? isDesktopOverride,
+    Uri? appUriOverride,
+    http.Client? client,
+    String tallyHost = '127.0.0.1',
+    int tallyPort = 9000,
+  }) async => parseTallyImportResponse(
+    await requestLocalTallyXml(
+      xmlBody: generateSalesBillsXml(
+        bills: bills,
+        companyName: companyName,
+        partyNameOverridesByBillId: partyNameOverridesByBillId,
+      ),
+      isWebOverride: isWebOverride,
+      isDesktopOverride: isDesktopOverride,
+      appUriOverride: appUriOverride,
+      client: client,
+      tallyHost: tallyHost,
+      tallyPort: tallyPort,
+    ),
+  );
+
+  /// Uses the same local-only transport for read-only matching and imports.
+  static Future<String> requestLocalTallyXml({
+    required String xmlBody,
+    bool exportRequest = false,
     bool? isWebOverride,
     bool? isDesktopOverride,
     Uri? appUriOverride,
@@ -1089,11 +1304,6 @@ class TallyIntegrationService {
             (defaultTargetPlatform == TargetPlatform.windows ||
                 defaultTargetPlatform == TargetPlatform.linux ||
                 defaultTargetPlatform == TargetPlatform.macOS));
-    final xmlBody = generateSalesBillsXml(
-      bills: bills,
-      companyName: companyName,
-      partyNameOverridesByBillId: partyNameOverridesByBillId,
-    );
     final ownClient = client == null;
     final httpClient = client ?? http.Client();
 
@@ -1128,7 +1338,7 @@ class TallyIntegrationService {
             'TallyPrime returned HTTP ${response.statusCode}: ${response.body}',
           );
         }
-        return parseTallyImportResponse(response.body);
+        return decodeTallyXmlBytes(response.bodyBytes);
       }
 
       if (!useWeb) {
@@ -1148,7 +1358,9 @@ class TallyIntegrationService {
 
       final response = await httpClient
           .post(
-            appUri.resolve('/api/tally/import'),
+            appUri.resolve(
+              exportRequest ? '/api/tally/export' : '/api/tally/import',
+            ),
             headers: const {
               'Content-Type': 'text/xml; charset=utf-8',
               'Accept': 'text/xml',
@@ -1170,7 +1382,7 @@ class TallyIntegrationService {
         throw StateError(detail);
       }
 
-      return parseTallyImportResponse(response.body);
+      return decodeTallyXmlBytes(response.bodyBytes);
     } finally {
       if (ownClient) {
         httpClient.close();

@@ -39,6 +39,62 @@ String _resolveOrderShopAddress(
   return '';
 }
 
+String _stripFirmOrderSuffix(String rawOrderNo) {
+  final s = rawOrderNo.trim();
+  for (final suffix in const ['-P', '-M', '-p', '-m']) {
+    if (s.endsWith(suffix)) {
+      return s.substring(0, s.length - suffix.length);
+    }
+  }
+  return s;
+}
+
+/// Launches WhatsApp with one combined clean plain-text summary for [order]
+/// plus any matching same-day paired firm order for the same outlet (e.g.
+/// Purva Enterprises first and Manas Sales second), showing only quantities and
+/// any salesman-given schemes/rates without noisy catalog prices.
+Future<void> shareOrderCleanOnWhatsApp(
+  BuildContext context,
+  SalesOrderModel order,
+) async {
+  List<SalesOrderModel> orders = <SalesOrderModel>[order];
+  if (!order.isNoOrder && !order.isCancelled) {
+    try {
+      final allOrders = Provider.of<CollectionProvider>(
+        context,
+        listen: false,
+      ).salesOrders;
+      final baseNo = _stripFirmOrderSuffix(order.orderNumber);
+      final seenFirms = <String>{order.firm};
+      final paired = <SalesOrderModel>[];
+
+      for (final o in allOrders) {
+        if (o.id == order.id || o.isNoOrder || o.isCancelled) continue;
+        if (o.shopId != order.shopId) continue;
+        if (o.orderDate.year != order.orderDate.year ||
+            o.orderDate.month != order.orderDate.month ||
+            o.orderDate.day != order.orderDate.day) {
+          continue;
+        }
+        final sameSplitNo =
+            baseNo.isNotEmpty && _stripFirmOrderSuffix(o.orderNumber) == baseNo;
+        if (sameSplitNo || !seenFirms.contains(o.firm)) {
+          seenFirms.add(o.firm);
+          paired.add(o);
+        }
+      }
+      if (paired.isNotEmpty) {
+        orders = <SalesOrderModel>[order, ...paired];
+      }
+    } catch (_) {}
+  }
+  await shareOrdersPlainTextOnWhatsApp(
+    context,
+    orders,
+    shopAddress: order.shopAddress,
+  );
+}
+
 /// Launches WhatsApp with a plain-text summary of [order] (Outlet name, Route,
 /// Address, Date, and ordered items — with Purva first and Manas second if
 /// any) so the salesman can forward it to any contact, with clipboard fallback.

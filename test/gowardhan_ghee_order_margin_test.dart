@@ -15,6 +15,28 @@ import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  Future<void> openProduct(WidgetTester tester) async {
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'order_compact_product_',
+                ),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeProduct(WidgetTester tester) async {
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('order_detail_close')),
+    );
+    await tester.tap(find.byKey(const ValueKey('order_detail_close')));
+    await tester.pumpAndSettle();
+  }
 
   const ghee100Id = 'manas_gowardhan_gow_pure_cow_ghee_100ml_rs_110_cl100_new';
   const ghee500Id = 'manas_gowardhan_gow_pure_cow_ghee_500ml_rs_480_cl36';
@@ -23,40 +45,43 @@ void main() {
       'purva_imami_hair_oil_shampoo_kesh_king_onion_shampoo__₹2 • 3.6 ml';
 
   group('GowardhanGheeHelper math, presets & reverse calculation', () {
-    test('identifies only Gowardhan Ghee products and excludes Dabur/Cheese', () {
-      expect(
-        GowardhanGheeHelper.isGowardhanGhee(
-          productName: 'GOW PURE COW GHEE 100ML Rs.110 CL100 NEW',
-          company: 'Gowardhan',
-          productId: ghee100Id,
-        ),
-        isTrue,
-      );
-      expect(
-        GowardhanGheeHelper.isGowardhanGhee(
-          productName: 'DABUR GHEE PET200ML RS.219CL.60',
-          company: 'Dabur',
-          productId: 'manas_dabur_dabur_ghee_pet200ml_rs_219_cl_60',
-        ),
-        isFalse,
-      );
-      expect(
-        GowardhanGheeHelper.isGowardhanGhee(
-          productName: 'GO CHEESE SLICE 100G Rs.99 CL72',
-          company: 'Gowardhan',
-          productId: 'manas_gowardhan_go_cheese_slice_100g_rs_99_cl72',
-        ),
-        isFalse,
-      );
-      expect(
-        GowardhanGheeHelper.isGowardhanGhee(
-          productName: 'GOW PANEER BLOCK 200GM Rs.115 CL24',
-          company: 'Gowardhan',
-          productId: 'manas_gowardhan_gow_paneer_block_200gm_rs_115_cl24',
-        ),
-        isFalse,
-      );
-    });
+    test(
+      'identifies only Gowardhan Ghee products and excludes Dabur/Cheese',
+      () {
+        expect(
+          GowardhanGheeHelper.isGowardhanGhee(
+            productName: 'GOW PURE COW GHEE 100ML Rs.110 CL100 NEW',
+            company: 'Gowardhan',
+            productId: ghee100Id,
+          ),
+          isTrue,
+        );
+        expect(
+          GowardhanGheeHelper.isGowardhanGhee(
+            productName: 'DABUR GHEE PET200ML RS.219CL.60',
+            company: 'Dabur',
+            productId: 'manas_dabur_dabur_ghee_pet200ml_rs_219_cl_60',
+          ),
+          isFalse,
+        );
+        expect(
+          GowardhanGheeHelper.isGowardhanGhee(
+            productName: 'GO CHEESE SLICE 100G Rs.99 CL72',
+            company: 'Gowardhan',
+            productId: 'manas_gowardhan_go_cheese_slice_100g_rs_99_cl72',
+          ),
+          isFalse,
+        );
+        expect(
+          GowardhanGheeHelper.isGowardhanGhee(
+            productName: 'GOW PANEER BLOCK 200GM Rs.115 CL24',
+            company: 'Gowardhan',
+            productId: 'manas_gowardhan_gow_paneer_block_200gm_rs_115_cl24',
+          ),
+          isFalse,
+        );
+      },
+    );
 
     test('converts pack sizes to bottles-per-KG and CS/UT accurately', () {
       expect(
@@ -574,11 +599,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final kgInput = find.byKey(const ValueKey('order_kg_input_$ghee100Id'));
+        await openProduct(tester);
+        final kgInput = find.byKey(const ValueKey('modal_kg_input_$ghee100Id'));
         final marginInput = find.byKey(
-          const ValueKey('order_margin_input_$ghee100Id'),
+          const ValueKey('modal_margin_input_$ghee100Id'),
         );
-        final utInput = find.byKey(const ValueKey('order_ut_input_$ghee100Id'));
+        final utInput = find.byKey(const ValueKey('modal_ut_input_$ghee100Id'));
 
         expect(kgInput, findsOneWidget);
         expect(marginInput, findsOneWidget);
@@ -590,7 +616,7 @@ void main() {
 
         // Tap ₹100 preset chip and verify reverse calc on 100ML (MRP ₹110 -> Net ₹100/btl, ₹1000/KG, Disc 1.82%)
         await tester.tap(
-          find.byKey(const ValueKey('order_ghee_margin_chip_100_$ghee100Id')),
+          find.byKey(const ValueKey('modal_ghee_margin_chip_100_$ghee100Id')),
         );
         await tester.pumpAndSettle();
         expect(tester.widget<TextField>(marginInput).controller!.text, '100');
@@ -609,19 +635,22 @@ void main() {
         expect(tester.widget<TextField>(utInput).controller!.text, '10');
 
         // Also test 500ML reverse sync from UT -> KG
+        await closeProduct(tester);
         await tester.enterText(
           find.byKey(const ValueKey('order_catalog_search_input')),
           'GOW PURE COW GHEE 500ML',
         );
         await tester.pumpAndSettle();
-        final ut500 = find.byKey(const ValueKey('order_ut_input_$ghee500Id'));
-        final kg500 = find.byKey(const ValueKey('order_kg_input_$ghee500Id'));
+        await openProduct(tester);
+        final ut500 = find.byKey(const ValueKey('modal_ut_input_$ghee500Id'));
+        final kg500 = find.byKey(const ValueKey('modal_kg_input_$ghee500Id'));
         expect(find.text('KG (2 UT/kg)'), findsOneWidget);
         await tester.enterText(ut500, '4');
         await tester.pumpAndSettle();
         expect(tester.widget<TextField>(kg500).controller!.text, '2');
 
         // Go to Submit Order tab and verify persisted order
+        await closeProduct(tester);
         await tester.tap(find.text('Submit Order'));
         await tester.pumpAndSettle();
 
@@ -708,15 +737,16 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await openProduct(tester);
         expect(find.textContaining('1 Pt=16 PCS'), findsOneWidget);
         expect(find.textContaining('1 Ot=80 PCS'), findsOneWidget);
 
         // Select Outer (80 PCS) in dropdown, enter 1, tap +, then enter 2 Patti (16 PCS) = 112 Pcs
         final tierQty = find.byKey(
-          const ValueKey('order_tier_qty_input_$keshKingCartKey'),
+          const ValueKey('modal_tier_qty_input_$keshKingCartKey'),
         );
         final ptDropdown = find.byKey(
-          const ValueKey('order_tier_unit_dropdown_${keshKingCartKey}_PT'),
+          const ValueKey('modal_tier_unit_dropdown_${keshKingCartKey}_PT'),
         );
         expect(tierQty, findsOneWidget);
         expect(ptDropdown, findsOneWidget);
@@ -731,7 +761,7 @@ void main() {
         expect(find.textContaining('= 80'), findsOneWidget);
 
         await tester.tap(
-          find.byKey(const ValueKey('order_tier_add_btn_$keshKingCartKey')),
+          find.byKey(const ValueKey('modal_tier_add_btn_$keshKingCartKey')),
         );
         await tester.pumpAndSettle();
 
@@ -740,6 +770,7 @@ void main() {
         expect(find.textContaining('= 112'), findsOneWidget);
 
         // Normal product without Patti/Outer does NOT show Order Unit dropdown
+        await closeProduct(tester);
         await tester.enterText(
           find.byKey(const ValueKey('order_catalog_search_input')),
           'BOROPLUS ANTISEPTIC',
@@ -957,8 +988,9 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
         await tester.pumpAndSettle();
 
-        final parentAfterDetach =
-            OrderCatalogService.findProductById(navratnaId)!;
+        final parentAfterDetach = OrderCatalogService.findProductById(
+          navratnaId,
+        )!;
         expect(
           parentAfterDetach.variants.any((v) => v.label == '₹155 • 180 ml'),
           isFalse,
@@ -978,8 +1010,9 @@ void main() {
           product: parentAfterDetach,
           variant: parentAfterDetach.variantByLabel('₹89 • 100 ml New'),
         );
-        final afterSingleDelete =
-            OrderCatalogService.findProductById(navratnaId)!;
+        final afterSingleDelete = OrderCatalogService.findProductById(
+          navratnaId,
+        )!;
         expect(
           afterSingleDelete.variants.any((v) => v.label == '₹89 • 100 ml New'),
           isFalse,
@@ -1187,10 +1220,7 @@ void main() {
         expect(find.textContaining('= 150'), findsOneWidget);
         await tester.tap(find.text('Submit Order'));
         await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Pack: 3 Jr (= 150 Pcs)'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('Pack: 3 Jr (= 150 Pcs)'), findsOneWidget);
       },
     );
   });

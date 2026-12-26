@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/erp_billing_models.dart';
@@ -44,8 +46,10 @@ class ErpSalesInvoiceEditorDialog extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 1220,
-          maxHeight: media.height * 0.90,
+          maxWidth: media.width >= 1400
+              ? math.min(media.width - 48, 1520)
+              : 1220,
+          maxHeight: media.height * 0.92,
         ),
         child: Padding(
           padding: const EdgeInsets.all(12),

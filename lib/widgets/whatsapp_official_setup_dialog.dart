@@ -323,10 +323,13 @@ class _WhatsAppOfficialSetupDialogState
       customerMobile: phone,
       customerName: 'Shree Sai Medical',
       firmName: 'Purva Enterprises',
-      billNo: 'TEST-1',
+      billNo: 'PE-2612-001',
+      billTotal: 750,
       amountCollected: 500,
       balanceRemaining: _smsIncludeBalance ? 250 : 0,
       modeLabel: 'UPI',
+      collectionDate: DateTime.now(),
+      salesmanName: 'Akash',
       forceSendEvenIfDisabled: true,
     );
     final count = await SmsGatewayService.instance.getTodaySentCount();
@@ -339,7 +342,7 @@ class _WhatsAppOfficialSetupDialogState
       if (res.sent) {
         _smsStatusIsError = false;
         _smsStatusMessage =
-            'Test SMS sent via SIM to ${res.recipientPhone}! (${res.messageText?.length ?? 0}/160 chars)';
+            'Test SMS sent via SIM to ${res.recipientPhone}! (${res.messageText?.length ?? 0} chars)';
       } else {
         _smsStatusIsError = true;
         _smsStatusMessage = res.error ?? 'Failed to send SMS.';
@@ -1027,12 +1030,18 @@ class _WhatsAppOfficialSetupDialogState
     final sampleSms = SmsGatewayService.buildCompactReceiptSms(
       firmName: 'Purva Enterprises',
       customerName: 'Shree Sai Medical',
-      billNo: 'P',
+      billNo: 'PE-2612-001',
+      billTotal: 402,
       amountCollected: 200,
       balanceRemaining: 202,
       modeLabel: 'UPI',
+      collectionDate: DateTime.now(),
+      salesmanName: 'Akash',
       includeBalance: _smsIncludeBalance,
     );
+    final sampleParts = sampleSms.length <= 160
+        ? 1
+        : (sampleSms.length / 153).ceil();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1149,7 +1158,7 @@ class _WhatsAppOfficialSetupDialogState
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: 'Daily SMS Limit (SIM Pack)',
-                  helperText: 'Keep <= 95 for 100/day Jio/Airtel plans',
+                  helperText: 'Max receipts per day (>160 chars uses 2 SIM parts)',
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),
@@ -1199,7 +1208,7 @@ class _WhatsAppOfficialSetupDialogState
                 children: [
                   const Expanded(
                     child: Text(
-                      'Compact SMS Preview (1 SIM Credit)',
+                      'Payment Receipt SMS Preview',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1211,7 +1220,7 @@ class _WhatsAppOfficialSetupDialogState
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '${sampleSms.length}/160 chars',
+                    '${sampleSms.length} chars ($sampleParts SMS part${sampleParts == 1 ? '' : 's'})',
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,

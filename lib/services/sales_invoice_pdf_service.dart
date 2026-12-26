@@ -12,6 +12,7 @@ import '../models/erp_settings_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
 import '../providers/auth_provider.dart';
+import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
@@ -23,6 +24,37 @@ class SalesInvoicePdfService {
   /// Bill wording and block visibility from ERP > Settings. The provider sets
   /// this whenever the configuration is loaded or saved.
   static ErpPrintSettings printSettings = const ErpPrintSettings();
+
+  /// Optional provider hook returning prior unpaid due bills per sales bill ID.
+  static Map<String, List<({String billNumber, double balanceDue})>> Function(
+    List<SalesBillModel> bills,
+  )?
+  previousDuesResolver;
+
+  static String formatPreviousDueLine(
+    List<({String billNumber, double balanceDue})> previousDues, {
+    bool useRupeeSymbol = true,
+  }) {
+    if (previousDues.isEmpty) return '';
+    final prefix = useRupeeSymbol ? '₹' : 'Rs.';
+    final wholeFmt = NumberFormat('#,##,##0', 'en_IN');
+    final decFmt = NumberFormat('#,##,##0.##', 'en_IN');
+    const maxBills = 4;
+    final itemsText = previousDues
+        .take(maxBills)
+        .map((d) {
+          final rounded = (d.balanceDue * 100).round() / 100.0;
+          final amt = (rounded - rounded.roundToDouble()).abs() < 0.01
+              ? wholeFmt.format(rounded.round())
+              : decFmt.format(rounded);
+          return 'due $prefix$amt #${d.billNumber}';
+        })
+        .join(', ');
+    final extra = previousDues.length - maxBills;
+    return extra > 0
+        ? 'Prev Due: $itemsText (+$extra more)'
+        : 'Prev Due: $itemsText';
+  }
 
   static String _toEnglish(String raw) {
     return MarathiSearchHelper.toEnglishDisplay(raw).trim();
@@ -77,16 +109,28 @@ class SalesInvoicePdfService {
   static Future<Uint8List> generateSalesInvoicePdfBytes(
     SalesBillModel bill, {
     bool twoUpLandscape = false,
+    List<({String billNumber, double balanceDue})>? previousDues,
   }) async {
-    return generateCombinedSalesInvoicesPdfBytes([
-      bill,
-    ], twoUpLandscape: twoUpLandscape);
+    return generateCombinedSalesInvoicesPdfBytes(
+      [bill],
+      twoUpLandscape: twoUpLandscape,
+      previousDuesByBillId: previousDues == null
+          ? null
+          : {bill.id: previousDues},
+    );
   }
 
   static Future<Uint8List> generateCombinedSalesInvoicesPdfBytes(
     List<SalesBillModel> bills, {
     bool twoUpLandscape = false,
+    Map<String, List<({String billNumber, double balanceDue})>>?
+    previousDuesByBillId,
   }) async {
+    final resolvedPreviousDues =
+        previousDuesByBillId ??
+        (previousDuesResolver != null
+            ? previousDuesResolver!(bills)
+            : const <String, List<({String billNumber, double balanceDue})>>{});
     final fonts = await _loadFontsSafe();
     final double buyerMaxW = twoUpLandscape ? 195.0 : 275.0;
     final double primaryFontSize = twoUpLandscape ? 6.4 : 9.5;
@@ -144,6 +188,7 @@ class SalesInvoicePdfService {
         fonts: fonts,
         twoUpLandscape: twoUpLandscape,
         shapedImages: shapedImages,
+        previousDues: resolvedPreviousDues[bill.id] ?? const [],
       );
     }
     return pdf.save();
@@ -161,6 +206,7 @@ class SalesInvoicePdfService {
     fonts,
     required bool twoUpLandscape,
     Map<String, ShapedPdfTextImage> shapedImages = const {},
+    List<({String billNumber, double balanceDue})> previousDues = const [],
   }) {
     final contentFontSize = twoUpLandscape ? 6.4 : 9.5;
     final detailFontSize = twoUpLandscape ? 5.9 : 8.5;
@@ -233,6 +279,7 @@ class SalesInvoicePdfService {
                     rupeePrefix: rupee,
                     shapedImages: shapedImages,
                     buyerMaxWidthPt: 195.0,
+                    previousDues: previousDues,
                   ),
                 ),
                 _buildCenterCutLine(smallStyle),
@@ -251,6 +298,7 @@ class SalesInvoicePdfService {
                     rupeePrefix: rupee,
                     shapedImages: shapedImages,
                     buyerMaxWidthPt: 195.0,
+                    previousDues: previousDues,
                   ),
                 ),
               ],
@@ -258,6 +306,7 @@ class SalesInvoicePdfService {
           ),
         );
       } else {
+        final hideGst = bill.billingType == BillingType.withoutGst;
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,
@@ -265,7 +314,7 @@ class SalesInvoicePdfService {
             build: (_) => _buildTallyInvoiceCopy(
               bill: bill,
               firmInfo: firmInfo,
-              copyTag: 'TAX INVOICE',
+              copyTag: hideGst ? 'INVOICE' : 'TAX INVOICE',
               itemsSlice: pageChunk.slice,
               startIndex: pageChunk.startIdx,
               showTotals: pageChunk.isLast,
@@ -276,6 +325,7 @@ class SalesInvoicePdfService {
               rupeePrefix: rupee,
               shapedImages: shapedImages,
               buyerMaxWidthPt: 275.0,
+              previousDues: previousDues,
             ),
           ),
         );
@@ -312,6 +362,20 @@ class SalesInvoicePdfService {
     );
   }
 
+  static double _effectiveInvoiceUnitRate(
+    ErpBillLineItem item, {
+    required bool hideGst,
+  }) {
+    if (!hideGst || item.isSchemeFree || item.rate <= 0) return item.rate;
+    final rawIncl =
+        item.rate * (1.0 + item.gstPercent.clamp(0.0, 40.0) / 100.0);
+    final rounded2 = _round2(rawIncl);
+    if (rawIncl >= 1.0 && (rawIncl - rounded2).abs() < 0.003) {
+      return rounded2;
+    }
+    return RatePrecision.round(rawIncl);
+  }
+
   static pw.Widget _buildTallyInvoiceCopy({
     required SalesBillModel bill,
     required FirmBankInfo firmInfo,
@@ -326,7 +390,10 @@ class SalesInvoicePdfService {
     required String rupeePrefix,
     Map<String, ShapedPdfTextImage> shapedImages = const {},
     double buyerMaxWidthPt = 195.0,
+    List<({String billNumber, double balanceDue})> previousDues = const [],
   }) {
+    final bool hideGst = bill.billingType == BillingType.withoutGst;
+    final prevDueLine = formatPreviousDueLine(previousDues);
     final dateStr = DateFormat('dd-MMM-yy').format(bill.billDate);
     final taxableSub = _round2(bill.subtotal);
     // Symmetric intra-state CGST + SGST calculation with odd-paise split
@@ -361,20 +428,23 @@ class SalesInvoicePdfService {
       startIndex: startIndex,
       totalUnits: bill.totalUnits,
       unitLabel: primaryUnit,
-      totalTexts: [taxableText, cgstText, sgstText, grandText],
+      totalTexts: hideGst
+          ? [grandText]
+          : [taxableText, cgstText, sgstText, grandText],
       roundOffText: showTotals ? roundOffText : '',
+      hideGst: hideGst,
     );
 
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
-        // Top Header: Tax Invoice + Copy Badge
+        // Top Header: Invoice title + Copy Badge
         pw.Stack(
           alignment: pw.Alignment.center,
           children: [
             pw.Center(
               child: pw.Text(
-                'Tax Invoice',
+                hideGst ? 'Invoice' : 'Tax Invoice',
                 style: boldStyle.copyWith(fontSize: boldStyle.fontSize! + 1.8),
               ),
             ),
@@ -456,13 +526,15 @@ class SalesInvoicePdfService {
                                       'FSSAI NO. $fssai',
                                       style: smallStyle,
                                     ),
-                                  if (firmInfo.gstin.isNotEmpty)
+                                  if (!hideGst && firmInfo.gstin.isNotEmpty)
                                     pw.Text(
                                       'GSTIN/UIN: ${firmInfo.gstin}',
                                       style: smallStyle,
                                     ),
                                   pw.Text(
-                                    'State Name : ${firmInfo.stateName}, Code : ${firmInfo.stateCode}',
+                                    hideGst
+                                        ? 'State Name : ${firmInfo.stateName}'
+                                        : 'State Name : ${firmInfo.stateName}, Code : ${firmInfo.stateCode}',
                                     style: smallStyle,
                                   ),
                                   if (firmInfo.email.isNotEmpty)
@@ -485,6 +557,11 @@ class SalesInvoicePdfService {
                                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                                 children: [
                                   pw.Text('Buyer (Bill to)', style: smallStyle),
+                                  if (!hideGst)
+                                    pw.Text(
+                                      'GSTIN/UIN: ${bill.billingType.buyerGstDisplay(bill.buyerGstin)}',
+                                      style: smallStyle,
+                                    ),
                                   if (buyerNameLines.isNotEmpty)
                                     PdfDevanagariTextRenderer.buildPdfText(
                                       buyerNameLines.first,
@@ -512,9 +589,24 @@ class SalesInvoicePdfService {
                                       style: smallStyle,
                                     ),
                                   pw.Text(
-                                    'State Name : Maharashtra, Code : 27',
+                                    hideGst
+                                        ? 'State Name : Maharashtra'
+                                        : 'State Name : Maharashtra, Code : 27',
                                     style: smallStyle,
                                   ),
+                                  if (prevDueLine.isNotEmpty) ...[
+                                    pw.SizedBox(height: 1.5),
+                                    pw.Text(
+                                      prevDueLine,
+                                      style: smallBold.copyWith(
+                                        fontSize:
+                                            (smallStyle.fontSize ?? 8.5) <= 6.5
+                                            ? 4.6
+                                            : 6.4,
+                                        color: PdfColors.grey800,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -627,7 +719,11 @@ class SalesInvoicePdfService {
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                       children: [
-                        _buildItemsHeaderRow(smallStyle, columnFlex),
+                        _buildItemsHeaderRow(
+                          smallStyle,
+                          columnFlex,
+                          hideGst: hideGst,
+                        ),
                         pw.Expanded(
                           child: pw.Stack(
                             children: [
@@ -645,6 +741,7 @@ class SalesInvoicePdfService {
                                       smallStyle: smallStyle,
                                       boldStyle: boldStyle,
                                       columnFlex: columnFlex,
+                                      hideGst: hideGst,
                                     ),
                                   pw.Spacer(),
                                   if (showTotals && roundOff.abs() > 0.001) ...[
@@ -669,7 +766,7 @@ class SalesInvoicePdfService {
                   ),
                 ),
 
-                // 3. Column-Aligned Totals Row (Qty | Taxable | CGST | SGST | Grand Total)
+                // 3. Column-Aligned Totals Row
                 _buildTotalFooterRow(
                   totalUnits: bill.totalUnits,
                   unitLabel: primaryUnit,
@@ -680,6 +777,7 @@ class SalesInvoicePdfService {
                   smallStyle: smallStyle,
                   boldStyle: boldStyle,
                   columnFlex: columnFlex,
+                  hideGst: hideGst,
                 ),
 
                 // 4. Amount in Words + Declaration + Authorised Signatory
@@ -860,7 +958,78 @@ class SalesInvoicePdfService {
     required String unitLabel,
     required List<String> totalTexts,
     required String roundOffText,
+    bool hideGst = false,
   }) {
+    if (hideGst) {
+      final widest = [
+        'Sl'.length,
+        'Description of Goods'.length,
+        'Qty'.length,
+        'Rate'.length,
+        'Disc%'.length,
+        'Total Amt'.length,
+      ];
+
+      void record(int column, String value) {
+        final length = value.trim().length;
+        if (length > widest[column]) widest[column] = length;
+      }
+
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        record(0, '${startIndex + i + 1}');
+        record(1, _toEnglish(item.tallyBillDisplayNameWithBatch));
+        record(2, '${item.totalUnits} ${item.unit.toUpperCase()}');
+        final unitsPerCase = item.safeUnitsPerCase;
+        final caseCount = unitsPerCase > 0
+            ? item.totalUnits ~/ unitsPerCase
+            : item.cases;
+        final remainingUnits = unitsPerCase > 0
+            ? item.totalUnits % unitsPerCase
+            : item.units;
+        if (caseCount > 0) {
+          record(
+            2,
+            remainingUnits > 0
+                ? '($caseCount cv + $remainingUnits)'
+                : '($caseCount cv)',
+          );
+        }
+        record(
+          3,
+          RatePrecision.format(
+            _effectiveInvoiceUnitRate(item, hideGst: true),
+          ),
+        );
+        record(
+          4,
+          item.discountPercent > 0
+              ? _formatDiscPercent(item.discountPercent)
+              : '',
+        );
+        final rowGst = _round2(item.gstAmount);
+        final rowCgst = rowGst > 0 ? _round2(rowGst / 2.0) : 0.0;
+        final rowSgst = rowGst > 0 ? _round2(rowGst - rowCgst) : 0.0;
+        record(5, _inAmountFmt.format(item.taxableAmount + rowCgst + rowSgst));
+      }
+
+      record(2, '$totalUnits $unitLabel');
+      if (totalTexts.isNotEmpty) {
+        record(5, totalTexts.first);
+      }
+      record(5, roundOffText);
+
+      const minWidths = [3, 24, 10, 8, 5, 14];
+      const maxWidths = [7, 46, 16, 13, 9, 24];
+      return List<int>.generate(widest.length, (index) {
+        final extraPad = (index == 2 || index == 5) ? 4 : 2;
+        final paddedWidth = widest[index] + extraPad;
+        if (paddedWidth < minWidths[index]) return minWidths[index];
+        if (paddedWidth > maxWidths[index]) return maxWidths[index];
+        return paddedWidth;
+      });
+    }
+
     final widest = [
       'Sl'.length,
       'Description of Goods'.length,
@@ -1085,8 +1254,60 @@ class SalesInvoicePdfService {
 
   static pw.Widget _buildItemsHeaderRow(
     pw.TextStyle headerStyle,
-    List<int> columnFlex,
-  ) {
+    List<int> columnFlex, {
+    bool hideGst = false,
+  }) {
+    if (hideGst) {
+      return pw.Container(
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(color: PdfColors.black, width: 0.6),
+          ),
+        ),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            _gridCell(
+              'Sl',
+              flex: columnFlex[0],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+            ),
+            _gridCell(
+              'Description of Goods',
+              flex: columnFlex[1],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+            ),
+            _gridCell(
+              'Qty',
+              flex: columnFlex[2],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+            ),
+            _gridCell(
+              'Rate',
+              flex: columnFlex[3],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+            ),
+            _gridCell(
+              'Disc%',
+              flex: columnFlex[4],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+            ),
+            _gridCell(
+              'Total Amt',
+              flex: columnFlex[5],
+              style: headerStyle,
+              align: pw.TextAlign.center,
+              rightBorder: false,
+            ),
+          ],
+        ),
+      );
+    }
     return pw.Container(
       decoration: const pw.BoxDecoration(
         border: pw.Border(
@@ -1174,6 +1395,7 @@ class SalesInvoicePdfService {
     required pw.TextStyle smallStyle,
     required pw.TextStyle boldStyle,
     required List<int> columnFlex,
+    bool hideGst = false,
   }) {
     final unit = item.unit.toUpperCase();
     final upc = item.safeUnitsPerCase;
@@ -1189,6 +1411,61 @@ class SalesInvoicePdfService {
     final rowCgst = rowGstRounded > 0 ? _round2(rowGstRounded / 2.0) : 0.0;
     final rowSgst = rowGstRounded > 0 ? _round2(rowGstRounded - rowCgst) : 0.0;
     final rowTotal = _round2(item.taxableAmount + rowCgst + rowSgst);
+    if (hideGst) {
+      final effRate = _effectiveInvoiceUnitRate(item, hideGst: true);
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          _gridCell(
+            '$slNo',
+            flex: columnFlex[0],
+            style: smallStyle,
+            align: pw.TextAlign.center,
+            rightBorder: false,
+            maxLines: 1,
+          ),
+          _gridCell(
+            _toEnglish(item.tallyBillDisplayNameWithBatch),
+            flex: columnFlex[1],
+            style: boldStyle,
+            rightBorder: false,
+          ),
+          _qtyCellWithCases(
+            qtyText: '${item.totalUnits} $unit',
+            cvText: cvSubLabel,
+            flex: columnFlex[2],
+            boldStyle: boldStyle,
+            smallStyle: smallStyle,
+          ),
+          _gridCell(
+            RatePrecision.format(effRate),
+            flex: columnFlex[3],
+            style: smallStyle,
+            align: pw.TextAlign.right,
+            rightBorder: false,
+            maxLines: 1,
+          ),
+          _gridCell(
+            item.discountPercent > 0
+                ? _formatDiscPercent(item.discountPercent)
+                : '',
+            flex: columnFlex[4],
+            style: smallStyle,
+            align: pw.TextAlign.right,
+            rightBorder: false,
+            maxLines: 1,
+          ),
+          _gridCell(
+            _inAmountFmt.format(rowTotal),
+            flex: columnFlex[5],
+            style: boldStyle,
+            align: pw.TextAlign.right,
+            rightBorder: false,
+            maxLines: 1,
+          ),
+        ],
+      );
+    }
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -1318,7 +1595,7 @@ class SalesInvoicePdfService {
             ),
           ),
         ),
-        for (int i = 2; i < 10; i++)
+        for (int i = 2; i < columnFlex.length - 1; i++)
           _gridCell(
             '',
             flex: columnFlex[i],
@@ -1328,7 +1605,7 @@ class SalesInvoicePdfService {
           ),
         _gridCell(
           val,
-          flex: columnFlex[10],
+          flex: columnFlex.last,
           style: style,
           align: pw.TextAlign.right,
           rightBorder: false,
@@ -1350,7 +1627,46 @@ class SalesInvoicePdfService {
     required pw.TextStyle smallStyle,
     required pw.TextStyle boldStyle,
     required List<int> columnFlex,
+    bool hideGst = false,
   }) {
+    if (hideGst) {
+      return pw.Container(
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            top: pw.BorderSide(color: PdfColors.black, width: 0.6),
+            bottom: pw.BorderSide(color: PdfColors.black, width: 0.6),
+          ),
+        ),
+        child: pw.Row(
+          children: [
+            _gridCell('', flex: columnFlex[0], style: smallStyle),
+            _gridCell(
+              'Total',
+              flex: columnFlex[1],
+              style: boldStyle,
+              align: pw.TextAlign.right,
+            ),
+            _gridCell(
+              '$totalUnits $unitLabel',
+              flex: columnFlex[2],
+              style: boldStyle,
+              align: pw.TextAlign.right,
+              maxLines: 1,
+            ),
+            _gridCell('', flex: columnFlex[3], style: smallStyle),
+            _gridCell('', flex: columnFlex[4], style: smallStyle),
+            _gridCell(
+              grandText,
+              flex: columnFlex[5],
+              style: boldStyle,
+              align: pw.TextAlign.right,
+              rightBorder: false,
+              maxLines: 1,
+            ),
+          ],
+        ),
+      );
+    }
     return pw.Container(
       decoration: const pw.BoxDecoration(
         border: pw.Border(
@@ -1449,6 +1765,23 @@ class SalesInvoicePdfService {
     return bill;
   }
 
+  static Map<String, List<({String billNumber, double balanceDue})>>
+  _resolvePreviousDuesMap(BuildContext context, List<SalesBillModel> bills) {
+    try {
+      final provider = Provider.of<CollectionProvider?>(context, listen: false);
+      if (provider != null) {
+        return {
+          for (final bill in bills)
+            bill.id: provider.getPreviousDueBillsForSalesBill(bill),
+        };
+      }
+    } catch (_) {}
+    if (previousDuesResolver != null) {
+      return previousDuesResolver!(bills);
+    }
+    return const {};
+  }
+
   static Future<void> printSalesInvoice(
     BuildContext context,
     SalesBillModel bill, {
@@ -1456,9 +1789,11 @@ class SalesInvoicePdfService {
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
+      final prevMap = _resolvePreviousDuesMap(context, [invoice]);
       final bytes = await generateSalesInvoicePdfBytes(
         invoice,
         twoUpLandscape: twoUpLandscape,
+        previousDues: prevMap[invoice.id],
       );
       final fileName = _safePdfName('Invoice', bill.billNumber);
       await Printing.layoutPdf(onLayout: (_) async => bytes, name: fileName);
@@ -1478,9 +1813,11 @@ class SalesInvoicePdfService {
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
+      final prevMap = _resolvePreviousDuesMap(context, [invoice]);
       final bytes = await generateSalesInvoicePdfBytes(
         invoice,
         twoUpLandscape: twoUpLandscape,
+        previousDues: prevMap[invoice.id],
       );
       final fileName = _safePdfName('Invoice', bill.billNumber);
       await downloadFile(
@@ -1508,7 +1845,11 @@ class SalesInvoicePdfService {
   ) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
-      final bytes = await generateSalesInvoicePdfBytes(invoice);
+      final prevMap = _resolvePreviousDuesMap(context, [invoice]);
+      final bytes = await generateSalesInvoicePdfBytes(
+        invoice,
+        previousDues: prevMap[invoice.id],
+      );
       final fileName = _safePdfName('Invoice', bill.billNumber);
       if (kIsWeb) {
         await downloadFile(
@@ -1589,7 +1930,7 @@ class SalesInvoicePdfService {
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
-                                  'Tax Invoice Preview • #${bill.billNumber} • $shopDisplay',
+                                  '${bill.billingType == BillingType.withoutGst ? 'Invoice Preview' : 'Tax Invoice Preview'} • #${bill.billNumber} • $shopDisplay',
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -1677,15 +2018,33 @@ class SalesInvoicePdfService {
                     ),
                     Expanded(
                       child: _isTestBinding
-                          ? _buildWidgetTestInvoicePreview(bill, shopDisplay)
+                          ? _buildWidgetTestInvoicePreview(
+                              bill,
+                              shopDisplay,
+                              previousDues:
+                                  _resolvePreviousDuesMap(context, [bill])[bill
+                                      .id] ??
+                                  const [],
+                            )
                           : PdfPreview(
                               key: ValueKey(
                                 'sales_pdf_preview_${bill.id}_$twoUp',
                               ),
-                              build: (_) => generateSalesInvoicePdfBytes(
-                                _resolveSalesmanPhone(context, bill),
-                                twoUpLandscape: twoUp,
-                              ),
+                              build: (_) {
+                                final invoice = _resolveSalesmanPhone(
+                                  context,
+                                  bill,
+                                );
+                                final prevMap = _resolvePreviousDuesMap(
+                                  context,
+                                  [invoice],
+                                );
+                                return generateSalesInvoicePdfBytes(
+                                  invoice,
+                                  twoUpLandscape: twoUp,
+                                  previousDues: prevMap[invoice.id],
+                                );
+                              },
                               pdfFileName: _safePdfName(
                                 'Invoice',
                                 bill.billNumber,
@@ -1711,10 +2070,13 @@ class SalesInvoicePdfService {
 
   static Widget _buildWidgetTestInvoicePreview(
     SalesBillModel bill,
-    String shopDisplay,
-  ) {
+    String shopDisplay, {
+    List<({String billNumber, double balanceDue})> previousDues = const [],
+  }) {
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
+    final hideGst = bill.billingType == BillingType.withoutGst;
     final cgst = bill.totalGst > 0 ? _round2(bill.totalGst / 2.0) : 0.0;
+    final prevDueLine = formatPreviousDueLine(previousDues);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1724,6 +2086,17 @@ class SalesInvoicePdfService {
             '${firmInfo.displayInvoiceTitle} • Buyer (Bill to): $shopDisplay',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
           ),
+          if (prevDueLine.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              prevDueLine,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF475569),
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             'Invoice #${bill.billNumber} • Dated ${DateFormat('dd-MMM-yy').format(bill.billDate)} • Route: ${_toEnglishName(bill.routeName)}',
@@ -1742,7 +2115,9 @@ class SalesInvoicePdfService {
                   Expanded(
                     flex: 4,
                     child: Text(
-                      '${it.totalUnits} ${it.unit.toUpperCase()} × ${RatePrecision.format(it.rate)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | Total: ${CurrencyFormatter.format(it.lineTotal)}',
+                      hideGst
+                          ? '${it.totalUnits} ${it.unit.toUpperCase()} × ${RatePrecision.format(_effectiveInvoiceUnitRate(it, hideGst: true))} | Total: ${CurrencyFormatter.format(it.lineTotal)}'
+                          : '${it.totalUnits} ${it.unit.toUpperCase()} × ${RatePrecision.format(it.rate)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | Total: ${CurrencyFormatter.format(it.lineTotal)}',
                       textAlign: TextAlign.right,
                     ),
                   ),
@@ -1750,9 +2125,12 @@ class SalesInvoicePdfService {
               ),
             ),
           const Divider(height: 16),
-          Text(
-            'Taxable: ${CurrencyFormatter.format(bill.subtotal)} | CGST: ${cgst.toStringAsFixed(2)} | SGST: ${cgst.toStringAsFixed(2)} | Round Off: ${bill.roundOff.toStringAsFixed(2)}',
-          ),
+          if (!hideGst)
+            Text(
+              'Taxable: ${CurrencyFormatter.format(bill.subtotal)} | CGST: ${cgst.toStringAsFixed(2)} | SGST: ${cgst.toStringAsFixed(2)} | Round Off: ${bill.roundOff.toStringAsFixed(2)}',
+            )
+          else if (bill.roundOff.abs() > 0.005)
+            Text('Round Off: ${bill.roundOff.toStringAsFixed(2)}'),
           Text(
             'Total: ${CurrencyFormatter.format(bill.grandTotal)} (${CurrencyFormatter.toIndianWords(bill.grandTotal)})',
             style: const TextStyle(fontWeight: FontWeight.w800),
@@ -1939,11 +2317,13 @@ class SalesInvoicePdfService {
   }) async {
     if (bills.isEmpty) return;
     try {
+      final resolvedBills = bills
+          .map((bill) => _resolveSalesmanPhone(context, bill))
+          .toList(growable: false);
       final bytes = await generateCombinedSalesInvoicesPdfBytes(
-        bills
-            .map((bill) => _resolveSalesmanPhone(context, bill))
-            .toList(growable: false),
+        resolvedBills,
         twoUpLandscape: twoUpLandscape,
+        previousDuesByBillId: _resolvePreviousDuesMap(context, resolvedBills),
       );
       final fileName = 'Sales_Bills_${bills.length}.pdf';
       await downloadFile(
@@ -1974,11 +2354,13 @@ class SalesInvoicePdfService {
   }) async {
     if (bills.isEmpty) return;
     try {
+      final resolvedBills = bills
+          .map((bill) => _resolveSalesmanPhone(context, bill))
+          .toList(growable: false);
       final bytes = await generateCombinedSalesInvoicesPdfBytes(
-        bills
-            .map((bill) => _resolveSalesmanPhone(context, bill))
-            .toList(growable: false),
+        resolvedBills,
         twoUpLandscape: twoUpLandscape,
+        previousDuesByBillId: _resolvePreviousDuesMap(context, resolvedBills),
       );
       final fileName = 'Sales_Bills_${bills.length}.pdf';
       await Printing.layoutPdf(onLayout: (_) async => bytes, name: fileName);

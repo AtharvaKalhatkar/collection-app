@@ -8,6 +8,19 @@ OPTION 1 (Recommended - Easy Setup Installer):
 4. Use the "Purva Enterprises ERP" shortcut on your Desktop / Start Menu.
 
 Notes:
-- Connects to the same live cloud database as the website (https://atharvakalhatkar.github.io/collection-app/) and Android app.
+- Connects to the same live cloud database as the website (https://purva-enterprises.kalhatkaratharva01.workers.dev/) and Android app.
 - Sign in with Office Staff or Super Admin credentials for full Tally-style billing, stock, dispatch, receipts, and GST reports.
 - Also available on the GitHub Release page as "PurvaERP-Windows-Portable.zip" if you prefer running without installation.
+
+UPDATING:
+- Close the running ERP app, then run the new installer in the same location.
+- The installer keeps the existing application identity and does not delete your local ERP data.
+
+DIRECT TALLY CONNECTION:
+1. Open Tally on this Windows PC and load the correct company.
+2. Enable Tally's HTTP server on port 9000.
+3. In ERP Sales Register, select bills and choose Send to Tally.
+4. Load the Tally ledgers, review matches, and select the correct ledger for unmatched outlets.
+5. Send after reviewing the bill and company selections. The app shows each bill's result.
+- Ledger mappings are remembered on this PC separately for Purva and Manas.
+- A live Tally connection must be checked on your own PC; release tests use simulated responses.

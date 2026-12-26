@@ -124,6 +124,9 @@ class UserModel {
   /// Only Super Admin, Office/Billing Staff, and Akash can edit already-uploaded Pending Bills.
   bool get canEditPendingBills => isSuperAdmin || isOffice || isAkashUser;
 
+  /// Only Super Admin and Akash can edit recorded invoice payments from Ledger.
+  bool get canEditRecordedPayments => isSuperAdmin || isAkashUser;
+
   bool get hasLocation => latitude != null && longitude != null;
 
   String get mapsUrl =>

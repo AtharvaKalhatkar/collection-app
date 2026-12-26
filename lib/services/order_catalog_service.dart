@@ -3,6 +3,7 @@ import '../data/purva_catalog_data.dart';
 import '../data/purva_tax_rates_data.dart';
 import '../data/tally_stock_names_data.dart';
 import '../models/order_model.dart';
+import '../utils/marathi_search_helper.dart';
 
 typedef _ProductSearchCorpus = ({
   String spaced,
@@ -39,6 +40,9 @@ class OrderCatalogService {
   // Dynamic custom products added/edited by user (stored locally & synced to Supabase)
   static final List<CatalogProduct> _customProducts = [];
   static List<CatalogProduct>? _allProductsCache;
+  static Map<String, CatalogProduct>? _productsByIdCache;
+  static Map<String, CatalogProduct>? _builtInByIdCache;
+  static Map<String, List<CatalogProduct>>? _productsByNormNameCache;
   static int _catalogRevision = 0;
   static final Map<(CatalogProduct, ProductPackVariant?), _ProductSearchCorpus>
   _searchCorpusCache = {};
@@ -51,8 +55,84 @@ class OrderCatalogService {
   // Company-level default scheme % keyed by "firmLower::companyLower"
   static final Map<String, double> _companySchemePercents = {};
 
+  // Per-product scheme % rules (with 'PCS' or 'CV' unit scope)
+  static final List<ProductSchemeRule> _productSchemeRules = [];
+
   // Parent -> Child combo product rules (synced across devices)
   static final List<ParentChildComboRule> _comboRules = [];
+
+  // Persistent order-allocation stock for unlisted/pruned SKUs (synced across devices)
+  // Keyed by legacyOrderStockKey(productId, variantLabel).
+  static final Map<String, double> _legacyOrderStockByKey = {};
+
+  static String legacyOrderStockKey(
+    String productId, [
+    String? variantLabel,
+  ]) =>
+      '${productId.trim()}::${(variantLabel ?? '').trim().toLowerCase()}';
+
+  static String _normalizeLegacyStockKey(String rawKey) {
+    final clean = rawKey.trim();
+    final sepIdx = clean.indexOf('::');
+    if (sepIdx >= 0) {
+      return '${clean.substring(0, sepIdx).trim()}::${clean.substring(sepIdx + 2).trim().toLowerCase()}';
+    }
+    // Support older cartKey format (`productId__variantLabel`) if ever present
+    final doubleUnderscore = clean.indexOf('__');
+    if (doubleUnderscore >= 0 && !clean.startsWith('cust')) {
+      return legacyOrderStockKey(
+        clean.substring(0, doubleUnderscore),
+        clean.substring(doubleUnderscore + 2),
+      );
+    }
+    return legacyOrderStockKey(clean);
+  }
+
+  static void setLegacyOrderStockMap(Map<String, double> stocks) {
+    _legacyOrderStockByKey.clear();
+    for (final entry in stocks.entries) {
+      if (entry.value <= 0.0001) continue;
+      final normKey = _normalizeLegacyStockKey(entry.key);
+      if (normKey == '::' || normKey.startsWith('::')) continue;
+      _legacyOrderStockByKey[normKey] = entry.value;
+    }
+    _catalogRevision++;
+  }
+
+  static Map<String, double> get legacyOrderStockMap =>
+      Map.unmodifiable(_legacyOrderStockByKey);
+
+  static double getLegacyOrderStock(
+    String productId, {
+    String? variantLabel,
+  }) =>
+      _legacyOrderStockByKey[legacyOrderStockKey(productId, variantLabel)] ??
+      0.0;
+
+  static double applyLegacyOrderStock({
+    required String productId,
+    String? variantLabel,
+    double? absoluteStockUnits,
+    double? stockDeltaUnits,
+  }) {
+    final key = legacyOrderStockKey(productId, variantLabel);
+    final prev = _legacyOrderStockByKey[key] ?? 0.0;
+    double next = prev;
+    if (absoluteStockUnits != null) {
+      next = absoluteStockUnits < 0.0 ? 0.0 : absoluteStockUnits;
+    } else if (stockDeltaUnits != null) {
+      final cand = prev + stockDeltaUnits;
+      next = cand < 0.0 ? 0.0 : cand;
+    }
+    if (next <= 0.0001) {
+      _legacyOrderStockByKey.remove(key);
+      _catalogRevision++;
+      return 0.0;
+    }
+    _legacyOrderStockByKey[key] = next;
+    _catalogRevision++;
+    return next;
+  }
 
   static String companySchemeKey(String firm, String company) =>
       '${firm.trim().toLowerCase()}::${company.trim().toLowerCase()}';
@@ -76,6 +156,95 @@ class OrderCatalogService {
     return _companySchemePercents[companySchemeKey(firm, company)] ?? 0.0;
   }
 
+  static void setProductSchemeRules(Iterable<ProductSchemeRule> rules) {
+    _productSchemeRules
+      ..clear()
+      ..addAll(
+        rules.where((r) => r.productId.trim().isNotEmpty && r.percent > 0),
+      );
+  }
+
+  static List<ProductSchemeRule> get productSchemeRules =>
+      List.unmodifiable(_productSchemeRules);
+
+  static List<ProductSchemeRule> productSchemeRulesForCompany(
+    String firm,
+    String company,
+  ) {
+    final fLower = firm.trim().toLowerCase();
+    final cLower = company.trim().toLowerCase();
+    return _productSchemeRules
+        .where(
+          (r) =>
+              r.firm.trim().toLowerCase() == fLower &&
+              r.company.trim().toLowerCase() == cLower,
+        )
+        .toList(growable: false);
+  }
+
+  static ProductSchemeRule? getProductSchemeRule({
+    required String firm,
+    required String productId,
+    String? variantLabel,
+  }) {
+    final fLower = firm.trim().toLowerCase();
+    final pLower = productId.trim().toLowerCase();
+    final vLower = (variantLabel ?? '').trim().toLowerCase();
+    ProductSchemeRule? fallback;
+    for (final r in _productSchemeRules) {
+      if (r.firm.trim().toLowerCase() != fLower ||
+          r.productId.trim().toLowerCase() != pLower) {
+        continue;
+      }
+      final rVar = (r.variantLabel ?? '').trim().toLowerCase();
+      if (rVar == vLower) return r;
+      if (rVar.isEmpty && fallback == null) fallback = r;
+    }
+    if (fallback != null) return fallback;
+    if (vLower.isEmpty) {
+      final prod = findProductById(productId);
+      if (prod == null || prod.variants.length <= 1) {
+        for (final r in _productSchemeRules) {
+          if (r.firm.trim().toLowerCase() == fLower &&
+              r.productId.trim().toLowerCase() == pLower) {
+            return r;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Resolves the effective Discount % for a SKU:
+  /// 1. If a custom [ProductSchemeRule] exists (`percent > 0`), applies it on
+  ///    `'PCS'` (all units) or strictly `'CV'` (full cases only).
+  /// 2. Otherwise falls back to [getCompanySchemePercent].
+  static double resolveEffectiveSchemePercent({
+    required String firm,
+    required String company,
+    required String productId,
+    String? variantLabel,
+    required int cases,
+    required int units,
+    required int unitsPerCase,
+    bool previewWhenEmpty = false,
+  }) {
+    final rule = getProductSchemeRule(
+      firm: firm,
+      productId: productId,
+      variantLabel: variantLabel,
+    );
+    if (rule != null && rule.percent > 0) {
+      return rule.effectivePercentFor(
+        cases: cases,
+        units: units,
+        unitsPerCase: unitsPerCase,
+        previewWhenEmpty: previewWhenEmpty,
+      );
+    }
+    return getCompanySchemePercent(firm, company);
+  }
+
   static void setComboRules(Iterable<ParentChildComboRule> rules) {
     _comboRules
       ..clear()
@@ -84,6 +253,30 @@ class OrderCatalogService {
 
   static List<ParentChildComboRule> get comboRules =>
       List.unmodifiable(_comboRules);
+
+  static bool hasQuantityScopedCombo({
+    required String firm,
+    required String productId,
+    String? variantLabel,
+  }) => findComboRulesFor(
+    firm: firm,
+    parentProductId: productId,
+    parentVariantLabel: variantLabel,
+  ).any((r) => r.quantityScope != ComboQuantityScope.both);
+
+  /// Retain the entered case/loose split when billing a scoped offer. If the
+  /// office reduces a total, allocate complete entered cases first, then loose.
+  static ({int cases, int units, int totalUnits}) comboQuantityForOrderItem(
+    SalesOrderModel order, OrderItem item, int totalUnits,
+  ) {
+    final total = totalUnits < 0 ? 0 : totalUnits;
+    final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
+    final scoped = hasQuantityScopedCombo(
+      firm: order.firm, productId: item.productId, variantLabel: item.variantLabel,
+    );
+    final cases = scoped ? item.cases.clamp(0, total ~/ upc) : total ~/ upc;
+    return (cases: cases, units: total - cases * upc, totalUnits: total);
+  }
 
   static List<ParentChildComboRule> findComboRulesFor({
     required String firm,
@@ -98,6 +291,161 @@ class OrderCatalogService {
         ),
       )
       .toList(growable: false);
+
+  /// Computes any active [ParentChildComboRule] child [OrderItem]s that are
+  /// missing from [order] (e.g. orders booked before the combo rule existed or
+  /// before combo rules synced to the salesman phone). Orders that already have
+  /// explicit child lines linked via [OrderItem.comboParentKey] are never
+  /// double-counted.
+  static List<OrderItem> expandMissingComboChildrenForOrder(
+    SalesOrderModel order,
+  ) {
+    if (order.items.isEmpty || _comboRules.isEmpty) return const [];
+    final existingComboParents = <String>{
+      for (final it in order.items)
+        if (it.comboParentKey != null && it.comboParentKey!.trim().isNotEmpty)
+          it.comboParentKey!.trim(),
+    };
+    final out = <OrderItem>[];
+    for (final parent in order.items) {
+      if (parent.comboParentKey != null &&
+          parent.comboParentKey!.trim().isNotEmpty) {
+        continue;
+      }
+      if (parent.isFreeGift || parent.totalUnits <= 0) continue;
+      final parentKey = parent.baseCartKey;
+      if (existingComboParents.contains(parentKey)) continue;
+
+      final rules = findComboRulesFor(
+        firm: order.firm,
+        parentProductId: parent.productId,
+        parentVariantLabel: parent.variantLabel,
+      );
+      if (rules.isEmpty) continue;
+
+      final merged =
+          <
+            String,
+            ({
+              ParentChildComboChild child,
+              CatalogProduct? childProduct,
+              ProductPackVariant? childVariant,
+              int totalUnits,
+              int cases,
+              int units,
+              int unitsPerCase,
+            })
+          >{};
+      for (final rule in rules) {
+        final grants = rule.computeGrants(
+          parentTotalUnits: parent.totalUnits,
+          parentUnitsPerCase: parent.unitsPerCase,
+          parentCases: parent.cases,
+          parentLooseUnits: parent.units,
+          parentPcsPerPatti: parent.pcsPerPatti,
+          lookupProduct: findProductById,
+        );
+        for (final g in grants) {
+          final childBaseKey = OrderItem.cartKeyFor(
+            g.child.childProductId,
+            g.childVariant?.label ?? g.child.childVariantLabel,
+          );
+          final prev = merged[childBaseKey];
+          if (prev == null) {
+            merged[childBaseKey] = g;
+          } else {
+            final sum = prev.totalUnits + g.totalUnits;
+            final upc = prev.unitsPerCase > 0 ? prev.unitsPerCase : 1;
+            merged[childBaseKey] = (
+              child: prev.child,
+              childProduct: prev.childProduct,
+              childVariant: prev.childVariant,
+              totalUnits: sum,
+              cases: upc > 1 ? sum ~/ upc : 0,
+              units: upc > 1 ? sum % upc : sum,
+              unitsPerCase: upc,
+            );
+          }
+        }
+      }
+
+      for (final g in merged.values) {
+        final prod = g.childProduct;
+        final resolved = prod?.resolveVariant(g.childVariant);
+        final variantLabel = g.childVariant?.label ?? g.child.childVariantLabel;
+        final childName = prod != null
+            ? prod.name
+            : g.child.childProductName;
+        final childRate = g.child.isFree
+            ? 0.0
+            : (resolved != null
+                  ? (resolved.rate > 0 ? resolved.rate : resolved.purchaseRate)
+                  : 0.0);
+        final childGst = g.child.isFree ? 0.0 : (resolved?.gstPercent ?? 0.0);
+        final childBackendScheme = (g.child.isFree || resolved == null)
+            ? 0.0
+            : resolveEffectiveSchemePercent(
+                firm: resolved.firm,
+                company: resolved.company,
+                productId: resolved.id,
+                variantLabel: variantLabel,
+                cases: g.cases,
+                units: g.units,
+                unitsPerCase: g.unitsPerCase,
+              );
+        out.add(
+          OrderItem(
+            productId: prod?.id ?? g.child.childProductId,
+            productName: childName,
+            company: resolved?.company ?? parent.company,
+            category: resolved?.category ?? 'General',
+            subcategory: resolved?.subcategory ?? 'General',
+            packing: resolved?.packing ?? variantLabel ?? '',
+            rate: childRate,
+            gstPercent: childGst,
+            discountPercent: 0.0,
+            backendSchemePercent: childBackendScheme,
+            quantity: g.totalUnits,
+            unit: resolved?.defaultUnit ?? 'Pcs',
+            cases: g.cases,
+            units: g.units,
+            unitsPerCase: g.unitsPerCase,
+            pcsPerPatti: resolved?.pcsPerPatti ?? 0,
+            pattiPerOuter: resolved?.pattiPerOuter ?? 0,
+            pcsPerOuter: resolved?.effectivePcsPerOuter ?? 0,
+            pcsPerJar: resolved?.pcsPerJar ?? 0,
+            weightKg: resolved?.weightKg ?? 0.0,
+            photoUrl: resolved?.photoUrl,
+            photoBase64: resolved?.photoBase64,
+            variantLabel: variantLabel,
+            isFreeGift: g.child.isFree,
+            comboParentKey: parentKey,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// Returns a compact list of combo child summaries (existing + missing from
+  /// rules) attached to a given parent line item in [order].
+  static List<OrderItem> comboChildrenForParent(
+    SalesOrderModel order,
+    OrderItem parent,
+  ) {
+    if (parent.comboParentKey != null &&
+        parent.comboParentKey!.trim().isNotEmpty) {
+      return const [];
+    }
+    final parentKey = parent.baseCartKey;
+    final existing = order.items
+        .where((it) => it.comboParentKey?.trim() == parentKey)
+        .toList(growable: false);
+    if (existing.isNotEmpty) return existing;
+    return expandMissingComboChildrenForOrder(order)
+        .where((it) => it.comboParentKey?.trim() == parentKey)
+        .toList(growable: false);
+  }
 
   // Live open-order stock reservations (unbilled & non-cancelled SalesOrders)
   static final Map<String, double> _reservedByProductVariant = {};
@@ -134,6 +482,42 @@ class OrderCatalogService {
     return productName.trim().toLowerCase() != baseName;
   }
 
+  /// Format the name stored on the line, without replacing an edited SKU with
+  /// its bundled Tally description. Old invoices keep their own name snapshot.
+  static String formatLineItemName({
+    required String productId,
+    required String productName,
+    String? variantLabel,
+    String packing = '',
+    double mrp = 0,
+    int unitsPerCase = 0,
+  }) {
+    final product = findProductById(productId);
+    final renamed =
+        isBuiltInProductRenamed(productId, productName) ||
+        (product?.customNameLock == true && product?.name == productName);
+    final multiVariant = product?.hasMultiVariants ?? false;
+    // New flat-SKU order lines store the catalog name verbatim. A surviving
+    // internal pack label still identifies stock, but must not replace that
+    // name with the bundled family's old default SKU.
+    final isFlatCatalogSnapshot =
+        product != null &&
+        !multiVariant &&
+        productName.trim() == product.name.trim();
+    return formatOfficialTallyStockItemName(
+      productId: productId,
+      productName: productName,
+      variantLabel: variantLabel,
+      packing: packing,
+      mrp: mrp,
+      unitsPerCase: unitsPerCase,
+      allowOfficialLookup: !renamed,
+      preserveExactName:
+          isFlatCatalogSnapshot ||
+          (renamed && (!multiVariant || variantLabel == null)),
+    );
+  }
+
   static void _ensureBuiltInRenameCheckerRegistered() {
     CatalogProduct.builtInRenamedChecker ??= isBuiltInProductRenamed;
   }
@@ -151,7 +535,16 @@ class OrderCatalogService {
   }
 
   static bool isBuiltInProduct(String productId) =>
-      catalog.any((p) => p.id == productId);
+      findBuiltInProductById(productId) != null;
+
+  static CatalogProduct? findBuiltInProductById(String productId) {
+    final cleanId = productId.trim();
+    if (cleanId.isEmpty) return null;
+    final map = _builtInByIdCache ??= {
+      for (final p in catalog) p.id: p,
+    };
+    return map[cleanId];
+  }
 
   static Set<String> get hiddenProductIds =>
       Set.unmodifiable(_hiddenProductIds);
@@ -160,6 +553,8 @@ class OrderCatalogService {
 
   static void _invalidateCatalogSearchData() {
     _allProductsCache = null;
+    _productsByIdCache = null;
+    _productsByNormNameCache = null;
     _searchCorpusCache.clear();
     _catalogRevision++;
   }
@@ -176,8 +571,10 @@ class OrderCatalogService {
   /// `HSN & GST rate Purva.xlsx` master keyed by Tally stock item name.
   /// Existing non-zero values are never overwritten.
   static CatalogProduct applyPurvaTaxDefaults(CatalogProduct product) {
+    final taxType = product.taxabilityType.trim().toLowerCase();
     if (product.firm.trim().toLowerCase() != purva.toLowerCase() ||
-        !product.gstApplicable) {
+        !product.gstApplicable ||
+        (taxType.isNotEmpty && taxType != 'taxable')) {
       return product;
     }
     CatalogProduct? base;
@@ -713,7 +1110,8 @@ class OrderCatalogService {
   /// strips currency prefixes (`rs 129`, `₹129`, `mrp 129` -> `129`) and aligns
   /// compact units (`500 ml` -> `500ml`, `50 gm` -> `50g`).
   static List<String> tokenizeProductQuery(String rawQuery) {
-    var s = _normalizeBrandTypos(rawQuery.trim());
+    var s = _normalizeBrandTypos(
+        MarathiSearchHelper.toEnglishDisplay(rawQuery).trim());
     if (s.isEmpty) return const [];
     s = s
         .replaceAll('₹', ' ')
@@ -840,10 +1238,7 @@ class OrderCatalogService {
           RegExp(r'(cool|lime|org|normal)(?=\d)'),
           (m) => '${m[1]} ',
         )
-        .replaceAllMapped(
-          RegExp(r'(rs|mrp)(?=\d)'),
-          (m) => '${m[1]} ',
-        )
+        .replaceAllMapped(RegExp(r'(rs|mrp)(?=\d)'), (m) => '${m[1]} ')
         .replaceAllMapped(
           RegExp(r'(\d(?:ml|g|gm|ltr|l|kg)?)(?=(?:rs|cl|new)\b)'),
           (m) => '${m[1]} ',
@@ -947,7 +1342,8 @@ class OrderCatalogService {
     if (wordTokens.contains('brass')) aliases.add('brasso metal polish');
     if (wordTokens.contains('cws')) aliases.add('cold wax strips wax');
     if (wordTokens.contains('spary')) aliases.add('spray');
-    if (wordTokens.contains('raqoet')) aliases.add('racket racquet mosquito bat');
+    if (wordTokens.contains('raqoet'))
+      aliases.add('racket racquet mosquito bat');
     if (wordTokens.contains('vpr')) {
       aliases.add('vaporiser vaporizer machine liquid refill');
     }
@@ -1186,7 +1582,7 @@ class OrderCatalogService {
         return false;
       }
       if (cleanQ.isNotEmpty) {
-        if (tokens.isEmpty) return true;
+        if (tokens.isEmpty) return MarathiSearchHelper.matches(p.name, cleanQ);
         final customGroup = _customOrderGroupFor(p);
         if (customGroup != null &&
             _matchesCustomOrderGroupQuery(customGroup, tokens)) {
@@ -1273,7 +1669,10 @@ class OrderCatalogService {
         return score;
       }
 
-      matched.sort((a, b) => productScore(a).compareTo(productScore(b)));
+      // Scoring traverses variants and aliases; evaluate once per result,
+      // rather than repeating it for every comparison during sorting.
+      final scores = {for (final p in matched) p: productScore(p)};
+      matched.sort((a, b) => scores[a]!.compareTo(scores[b]!));
     }
     return matched;
   }
@@ -1401,10 +1800,184 @@ class OrderCatalogService {
   static CatalogProduct? findProductById(String productId) {
     final cleanId = productId.trim();
     if (cleanId.isEmpty) return null;
-    for (final p in allProducts) {
-      if (p.id == cleanId) return p;
+    final index = _productsByIdCache ??= {
+      for (final product in _catalogSnapshot) product.id: product,
+    };
+    return index[cleanId];
+  }
+
+  static final RegExp _trailingBracketTagReg = RegExp(r'\s*\[[^\]]*\]\s*$');
+  static final RegExp _standaloneNewWordReg = RegExp(r'\bnew\b', caseSensitive: false);
+  static final RegExp _nonAlnumSpaceReg = RegExp(r'[^a-z0-9]+');
+  static final RegExp _mrpHintReg = RegExp(
+    r'(?:₹|rs\.?|mrp)\s*([0-9]+(?:\.[0-9]+)?)',
+    caseSensitive: false,
+  );
+
+  static String _normalizeMatchText(String raw) {
+    var cleaned = raw.trim().replaceAll(_trailingBracketTagReg, '').toLowerCase();
+    cleaned = cleaned.replaceAll(_standaloneNewWordReg, ' ');
+    cleaned = cleaned.replaceAll(_nonAlnumSpaceReg, ' ').trim();
+    return cleaned;
+  }
+
+  static double? _extractMrpHint(String raw) {
+    final m = _mrpHintReg.firstMatch(raw);
+    if (m == null) return null;
+    return double.tryParse(m.group(1)!);
+  }
+
+  /// Resolves a variant on [product] using exact or normalized label matching
+  /// (e.g. matching `"₹30 • 100x4 GREEN"` to `"₹30 • 100x4 GREEN New"`).
+  /// When [fallbackToFirst] is false and a non-empty [variantLabel] does not match
+  /// any existing variant, returns `null` rather than substituting sibling pack 0.
+  static ProductPackVariant? findLiveVariant(
+    CatalogProduct product,
+    String? variantLabel, {
+    bool fallbackToFirst = false,
+  }) {
+    if (product.variants.isEmpty) return null;
+    final raw = variantLabel?.trim() ?? '';
+    if (raw.isEmpty) {
+      if (fallbackToFirst || product.variants.length == 1) {
+        return product.variants.first;
+      }
+      return null;
     }
+    final exactLower = raw.toLowerCase();
+    for (final v in product.variants) {
+      if (v.label.trim().toLowerCase() == exactLower) return v;
+    }
+    final normTarget = _normalizeMatchText(raw);
+    if (normTarget.isEmpty) {
+      return fallbackToFirst ? product.variants.first : null;
+    }
+    final targetMrp = _extractMrpHint(raw);
+    final matches = <ProductPackVariant>[];
+    for (final v in product.variants) {
+      if (_normalizeMatchText(v.label) != normTarget) continue;
+      if (targetMrp != null && targetMrp > 0 && v.mrp > 0 && (v.mrp - targetMrp).abs() > 0.5) {
+        continue;
+      }
+      matches.add(v);
+    }
+    if (matches.length == 1) return matches.single;
+    if (fallbackToFirst) return product.variants.first;
     return null;
+  }
+
+  static Map<String, List<CatalogProduct>> _getNormNameIndex() {
+    final cached = _productsByNormNameCache;
+    if (cached != null) return cached;
+    final map = <String, List<CatalogProduct>>{};
+    void addKey(String key, CatalogProduct p) {
+      if (key.isEmpty) return;
+      final list = map.putIfAbsent(key, () => []);
+      if (!list.contains(p)) list.add(p);
+    }
+
+    for (final p in _catalogSnapshot) {
+      addKey(_normalizeMatchText(p.name), p);
+      addKey(_normalizeMatchText(p.tallyDisplayName()), p);
+      for (final v in p.variants) {
+        addKey(_normalizeMatchText(p.tallyDisplayName(v)), p);
+      }
+    }
+    return _productsByNormNameCache = map;
+  }
+
+  /// Finds the live active [CatalogProduct] for a historical order/bill item.
+  /// First tries exact [findProductById]; if that ID was retired during catalog
+  /// deduplication/updates, resolves an unambiguous normalized-name + MRP match
+  /// inside the same firm (e.g. `NAVRATNA OIL 2.7ML Rs.1 CL3840` -> `... New`).
+  static CatalogProduct? findLiveProductForOrderItem({
+    required String productId,
+    String? productName,
+    String? firm,
+    double? mrp,
+  }) {
+    final exact = findProductById(productId);
+    if (exact != null) return exact;
+    final rawName = productName?.trim() ?? '';
+    if (rawName.isEmpty) return null;
+
+    final normName = _normalizeMatchText(rawName);
+    if (normName.isEmpty) return null;
+
+    final candidates = _getNormNameIndex()[normName];
+    if (candidates == null || candidates.isEmpty) return null;
+
+    final firmLower = firm?.trim().toLowerCase() ?? '';
+    final effectiveMrp = (mrp != null && mrp > 0) ? mrp : _extractMrpHint(rawName);
+
+    final filtered = candidates.where((p) {
+      if (firmLower.isNotEmpty && p.firm.trim().toLowerCase() != firmLower) {
+        return false;
+      }
+      if (effectiveMrp != null && effectiveMrp > 0) {
+        if (p.hasVariants) {
+          final hasCompatVar = p.variants.any(
+            (v) => v.mrp <= 0 || (v.mrp - effectiveMrp).abs() <= 0.5,
+          );
+          if (!hasCompatVar) return false;
+        } else if (p.mrp > 0 && (p.mrp - effectiveMrp).abs() > 0.5) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    if (filtered.length == 1) return filtered.single;
+    // Prefer exact standalone/direct name match (custom over built-in) over a sibling
+    // multi-variant parent when both carry the same normalized display name.
+    final customIds = _customProducts.map((c) => c.id).toSet();
+    final directMatches = filtered
+        .where((p) => _normalizeMatchText(p.name) == normName)
+        .toList();
+    if (directMatches.length == 1) return directMatches.single;
+    final pool = directMatches.isNotEmpty ? directMatches : filtered;
+    final customPool = pool.where((p) => customIds.contains(p.id)).toList();
+    if (customPool.length == 1) return customPool.single;
+    return null;
+  }
+
+  static ({
+    CatalogProduct? product,
+    ProductPackVariant? variant,
+    bool hasCatalogTarget,
+  })
+  resolveOrderItemTarget(OrderItem item, {String? firm}) {
+    final mrpHint =
+        _extractMrpHint(item.variantLabel ?? '') ??
+        _extractMrpHint(item.productName);
+    final prod = findLiveProductForOrderItem(
+      productId: item.productId,
+      productName: item.productName,
+      firm: firm,
+      mrp: mrpHint,
+    );
+    if (prod == null) {
+      return (product: null, variant: null, hasCatalogTarget: false);
+    }
+    if (!prod.hasVariants) {
+      return (product: prod, variant: null, hasCatalogTarget: true);
+    }
+    ProductPackVariant? v = findLiveVariant(
+      prod,
+      item.variantLabel,
+      fallbackToFirst: (item.variantLabel ?? '').trim().isEmpty && prod.variants.length == 1,
+    );
+    if (v == null && (item.variantLabel ?? '').trim().isEmpty) {
+      final normItemName = _normalizeMatchText(item.productName);
+      for (final cand in prod.variants) {
+        if (_normalizeMatchText(prod.tallyDisplayName(cand)) == normItemName) {
+          v = cand;
+          break;
+        }
+      }
+      v ??= prod.variants.first;
+    }
+    return (product: prod, variant: v, hasCatalogTarget: v != null);
   }
 
   static String _reservationKey(String productId, String? variantLabel) =>
@@ -1422,11 +1995,13 @@ class OrderCatalogService {
       for (final it in ord.items) {
         final qty = it.totalUnits.toDouble();
         if (qty <= 0) continue;
-        final p = findProductById(it.productId);
-        final resolvedVariant = (p != null && p.hasVariants)
-            ? (p.variantByLabel(it.variantLabel)?.label ?? it.variantLabel)
+        final target = resolveOrderItemTarget(it, firm: ord.firm);
+        final resolvedId = target.product?.id ?? it.productId;
+        final resolvedVariant = (target.product != null &&
+                target.product!.hasVariants)
+            ? (target.variant?.label ?? it.variantLabel)
             : it.variantLabel;
-        final key = _reservationKey(it.productId, resolvedVariant);
+        final key = _reservationKey(resolvedId, resolvedVariant);
         _reservedByProductVariant[key] =
             (_reservedByProductVariant[key] ?? 0.0) + qty;
         ordMap[key] = (ordMap[key] ?? 0.0) + qty;
@@ -1446,7 +2021,12 @@ class OrderCatalogService {
   }) {
     final p = findProductById(productId);
     final resolvedVariant = (p != null && p.hasVariants)
-        ? (p.variantByLabel(variantLabel)?.label ?? variantLabel)
+        ? (findLiveVariant(
+                p,
+                variantLabel,
+                fallbackToFirst: (variantLabel ?? '').trim().isEmpty,
+              )?.label ??
+              variantLabel)
         : variantLabel;
     final key = _reservationKey(productId, resolvedVariant);
     double total = _reservedByProductVariant[key] ?? 0.0;
@@ -1464,15 +2044,24 @@ class OrderCatalogService {
     String? batchId,
   }) {
     final p = findProductById(productId);
-    if (p == null) return 0.0;
+    if (p == null) {
+      return getLegacyOrderStock(productId, variantLabel: variantLabel);
+    }
     if ((batchNo != null && batchNo.trim().isNotEmpty) ||
         (batchId != null && batchId.trim().isNotEmpty)) {
       final b = p.batchByNoOrId(batchNo, batchId: batchId);
       if (b != null) return b.stock;
     }
     if (p.hasVariants) {
-      final v = p.variantByLabel(variantLabel);
-      return v?.stock ?? p.stock;
+      final v = findLiveVariant(
+        p,
+        variantLabel,
+        fallbackToFirst: (variantLabel ?? '').trim().isEmpty,
+      );
+      if (v == null) {
+        return getLegacyOrderStock(productId, variantLabel: variantLabel);
+      }
+      return v.stock;
     }
     return p.stock;
   }
@@ -1532,12 +2121,28 @@ class OrderCatalogService {
         unit: 'Pcs',
       );
     }
-    final variantResolved = p.hasVariants
-        ? p.resolveVariant(p.variantByLabel(variantLabel))
-        : p;
+    final matchedVar = p.hasVariants
+        ? findLiveVariant(
+            p,
+            variantLabel,
+            fallbackToFirst: (variantLabel ?? '').trim().isEmpty,
+          )
+        : null;
+    if (p.hasVariants && matchedVar == null) {
+      return (
+        rate: 0.0,
+        purchaseRate: 0.0,
+        mrp: 0.0,
+        gstPercent: p.gstPercent,
+        hsnCode: p.hsnCode,
+        unitsPerCase: p.unitsPerCase > 0 ? p.unitsPerCase : 24,
+        unit: p.defaultUnit,
+      );
+    }
+    final variantResolved = p.hasVariants ? p.resolveVariant(matchedVar) : p;
     final batch =
         variantResolved.batchByNoOrId(batchNo, batchId: batchId) ??
-        variantResolved.activeBatchForSale(variantLabel: variantLabel);
+        variantResolved.activeBatchForSale(variantLabel: matchedVar?.label ?? variantLabel);
     final resolved = batch != null
         ? variantResolved.resolveBatch(batch)
         : variantResolved;
@@ -1592,8 +2197,18 @@ class OrderCatalogService {
             (batchNo != null && batchNo.trim().isNotEmpty));
 
     final targetVariant = base.hasVariants
-        ? base.variantByLabel(variantLabel)
+        ? findLiveVariant(
+            base,
+            variantLabel,
+            fallbackToFirst: (variantLabel ?? '').trim().isEmpty,
+          )
         : null;
+    if (base.hasVariants &&
+        (variantLabel?.trim().isNotEmpty ?? false) &&
+        targetVariant == null) {
+      // Never silently overwrite sibling variant 0 when a pruned/non-existent variant is adjusted.
+      return (product: base, batch: null);
+    }
     final String? canonicalVariantLabel = base.hasVariants
         ? targetVariant?.label
         : (variantLabel != null && variantLabel.trim().isNotEmpty
@@ -2237,9 +2852,7 @@ class OrderCatalogService {
                   : base.pcsPerOuter),
         pcsPerJar: clearParentMultiTierLeak
             ? 0
-            : (syncSingleVarPackToParent &&
-                      pcsPerJar != null &&
-                      pcsPerJar >= 0
+            : (syncSingleVarPackToParent && pcsPerJar != null && pcsPerJar >= 0
                   ? pcsPerJar
                   : base.pcsPerJar),
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
@@ -2304,7 +2917,13 @@ class OrderCatalogService {
     int? pcsPerOuter,
     int? pcsPerJar,
   }) {
-    if (findProductById(productId) == null) return null;
+    final base = findProductById(productId);
+    if (base == null) return null;
+    if (base.hasVariants &&
+        (variantLabel?.trim().isNotEmpty ?? false) &&
+        findLiveVariant(base, variantLabel, fallbackToFirst: false) == null) {
+      return null;
+    }
     return applyStockAndRatesDetailed(
       productId: productId,
       variantLabel: variantLabel,
@@ -2942,20 +3561,22 @@ class OrderCatalogService {
       groupsByKey[key]!.add(p);
     }
 
-    return orderedKeys.map((key) {
-      final list = groupsByKey[key]!;
-      if (list.length > 1) {
-        list.sort(_compareGroupedManasSkus);
-      }
-      final title = list.length == 1 && !hasCustomTitle.contains(key)
-          ? list.first.name
-          : (groupTitles[key] ?? list.first.name);
-      return OrderProductGroup(
-        groupKey: key,
-        title: title,
-        skus: List<CatalogProduct>.unmodifiable(list),
-      );
-    }).toList(growable: false);
+    return orderedKeys
+        .map((key) {
+          final list = groupsByKey[key]!;
+          if (list.length > 1) {
+            list.sort(_compareGroupedManasSkus);
+          }
+          final title = list.length == 1 && !hasCustomTitle.contains(key)
+              ? list.first.name
+              : (groupTitles[key] ?? list.first.name);
+          return OrderProductGroup(
+            groupKey: key,
+            title: title,
+            skus: List<CatalogProduct>.unmodifiable(list),
+          );
+        })
+        .toList(growable: false);
   }
 }
 

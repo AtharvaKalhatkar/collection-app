@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: windows-desktop-release
+  cancel-in-progress: false
+
 jobs:
   build-windows:
     name: Build Windows release
@@ -24,6 +28,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.2'
           channel: stable
           cache: true
 
@@ -32,6 +37,9 @@ jobs:
 
       - name: Get dependencies
         run: flutter pub get
+
+      - name: Test desktop storage and Tally matching
+        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart --reporter expanded
 
       - name: Build Windows release
         run: flutter build windows --release
@@ -76,7 +84,9 @@ jobs:
             ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           if (-not $iscc) { throw "Inno Setup ISCC.exe not found" }
-          & $iscc "windows\installer\purva_erp_setup.iss"
+          $versionLine = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)'
+          $appVersion = $versionLine.Matches[0].Groups[1].Value.Split('+')[0]
+          & $iscc "/DAppReleaseVersion=$appVersion" "windows\installer\purva_erp_setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
       - name: Package Windows ZIPs
@@ -95,6 +105,18 @@ jobs:
           Copy-Item "windows\installer\HOW_TO_INSTALL.txt" -Destination "build\windows\x64\runner\Release\" -Force
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PurvaERP-Windows-Portable.zip" -Force
 
+      - name: Verify packaged files and generate checksums
+        shell: pwsh
+        run: |
+          foreach ($file in @("PurvaEnterprises.exe", "flutter_windows.dll", "data\icudtl.dat", "data\app.so", "vcruntime140.dll", "msvcp140.dll")) {
+            if (-not (Test-Path "build\windows\x64\runner\Release\$file")) { throw "Missing runtime file: $file" }
+          }
+          $files = @("PurvaERP-Windows.zip", "PurvaERP-Windows-Portable.zip", "windows\installer\output\PurvaEnterprises_Setup.exe")
+          $files | ForEach-Object {
+            $hash = Get-FileHash $_ -Algorithm SHA256
+            "$($hash.Hash.ToLower())  $(Split-Path $_ -Leaf)"
+          } | Set-Content -Path SHA256SUMS.txt -Encoding utf8
+
       - name: Upload Windows app artifact
         uses: actions/upload-artifact@v4
         with:
@@ -103,6 +125,7 @@ jobs:
             PurvaERP-Windows.zip
             PurvaERP-Windows-Portable.zip
             windows/installer/output/PurvaEnterprises_Setup.exe
+            SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -111,12 +134,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $versionLine = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)'
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $versionTag = "windows-erp-v" + $version.Replace('+', '-build')
+          $notes = @"
+          Purva Enterprises ERP for Windows x64 - $version
+
+          Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
+
+          Includes the current ERP updates: Tally ledger matching before sending bills, separate Purva/Manas accounting, receipt improvements, faster search, and quantity-specific schemes.
+
+          Direct Tally connection requires Tally on the same PC with its HTTP server enabled on port 9000. Real Tally import must be verified on your PC; automated tests use simulated Tally responses.
+
+          Source commit: ${{ github.sha }}
+          Build: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA256SUMS.txt contains download checksums.
+          "@
+          $notes | Set-Content -Path release-notes.txt -Encoding utf8
+          $assets = @("PurvaERP-Windows.zip", "PurvaERP-Windows-Portable.zip", "windows\installer\output\PurvaEnterprises_Setup.exe", "SHA256SUMS.txt")
+          gh release view $versionTag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $versionTag @assets --title "Purva Enterprises ERP $version (Windows)" --notes-file release-notes.txt --target "${{ github.sha }}" --latest
+            if ($LASTEXITCODE -ne 0) { throw "Versioned release creation failed" }
+          } else {
+            throw "Version $versionTag already exists; increase the app version before publishing another build"
+          }
           $tag = "windows-erp-latest"
-          $notes = "Latest Purva Enterprises ERP (Windows Desktop). Download PurvaERP-Windows.zip, extract, and run PurvaEnterprises_Setup.exe (or use PurvaERP-Windows-Portable.zip). Commit: ${{ github.sha }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag PurvaERP-Windows.zip PurvaERP-Windows-Portable.zip windows\installer\output\PurvaEnterprises_Setup.exe --title "Purva Enterprises ERP (Windows Desktop)" --notes $notes --target "${{ github.ref_name }}"
+            gh release create $tag @assets --title "Purva Enterprises ERP (Windows Desktop)" --notes-file release-notes.txt --target "${{ github.sha }}" --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "Latest release creation failed" }
           } else {
-            gh release upload $tag PurvaERP-Windows.zip PurvaERP-Windows-Portable.zip windows\installer\output\PurvaEnterprises_Setup.exe --clobber
-            gh release edit $tag --notes $notes
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Latest release upload failed" }
+            gh api --method PATCH "repos/${{ github.repository }}/git/refs/tags/$tag" -f "sha=${{ github.sha }}" -F force=true
+            if ($LASTEXITCODE -ne 0) { throw "Latest release tag update failed" }
+            gh release edit $tag --title "Purva Enterprises ERP (Windows Desktop)" --notes-file release-notes.txt --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "Latest release metadata update failed" }
           }

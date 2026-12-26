@@ -480,7 +480,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
     final parsedStock =
         double.tryParse(_stockController.text.trim()) ?? cur.stock;
     final resolvedGst = _showSchemeAndStock
-        ? (_gstApplicable ? _gstPercent : 0.0)
+        ? ((_gstApplicable && _taxabilityType == 'Taxable') ? _gstPercent : 0.0)
         : cur.gstPercent;
     _variants[_selectedVariantIndex] = cur.copyWith(
       unitsPerCase: parsedUpc > 0 ? parsedUpc : cur.unitsPerCase,
@@ -998,6 +998,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
           ],
           onSelected: (val) => setState(() {
             _gstPercent = double.tryParse(val) ?? 0.0;
+            if (_gstPercent > 0.0001 && _taxabilityType != 'Taxable') {
+              _taxabilityType = 'Taxable';
+            }
           }),
         );
       case 'supplyType':
@@ -1196,13 +1199,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
                 (existing?.mrp ?? 0.0))
           : (existing?.mrp ?? 0.0);
       final resolvedGst = _showSchemeAndStock
-          ? (_gstApplicable ? _gstPercent : 0.0)
+          ? ((_gstApplicable && _taxabilityType == 'Taxable')
+                ? _gstPercent
+                : 0.0)
           : (existing?.gstPercent ?? 0.0);
       final aliasText = _aliasController.text.trim();
       final hsnEdited = _hsnController.text.trim();
+      final forceNonTaxableZeroGst =
+          _showSchemeAndStock && (!_gstApplicable || _taxabilityType != 'Taxable');
       final gstModifiedForAll =
           _showSchemeAndStock &&
-          ((resolvedGst - _initialVariantGst).abs() > 0.001 ||
+          (forceNonTaxableZeroGst ||
+              (resolvedGst - _initialVariantGst).abs() > 0.001 ||
               _gstApplicable != _initialGstApplicable);
       final hsnModifiedForAll =
           _showSchemeAndStock &&
@@ -1216,7 +1224,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       .map(
                         (v) => v.copyWith(
                           gstPercent: gstModifiedForAll
-                              ? resolvedGst
+                              ? (forceNonTaxableZeroGst ? 0.0 : resolvedGst)
                               : v.gstPercent,
                           hsnCode: hsnModifiedForAll ? hsnEdited : v.hsnCode,
                         ),
@@ -1362,7 +1370,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
             ? primaryVar.mrp
             : (parsedMrp < 0 ? 0.0 : parsedMrp),
         gstPercent: primaryVar != null
-            ? (_gstApplicable ? primaryVar.gstPercent : 0.0)
+            ? ((_gstApplicable && _taxabilityType == 'Taxable')
+                  ? primaryVar.gstPercent
+                  : 0.0)
             : resolvedGst,
         hsnCode: primaryVar != null
             ? primaryVar.hsnCode
@@ -1433,7 +1443,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         customNameLock: lockCustomName,
       );
 
-      await provider.addCustomProduct(newProduct);
+      final cloudSynced = await provider.addCustomProduct(newProduct);
 
       if (mounted) {
         popped = true;
@@ -1446,22 +1456,28 @@ class _AddProductDialogState extends State<AddProductDialog> {
           SnackBar(
             content: Row(
               children: [
-                const Icon(
-                  Icons.check_circle_rounded,
+                Icon(
+                  cloudSynced
+                      ? Icons.check_circle_rounded
+                      : Icons.cloud_upload_outlined,
                   color: Colors.white,
                   size: 20,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    _isEditing
-                        ? 'Stock Item "$snackLabel" altered!'
-                        : 'Stock Item "$snackLabel" created!',
+                    cloudSynced
+                        ? (_isEditing
+                              ? 'Stock Item "$snackLabel" altered!'
+                              : 'Stock Item "$snackLabel" created!')
+                        : 'Saved "$snackLabel" locally — cloud sync pending retry.',
                   ),
                 ),
               ],
             ),
-            backgroundColor: AppTheme.success,
+            backgroundColor: cloudSynced
+                ? AppTheme.success
+                : const Color(0xFFD97706),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -2281,6 +2297,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             label: 'Taxability Type',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              boxKey: const ValueKey('add_prod_taxability_selector'),
               focusNode: _taxabilityFocus,
               value: _taxabilityType,
               isFocused: _activeSelector == 'taxability',

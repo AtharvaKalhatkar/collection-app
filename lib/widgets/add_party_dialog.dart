@@ -247,6 +247,14 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       _mobileCtrl.text = s.mobileNumber;
       _addressCtrl.text = s.address;
       _selectedRouteId = s.routeId;
+      _regType = s.isGstRegistered ? 'Regular' : 'Unregistered/Consumer';
+      _gstinCtrl.text = s.gstin;
+      _panCtrl.text = s.panNo;
+      final parsed = TallyGstUtils.parseGstin(s.gstin);
+      if (parsed.state != null) _selectedState = parsed.state!;
+      if (_panCtrl.text.isEmpty && parsed.pan != null) {
+        _panCtrl.text = parsed.pan!;
+      }
     } else if (_linkedSupplier != null) {
       final p = _linkedSupplier!;
       _firm = p.firm;
@@ -680,6 +688,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           resolvedRouteName = match.isNotEmpty ? match.first.name : 'Default';
         }
 
+        final isShopGstReg = _regType != 'Unregistered/Consumer' || cleanGstin.isNotEmpty;
         if (_linkedShop != null) {
           savedShop = await provider.updateShopDetails(
             _linkedShop!.id,
@@ -688,6 +697,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             routeName: resolvedRouteName,
             mobileNumber: cleanMobile,
             address: cleanAddress,
+            isGstRegistered: isShopGstReg,
+            gstin: isShopGstReg ? cleanGstin : '',
+            panNo: isShopGstReg ? cleanPan : '',
           );
         } else {
           final dup = provider.allShops
@@ -706,6 +718,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
               routeName: resolvedRouteName,
               mobileNumber: cleanMobile,
               address: cleanAddress,
+              isGstRegistered: isShopGstReg,
+              gstin: isShopGstReg ? cleanGstin : '',
+              panNo: isShopGstReg ? cleanPan : '',
             );
           }
         }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
@@ -11,6 +10,7 @@ import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/order_share_helper.dart';
 import '../utils/theme.dart';
 import 'outlet_order_booking_screen.dart';
 import '../widgets/tally_sync_dialog.dart';
@@ -138,54 +138,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
   }
 
   Future<void> _shareOnWhatsApp(SalesOrderModel order) async {
-    final buffer = StringBuffer();
-    buffer.writeln('*${order.firm.toUpperCase()} - STORE ORDER*');
-    buffer.writeln('--------------------------------');
-    buffer.writeln('Order No: ${order.orderNumber}');
-    buffer.writeln('Store: ${order.shopName}');
-    buffer.writeln('Route: ${order.routeName}');
-    buffer.writeln('Booked By: ${order.salesmanName}');
-    buffer.writeln(
-      'Date: ${DateFormat('dd-MMM-yyyy hh:mm a').format(order.orderDate)}',
-    );
-    buffer.writeln('--------------------------------');
-    buffer.writeln('*ORDERED ITEMS:*');
-    for (int i = 0; i < order.items.length; i++) {
-      final it = order.items[i];
-      buffer.writeln('${i + 1}. ${it.displayName} [${it.subcategory}]');
-      if (it.rate > 0) {
-        buffer.writeln(
-          '   Qty: ${it.cases} CS + ${it.units} UT @ ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.subtotal)}',
-        );
-      } else {
-        buffer.writeln(
-          '   Qty: ${it.cases} CS + ${it.units} UT (${it.totalUnits} ${it.unit})',
-        );
-      }
-    }
-    buffer.writeln('--------------------------------');
-    buffer.writeln('*Total CS:* ${order.totalCases} Cases');
-    buffer.writeln('*Total UT:* ${order.totalLooseUnits} Loose');
-    if (order.totalWeightKg > 0) {
-      buffer.writeln(
-        '*Total Weight:* ${order.totalWeightKg.toStringAsFixed(2)} kg',
-      );
-    }
-    if (order.totalAmount > 0) {
-      buffer.writeln(
-        '*GRAND TOTAL: ${CurrencyFormatter.format(order.totalAmount)}*',
-      );
-    }
-    if (order.notes != null && order.notes!.isNotEmpty) {
-      buffer.writeln('Notes: ${order.notes}');
-    }
-
-    final url = Uri.parse(
-      'https://api.whatsapp.com/send?text=${Uri.encodeComponent(buffer.toString())}',
-    );
-    try {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    } catch (_) {}
+    await shareOrderCleanOnWhatsApp(context, order);
   }
 
   void _confirmCancelOrder(SalesOrderModel order) {

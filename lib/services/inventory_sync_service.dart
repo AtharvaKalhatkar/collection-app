@@ -136,8 +136,33 @@ class InventorySyncService {
       if (remote != null &&
           ((previous['sequence'] as num?)?.toInt() ?? 0) >
               (mutation['sequence'] as num).toInt()) {
-        // This exact snapshot (or a newer one) already reached the server.
-        return Map<String, dynamic>.from(remote);
+        // Stale stock snapshot: keep remote stock quantities without discarding
+        // incoming catalog metadata updates (taxabilityType, GST%, rate, name, etc.).
+        final preserved = Map<String, dynamic>.from(result);
+        preserved['stock'] = remote['stock'] ?? result['stock'];
+        preserved['_inventoryWriters'] = writers;
+        for (final field in ['variants', 'batches']) {
+          final identity = field == 'variants' ? 'label' : 'id';
+          final remoteStockByKey = <String, dynamic>{
+            for (final row in (remote[field] as List? ?? const []))
+              if (row is Map && row[identity] != null)
+                row[identity].toString(): row['stock'],
+          };
+          if (preserved[field] is List) {
+            preserved[field] = [
+              for (final row in (preserved[field] as List))
+                if (row is Map)
+                  {
+                    ...Map<String, dynamic>.from(row),
+                    if (remoteStockByKey.containsKey(row[identity]?.toString()))
+                      'stock': remoteStockByKey[row[identity]?.toString()],
+                  },
+            ];
+          } else if (remote[field] != null && removedVariants.isEmpty) {
+            preserved[field] = remote[field];
+          }
+        }
+        return preserved;
       }
       totals = Map<String, dynamic>.from(mutation['totals'] as Map);
       previousTotals = Map<String, dynamic>.from(

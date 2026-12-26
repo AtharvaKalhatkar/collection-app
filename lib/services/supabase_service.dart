@@ -15,6 +15,7 @@ import '../models/erp_billing_models.dart';
 import '../models/debit_credit_note.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
+import '../models/outlet_advance_deduction.dart';
 import '../utils/image_compress_helper.dart';
 import 'r2_storage_service.dart';
 import 'inventory_sync_service.dart';
@@ -411,7 +412,7 @@ using (bucket_id = 'product-images');
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('shops').upsert(shop.toJson());
+      await client.from('shops').upsert(shop.toSupabaseJson());
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -422,7 +423,7 @@ using (bucket_id = 'product-images');
 
   Future<bool> saveShopsBulk(List<ShopModel> shops) => _upsertChunked(
     'shops',
-    shops.map((s) => s.toJson()).toList(),
+    shops.map((s) => s.toSupabaseJson()).toList(),
     errorLabel: 'shops',
   );
 
@@ -655,7 +656,7 @@ using (bucket_id = 'product-images');
       final prepared = await offloadPendingBillPhotos(bill);
       await client
           .from('pending_bills')
-          .upsert(prepared.toJson())
+          .upsert(prepared.toSupabaseJson())
           .timeout(const Duration(seconds: 25));
       return true;
     } catch (e) {
@@ -1015,6 +1016,36 @@ using (bucket_id = 'product-images');
     );
   }
 
+  /// Compresses and uploads an outlet storefront photo to Cloudflare R2
+  /// (`shops/<shopId>_<ts>.jpg`, with Supabase Storage fallback).
+  Future<String?> uploadShopPhoto({
+    required String shopId,
+    required Uint8List imageBytes,
+  }) async {
+    if (imageBytes.isEmpty) return null;
+    final compressed = ImageCompressHelper.compressToJpegBytes(
+      imageBytes,
+      maxDimension: 1280,
+      quality: 78,
+      skipIfBelowBytes: 80000,
+    );
+    if (testPhotoUploader != null) {
+      return testPhotoUploader!('shop_$shopId', compressed);
+    }
+    if (testR2Storage == null && !await _ensureReady()) return null;
+    final safe = shopId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final nonce = DateTime.now().millisecondsSinceEpoch;
+    final isPng = ImageCompressHelper.isPngBytes(compressed);
+    final path = 'shops/${safe}_$nonce.${isPng ? 'png' : 'jpg'}';
+    return _uploadCloudPhoto(
+      storagePath: path,
+      bytes: compressed,
+      contentType: isPng ? 'image/png' : 'image/jpeg',
+      cacheNonce: '$nonce',
+      logLabel: 'Shop photo',
+    );
+  }
+
   Map<String, dynamic> _collectionCloudJson(CollectionModel collection) {
     final json = collection.toSupabaseJson();
     if (collection.photoUrl != null && collection.photoUrl!.trim().isNotEmpty) {
@@ -1069,6 +1100,8 @@ using (bucket_id = 'product-images');
     if (id.startsWith('cp_') ||
         id == 'cfg_hidden_products' ||
         id == 'cfg_company_schemes' ||
+        id == 'cfg_legacy_order_stock' ||
+        id == 'cfg_product_schemes' ||
         id == 'cfg_combo_rules' ||
         role == 'custom_product') {
       return 'app_users:products';
@@ -1081,6 +1114,9 @@ using (bucket_id = 'product-images');
     }
     if (id.startsWith('route_order_') || role == 'route_order') {
       return 'routes';
+    }
+    if (id == 'cfg_outlet_advance_deductions') {
+      return 'pending_bills';
     }
     if (id.startsWith('cfg_') || role == 'app_config') {
       return 'app_users:configs';
@@ -1098,6 +1134,7 @@ using (bucket_id = 'product-images');
   /// unlike `.stream()` which re-downloads full tables on every connect).
   RealtimeChannel? subscribeToLightweightChanges({
     required void Function(String table) onTableChanged,
+    void Function(bool connected)? onConnectionChanged,
   }) {
     if (!isInitialized) return null;
     try {
@@ -1126,6 +1163,7 @@ using (bucket_id = 'product-images');
         );
       }
       channel.subscribe((status, [error]) {
+        onConnectionChanged?.call(status == RealtimeSubscribeStatus.subscribed);
         if (status == RealtimeSubscribeStatus.subscribed) {
           _setCloudOnline(true);
         } else if (status == RealtimeSubscribeStatus.channelError ||
@@ -1186,7 +1224,7 @@ using (bucket_id = 'product-images');
     }
     return _upsertChunked(
       'pending_bills',
-      prepared.map((b) => b.toJson()).toList(),
+      prepared.map((b) => b.toSupabaseJson()).toList(),
       chunkSize: 50,
       errorLabel: 'pending bills',
     );
@@ -2544,6 +2582,66 @@ using (bucket_id = 'product-images');
         [jsonEncode(schemes)],
       );
 
+  Future<CloudFetchResult<Map<String, double>>>
+  fetchLegacyOrderStockWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_legacy_order_stock');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final map = <String, double>{};
+    if (res.items.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(res.items.first);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final val = (entry.value as num?)?.toDouble() ?? 0.0;
+            if (val > 0.0001) map[entry.key.toString()] = val;
+          }
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: [map]);
+  }
+
+  Future<bool> saveLegacyOrderStock(Map<String, double> stocks) {
+    final clean = {
+      for (final entry in stocks.entries)
+        if (entry.value > 0.0001) entry.key: entry.value,
+    };
+    return saveStringListConfig(
+      'cfg_legacy_order_stock',
+      'Legacy Order Allocation Stock',
+      [jsonEncode(clean)],
+    );
+  }
+
+  Future<CloudFetchResult<ProductSchemeRule>>
+  fetchProductSchemesWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_product_schemes');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <ProductSchemeRule>[];
+    for (final raw in res.items) {
+      try {
+        final r = ProductSchemeRule.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (r.productId.trim().isNotEmpty && r.percent > 0) {
+          items.add(r);
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> saveProductSchemes(List<ProductSchemeRule> rules) =>
+      saveStringListConfig(
+        'cfg_product_schemes',
+        'Per-Product Design Scheme Percents',
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+
   Future<CloudFetchResult<ParentChildComboRule>>
   fetchComboRulesWithStatus() async {
     final res = await fetchStringListConfigWithStatus('cfg_combo_rules');
@@ -2570,6 +2668,36 @@ using (bucket_id = 'product-images');
         'Parent Child Combo Product Rules',
         rules.map((r) => jsonEncode(r.toJson())).toList(),
       );
+
+  Future<CloudFetchResult<OutletAdvanceDeduction>>
+  fetchOutletAdvanceDeductionsWithStatus() async {
+    final res = await fetchStringListConfigWithStatus(
+      'cfg_outlet_advance_deductions',
+    );
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <OutletAdvanceDeduction>[];
+    for (final raw in res.items) {
+      try {
+        final d = OutletAdvanceDeduction.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (d.id.trim().isNotEmpty && d.shopId.trim().isNotEmpty) {
+          items.add(d);
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> saveOutletAdvanceDeductions(
+    List<OutletAdvanceDeduction> list,
+  ) => saveStringListConfig(
+    'cfg_outlet_advance_deductions',
+    'Outlet Advance Auto Deductions',
+    list.map((d) => jsonEncode(d.toJson())).toList(),
+  );
 
   Future<CloudFetchResult<PurchasePartyModel>>
   fetchPurchasePartiesWithStatus() async {
@@ -2620,6 +2748,38 @@ using (bucket_id = 'product-images');
         'Accounting Ledgers',
         ledgers.map((l) => jsonEncode(l.toJson())).toList(),
       );
+
+  Future<CloudFetchResult<Map<String, Map<String, dynamic>>>>
+  fetchOutletTaxDetailsWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_outlet_tax_details');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final map = <String, Map<String, dynamic>>{};
+    if (res.items.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(res.items.first);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            if (entry.key is String && entry.value is Map) {
+              map[entry.key as String] = Map<String, dynamic>.from(
+                entry.value as Map,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: [map]);
+  }
+
+  Future<bool> saveOutletTaxDetails(
+    Map<String, Map<String, dynamic>> details,
+  ) => saveStringListConfig(
+    'cfg_outlet_tax_details',
+    'Outlet GST and PAN Details',
+    [jsonEncode(details)],
+  );
 
   // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
   Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({

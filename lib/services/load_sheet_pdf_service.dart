@@ -86,7 +86,12 @@ class LoadSheetPdfService {
 
     for (final ord in orders) {
       if (ord.status.trim().toLowerCase() == 'cancelled') continue;
-      for (final it in ord.items) {
+      final missingCombos =
+          OrderCatalogService.expandMissingComboChildrenForOrder(ord);
+      final effectiveItems = missingCombos.isEmpty
+          ? ord.items
+          : <OrderItem>[...ord.items, ...missingCombos];
+      for (final it in effectiveItems) {
         accumulate(
           productId: it.productId,
           productName: it.productName,

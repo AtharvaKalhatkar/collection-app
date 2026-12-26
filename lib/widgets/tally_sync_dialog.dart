@@ -72,7 +72,13 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
 
   List<CollectionModel> _getFilteredCollections(CollectionProvider provider) {
     final now = DateTime.now();
-    return provider.collections.where((c) {
+    bool inPeriod(DateTime d) => _dateRange == 'all' ||
+      (_dateRange == 'today' ? DateFormat('yyyyMMdd').format(d) == DateFormat('yyyyMMdd').format(now)
+        : !DateTime(d.year, d.month, d.day).isBefore(DateTime(now.year, now.month, now.day).subtract(const Duration(days: 6))) && !d.isAfter(now));
+    final accounting = provider.collections.where((c) => (c.isAccountingReceipt || c.hasInterFirmJournals) &&
+      ((_selectedFirm == 'All' || c.businessName == _selectedFirm) && (inPeriod(c.collectedAt) || (c.chequeClearedAt != null && inPeriod(c.chequeClearedAt!))) ||
+        c.interFirmJournals.any((j) => (_selectedFirm == 'All' || c.businessName == _selectedFirm || j.targetFirm == _selectedFirm) && inPeriod(j.date)))).toList();
+    final legacy = provider.collections.where((c) => !c.isAccountingReceipt && !c.hasInterFirmJournals).forBusiness(_selectedFirm).where((c) {
       if (_selectedFirm != 'All' && c.businessName != _selectedFirm) return false;
       if (_dateRange == 'today') {
         return c.collectedAt.year == now.year &&
@@ -83,7 +89,16 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
       }
       return true;
     }).toList();
+    return [...legacy, ...accounting];
   }
+
+  DateTime? get _receiptExportFrom {
+    if (_dateRange == 'all') return null;
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day).subtract(Duration(days: _dateRange == 'week' ? 6 : 0));
+  }
+
+  DateTime? get _receiptExportTo => _dateRange == 'all' ? null : DateTime.now();
 
   List<SalesBillModel> _getFilteredSalesBills(CollectionProvider provider) {
     final now = DateTime.now();
@@ -145,6 +160,8 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
       await TallyIntegrationService.exportCollectionsToTallyXml(
         collections: list,
         companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
+        fromDate: _receiptExportFrom,
+        toDate: _receiptExportTo,
       );
       if (mounted) {
         QuickAlert.success(context, 'Exported ${list.length} Receipt Vouchers to Accounting XML!');
@@ -167,6 +184,8 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
       await TallyIntegrationService.exportCollectionsToTallyExcel(
         collections: list,
         companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
+        fromDate: _receiptExportFrom,
+        toDate: _receiptExportTo,
       );
       if (mounted) {
         QuickAlert.success(context, 'Exported ${list.length} Receipts to Accounting Excel!');
