@@ -54,6 +54,39 @@ class TallyReceiptDraft {
 
   static String billKey(String ledger, String original) =>
       jsonEncode([ledger, original]);
+
+  String get bankTypeKey => 'bankType:$id';
+
+  bool hasBankAllocation(ReceiptLedgerEntry entry) =>
+      (voucher.type == 'Receipt' || voucher.type == 'Contra') &&
+      entry.isDebit &&
+      entry.references.isEmpty &&
+      entry.ledger != 'Discount Allowed' &&
+      entry.ledger != 'Cheques Awaiting Clearance' &&
+      receipt.paymentMode != PaymentMode.cash;
+
+  static const bankTransactionTypes = [
+    'Cheque/DD',
+    'e-Fund Transfer',
+    'UPI',
+    'Others',
+  ];
+
+  String bankTransactionType(Map<String, String> choices) {
+    final selected = choices[bankTypeKey];
+    if (selected != null) {
+      if (!bankTransactionTypes.contains(selected)) {
+        throw StateError('Choose a valid Tally bank transaction type.');
+      }
+      return selected;
+    }
+    return switch (receipt.paymentMode) {
+      PaymentMode.cheque => 'Cheque/DD',
+      PaymentMode.upi => 'UPI',
+      PaymentMode.netBanking => 'e-Fund Transfer',
+      _ => 'Others',
+    };
+  }
 }
 
 class TallyReceiptOutcome {
@@ -171,7 +204,8 @@ class TallyReceiptSyncService {
     await _write('accounts', firm, company, {
       ...await _read('accounts', firm, company),
       for (final e in choices.entries)
-        if (e.key.startsWith('account:')) e.key: e.value,
+        if (e.key.startsWith('account:') || e.key.startsWith('bankType:'))
+          e.key: e.value,
     });
     await _write('bills', firm, company, {
       ...await _read('bills', firm, company),
@@ -371,6 +405,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     final v = draft.voucher;
     final r = draft.receipt;
     final date = TallyIntegrationService.formatTallyDate(v.date);
+    // Tally also resolves bank-party/header names as ledgers. Never put the
+    // original ERP outlet name here after the user has mapped it to Tally.
+    final party =
+        v.entries.where((e) => draft.partyType(e) != null).firstOrNull ??
+        v.entries.where((e) => !e.isDebit).firstOrNull;
+    final partyName = party == null ? null : choices[draft.ledgerKey(party)];
     final b = StringBuffer(
       '<?xml version="1.0" encoding="utf-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>'
       '<BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${_escape(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>',
@@ -382,6 +422,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     b.write(
       '<GUID>${draft.id}</GUID><DATE>$date</DATE><EFFECTIVEDATE>$date</EFFECTIVEDATE><VOUCHERTYPENAME>${v.type}</VOUCHERTYPENAME>'
       '<VOUCHERNUMBER>${_escape(v.number)}</VOUCHERNUMBER><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>'
+      '${partyName == null ? '' : '<PARTYLEDGERNAME>${_escape(partyName)}</PARTYLEDGERNAME>'}'
       '<NARRATION>${_escape('${v.narration} | Mode: ${r.paymentMode.displayName} | ERP Receipt: ${r.id}')}</NARRATION>',
     );
     for (final entry in v.entries) {
@@ -403,19 +444,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           '<BILLALLOCATIONS.LIST><NAME>${_escape(name)}</NAME><BILLTYPE>${ref.type}</BILLTYPE><AMOUNT>$sign${ref.amount.toStringAsFixed(2)}</AMOUNT></BILLALLOCATIONS.LIST>',
         );
       }
-      // UPI / NEFT remain bank receipts. Their precise mode and UTR are also
-      // retained in narration, independent of the Tally version's bank UI.
-      if ((v.type == 'Receipt' || v.type == 'Contra') &&
-          entry.isDebit &&
-          entry.references.isEmpty &&
-          entry.ledger != 'Discount Allowed' &&
-          entry.ledger != 'Cheques Awaiting Clearance' &&
-          r.paymentMode != PaymentMode.cash) {
+      if (draft.hasBankAllocation(entry)) {
         b.write(
           '<BANKALLOCATIONS.LIST><DATE>$date</DATE><INSTRUMENTDATE>${r.paymentMode == PaymentMode.cheque && r.chequeDate != null ? TallyIntegrationService.formatTallyDate(r.chequeDate!) : date}</INSTRUMENTDATE>'
-          '<TRANSACTIONTYPE>${r.paymentMode == PaymentMode.cheque ? 'Cheque' : 'Others'}</TRANSACTIONTYPE>'
+          '<TRANSACTIONTYPE>${_escape(draft.bankTransactionType(choices))}</TRANSACTIONTYPE>'
           '<INSTRUMENTNUMBER>${_escape(r.paymentMode == PaymentMode.cheque ? r.chequeNumber ?? '' : r.referenceNumber ?? '')}</INSTRUMENTNUMBER>'
-          '<BANKPARTYNAME>${_escape(r.shopName)}</BANKPARTYNAME><AMOUNT>-${entry.amount.toStringAsFixed(2)}</AMOUNT></BANKALLOCATIONS.LIST>',
+          '<BANKPARTYNAME>${_escape(partyName ?? ledger)}</BANKPARTYNAME><AMOUNT>-${entry.amount.toStringAsFixed(2)}</AMOUNT></BANKALLOCATIONS.LIST>',
         );
       }
       b.write('</ALLLEDGERENTRIES.LIST>');
@@ -507,7 +541,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       );
     }
     if (previous is Map &&
-        {'sending', 'sent', 'uncertain'}.contains(previous['status'])) {
+        {'sending', 'uncertain'}.contains(previous['status'])) {
       return TallyReceiptOutcome(
         draft.id,
         'review',
@@ -545,7 +579,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     return TallyReceiptOutcome(
       draft.id,
       'ready',
-      'Ledgers and bill references verified. Ready to send.',
+      previous is Map && previous['status'] == 'sent'
+          ? 'Previously sent voucher is no longer in this Tally company. Ledgers and outstanding bills rechecked; ready to create it again.'
+          : 'Ledgers and bill references verified. Ready to send.',
     );
   }
 

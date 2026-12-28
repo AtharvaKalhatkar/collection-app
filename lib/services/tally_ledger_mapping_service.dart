@@ -334,15 +334,16 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
           'A chosen ledger no longer exists in Tally. Reload ledgers and review again.',
         );
       }
-      final dates = bills.map((b) => b.billDate).toList()..sort();
       final doc = _document(
         await transport(
           collectionRequest(
             type: 'Voucher',
             fields: 'GUID,VoucherNumber,Date,VoucherTypeName,PartyLedgerName',
             company: company,
-            from: dates.first,
-            to: dates.last,
+            // A voucher may have been redated in Tally. Check the full period
+            // before deciding that a previously sent invoice was deleted.
+            from: DateTime(1900),
+            to: DateTime(2100, 12, 31),
           ),
           true,
         ),
@@ -381,7 +382,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
         }
         final previous = history[bill.id];
         if (previous is Map &&
-            {'sending', 'uncertain', 'sent'}.contains(previous['status'])) {
+            {'sending', 'uncertain'}.contains(previous['status'])) {
           result(
             bill,
             'review',

@@ -377,6 +377,85 @@ void main() {
   );
 
   test(
+    'deleted confirmed sales voucher can be sent again, existing voucher stays protected',
+    () async {
+      final fake = FakeTally();
+      final service = TallyLedgerMappingService(transport: fake.call);
+      Future<List<TallyBillSendOutcome>> send() => service.sendReviewed(
+        bills: [bill('1')],
+        firm: firm,
+        company: company,
+        ledgerByBill: {'1': 'OM SAI STORES'},
+      );
+      expect((await send()).single.status, 'sent');
+      fake.accepted.clear();
+      expect((await send()).single.status, 'sent');
+      expect((await send()).single.status, 'existing');
+      expect(fake.sent, ['PE-1', 'PE-1']);
+    },
+  );
+
+  test(
+    'previously sent invoice cannot resend when voucher export fails',
+    () async {
+      final fake = FakeTally();
+      final service = TallyLedgerMappingService(transport: fake.call);
+      Future<List<TallyBillSendOutcome>> send() => service.sendReviewed(
+        bills: [bill('1')],
+        firm: firm,
+        company: company,
+        ledgerByBill: {'1': 'OM SAI STORES'},
+      );
+      await send();
+      fake.accepted.clear();
+      fake.malformedVouchers = true;
+      await expectLater(send(), throwsFormatException);
+      expect(fake.sent, ['PE-1']);
+    },
+  );
+
+  test(
+    'redated invoice is found across the full period and is not recreated',
+    () async {
+      final fake = FakeTally();
+      final service = TallyLedgerMappingService(
+        transport: (body, readOnly) async {
+          final doc = XmlDocument.parse(body);
+          if (readOnly &&
+              doc
+                  .findAllElements('TYPE')
+                  .any((e) => e.innerText == 'Voucher')) {
+            expect(
+              doc.findAllElements('SVFROMDATE').single.innerText,
+              '19000101',
+            );
+            expect(
+              doc.findAllElements('SVTODATE').single.innerText,
+              '21001231',
+            );
+          }
+          return fake.call(body, readOnly);
+        },
+      );
+      Future<List<TallyBillSendOutcome>> send() => service.sendReviewed(
+        bills: [bill('1')],
+        firm: firm,
+        company: company,
+        ledgerByBill: {'1': 'OM SAI STORES'},
+      );
+      await send();
+      final voucher = XmlDocument.parse(
+        fake.accepted.single,
+      ).findAllElements('VOUCHER').single.copy();
+      voucher.getElement('DATE')!.innerText = '20261101';
+      fake.accepted.clear();
+      fake.manualVoucher = voucher.toXmlString();
+      expect((await send()).single.status, 'existing');
+      expect(fake.sent, ['PE-1']);
+    },
+  );
+
+  test(
     'manually imported same date and bill number is skipped even without ERP GUID',
     () async {
       final fake = FakeTally()

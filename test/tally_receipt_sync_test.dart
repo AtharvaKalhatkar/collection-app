@@ -216,6 +216,7 @@ void main() {
         'UTR-12345',
       );
       expect(field(v, 'NARRATION'), contains('UPI'));
+      expect(v.findAllElements('TRANSACTIONTYPE').single.innerText, 'UPI');
       final remaining = await TallyReceiptSyncService(
         transport: fake.call,
       ).bills(company, 'V Mart TALLY');
@@ -224,6 +225,123 @@ void main() {
         300000,
       );
       expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test('mapped Marathi outlet is used in every Tally ledger field', () async {
+    final fake = FakeReceiptTally();
+    final ds = TallyReceiptSyncService.drafts(
+      receipt('marathi', shop: 'साई किराणा स्टोअर्स'),
+    );
+    final map = choices(ds);
+    for (final entry in ds.single.voucher.entries) {
+      if (ds.single.partyType(entry) != null) {
+        map[ds.single.ledgerKey(entry)] = 'V Mart TALLY';
+      }
+    }
+    expect((await send(fake, ds, map: map)).single.status, 'sent');
+    final doc = XmlDocument.parse(fake.writes.single);
+    expect(
+      doc.findAllElements('BANKPARTYNAME').single.innerText,
+      'V Mart TALLY',
+    );
+    expect(
+      doc.findAllElements('PARTYLEDGERNAME').single.innerText,
+      'V Mart TALLY',
+    );
+    expect(doc.findAllElements('LEDGERNAME').map((e) => e.innerText), [
+      'Union Bank',
+      'V Mart TALLY',
+    ]);
+  });
+
+  test(
+    'bank mode defaults and overrides persist per receipt and company',
+    () async {
+      for (final mode in [PaymentMode.upi, PaymentMode.netBanking]) {
+        final ds = TallyReceiptSyncService.drafts(
+          receipt('mode-${mode.name}', mode: mode),
+        );
+        final expected = mode == PaymentMode.upi ? 'UPI' : 'e-Fund Transfer';
+        final xml = XmlDocument.parse(
+          TallyReceiptSyncService.xmlFor(ds.single, company, choices(ds), {}),
+        );
+        expect(
+          xml.findAllElements('TRANSACTIONTYPE').single.innerText,
+          expected,
+        );
+      }
+      final fake = FakeReceiptTally();
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final ds = TallyReceiptSyncService.drafts(receipt('override'));
+      for (final type in TallyReceiptDraft.bankTransactionTypes) {
+        final map = {...choices(ds), ds.single.bankTypeKey: type};
+        await service.saveMappings(purva, company, map, {});
+        final saved = await service.mappings(purva, company);
+        final xml = XmlDocument.parse(
+          TallyReceiptSyncService.xmlFor(ds.single, company, saved, {}),
+        );
+        expect(xml.findAllElements('TRANSACTIONTYPE').single.innerText, type);
+      }
+      expect(
+        (await service.mappings(manas, 'Manas Books'))[ds.single.bankTypeKey],
+        isNull,
+      );
+      final cash = TallyReceiptSyncService.drafts(
+        receipt('cash-type', mode: PaymentMode.cash),
+      );
+      expect(
+        XmlDocument.parse(
+          TallyReceiptSyncService.xmlFor(
+            cash.single,
+            company,
+            choices(cash),
+            {},
+          ),
+        ).findAllElements('BANKALLOCATIONS.LIST'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'deleted confirmed receipt is recreated after live bill and voucher checks',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt('deleted', amount: 5000),
+      );
+      expect((await send(fake, ds)).single.status, 'sent');
+      fake.remote[company]!.clear();
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final result = await service.review(
+        drafts: ds,
+        firm: purva,
+        company: company,
+        choices: choices(ds),
+      );
+      expect(result.single.status, 'ready');
+      expect(result.single.detail, contains('no longer in this Tally company'));
+      expect((await send(fake, ds)).single.status, 'sent');
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.remote[company]!.length, 1);
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'resend after deletion still refuses settled bills and failed live reads',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('deleted-blocked'));
+      await send(fake, ds);
+      fake.remote[company]!.clear();
+      fake.malformedBills = true;
+      expect((await send(fake, ds)).single.status, 'verification_failed');
+      fake.malformedBills = false;
+      fake.opening['V Mart TALLY']!['P1'] = 0;
+      expect((await send(fake, ds)).single.status, 'bill_missing');
       expect(fake.writes.length, 1);
     },
   );
@@ -516,7 +634,7 @@ void main() {
   );
 
   test(
-    'uncertain or sent transfer missing remotely is blocked, not blindly resent',
+    'uncertain transfer missing remotely is blocked, not blindly resent',
     () async {
       final fake = FakeReceiptTally()..loseResponse = true;
       final ds = TallyReceiptSyncService.drafts(receipt('lost'));
@@ -749,6 +867,7 @@ void main() {
       ).copyWith(remarks: 'Cheque Date: 27 Dec 2026');
       final ds = TallyReceiptSyncService.drafts(c);
       final clearance = ds.last;
+      expect(clearance.bankTransactionType({}), 'Cheque/DD');
       final xml = XmlDocument.parse(
         TallyReceiptSyncService.xmlFor(clearance, company, choices(ds), {}),
       );
@@ -818,6 +937,33 @@ void main() {
             .onPressed,
         isNotNull,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Ledgers & bill allocations')),
+        alignment: 0.3,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ledgers & bill allocations'));
+      await tester.pumpAndSettle();
+      final draft = TallyReceiptSyncService.drafts(c).single;
+      final bankType = find.byKey(ValueKey('receipt_bank_type_${draft.id}'));
+      await Scrollable.ensureVisible(tester.element(bankType), alignment: 0.3);
+      await tester.pumpAndSettle();
+      await tester.tap(bankType);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('e-Fund Transfer').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('receipt_tally_send')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_verify')));
+      await tester.pumpAndSettle();
+      final saved = await service.mappings(purva, company);
+      expect(saved[draft.bankTypeKey], 'e-Fund Transfer');
       fake.rejection['RC-ui'] =
           '<RESPONSE><LINEERROR>Bank allocation date is invalid</LINEERROR></RESPONSE>';
       await tester.tap(find.byKey(const ValueKey('receipt_tally_send')));
@@ -826,6 +972,12 @@ void main() {
         find.text('Bank allocation date is invalid'),
         180,
         scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        XmlDocument.parse(
+          fake.writes.single,
+        ).findAllElements('TRANSACTIONTYPE').single.innerText,
+        'e-Fund Transfer',
       );
       expect(find.text('Tally rejected'), findsOneWidget);
       expect(find.text('Bank allocation date is invalid'), findsOneWidget);

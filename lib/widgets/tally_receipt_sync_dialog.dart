@@ -139,7 +139,10 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
   Future<void> _match() async {
     final saved = await _service.mappings(_firm, _target);
     _billChoices = await _service.billMappings(_firm, _target);
-    _choices = {};
+    _choices = {
+      for (final entry in saved.entries)
+        if (entry.key.startsWith('bankType:')) entry.key: entry.value,
+    };
     for (final draft in _drafts) {
       for (final entry in draft.voucher.entries) {
         final key = draft.ledgerKey(entry);
@@ -804,6 +807,38 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
                               ),
                             ),
                           ),
+                          if (draft.hasBankAllocation(entry))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: DropdownButtonFormField<String>(
+                                key: ValueKey('receipt_bank_type_${draft.id}'),
+                                initialValue: draft.bankTransactionType(
+                                  _choices,
+                                ),
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Bank transaction type',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: TallyReceiptDraft.bankTransactionTypes
+                                    .map(
+                                      (type) => DropdownMenuItem(
+                                        value: type,
+                                        child: Text(type),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: _busy
+                                    ? null
+                                    : (type) {
+                                        if (type == null) return;
+                                        setState(() {
+                                          _choices[draft.bankTypeKey] = type;
+                                          _results.remove(draft.id);
+                                        });
+                                      },
+                              ),
+                            ),
                           for (final ref in entry.references)
                             if (ref.type == 'Agst Ref')
                               TextButton(

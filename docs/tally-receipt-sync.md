@@ -34,7 +34,10 @@ needs a new build to include this feature; rebuilding the PWA does not update it
   accounting service as the ERP ledger. They never use a report projection.
 - Cash, UPI, NEFT and cheque details are preserved. Non-cash receipts use the
   mapped bank ledger; mode and transaction reference are retained in narration.
-  Bank allocations use Tally's `Others` for UPI/NEFT, and `Cheque` for cheques.
+  Under the selected bank, **Bank transaction type** offers `Cheque/DD`,
+  `e-Fund Transfer`, `UPI` and `Others`. Defaults follow the receipt mode; an
+  override is saved per receipt and target company. The mapped Tally party name
+  is used in bank allocations as well as the accounting ledger entries.
 - Multiple invoice allocations use `Agst Ref`; discounts use a mapped Discount
   Allowed ledger; advances use `On Account`.
 - Consolidated cash becomes a separate cash portion in each firm's books.
@@ -47,7 +50,11 @@ needs a new build to include this feature; rebuilding the PWA does not update it
   any prior Tally posting must be reviewed separately, not silently deleted.
 - Stable GUIDs, remote accounting-content comparison and a durable device
   write-ahead log protect sequential retries and recovery after lost responses.
-  The local log and ledger choices are included in full device backups.
+  The local log and ledger choices are included in full device backups. If a
+  previously confirmed receipt or sales invoice has been deleted in Tally, a
+  successful live lookup allows it to be sent again. Receipt outstanding bills
+  must still be valid. Existing vouchers are skipped; failed lookups and
+  unresolved transfers with a lost response do not permit a blind resend.
 - Date/payment-detail corrections require an explicit **Review update**. Only
   the known linked voucher is altered by Master ID, and only if its last accepted
   accounting content still matches. Changed amounts/allocations or manual Tally
