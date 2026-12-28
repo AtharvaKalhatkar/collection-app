@@ -22,6 +22,26 @@ class OcrExtractedText {
 }
 
 class OcrBridge {
+  static Future<String?> extractFuelTextFromBase64(String base64Image) {
+    final completer = Completer<String?>();
+    try {
+      if (!js.context.hasProperty('extractFuelTextFromBase64'))
+        return Future.value(null);
+      js.context.callMethod('extractFuelTextFromBase64', [
+        base64Image,
+        (dynamic text) {
+          if (!completer.isCompleted) completer.complete(text?.toString());
+        },
+      ]);
+    } catch (_) {
+      completer.complete(null);
+    }
+    return completer.future.timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => null,
+    );
+  }
+
   static Future<OcrExtractedText?> extractTextFromBase64(String base64Image) {
     final completer = Completer<OcrExtractedText?>();
 
@@ -37,23 +57,26 @@ class OcrBridge {
           try {
             if (responseJsonStr != null) {
               final Map<String, dynamic> data =
-                  jsonDecode(responseJsonStr.toString()) as Map<String, dynamic>;
+                  jsonDecode(responseJsonStr.toString())
+                      as Map<String, dynamic>;
               final full = data['text']?.toString() ?? '';
               final header = data['headerText']?.toString() ?? '';
               final footer = data['footerText']?.toString() ?? '';
 
               if (full.isNotEmpty || header.isNotEmpty || footer.isNotEmpty) {
-                completer.complete(OcrExtractedText(
-                  fullText: full,
-                  headerText: header,
-                  footerText: footer,
-                ));
+                completer.complete(
+                  OcrExtractedText(
+                    fullText: full,
+                    headerText: header,
+                    footerText: footer,
+                  ),
+                );
                 return;
               }
             }
           } catch (_) {}
           completer.complete(null);
-        }
+        },
       ]);
     } catch (e) {
       completer.complete(null);
@@ -85,12 +108,19 @@ class OcrBridge {
           try {
             if (responseJsonStr != null) {
               final Map<String, dynamic> data =
-                  jsonDecode(responseJsonStr.toString()) as Map<String, dynamic>;
+                  jsonDecode(responseJsonStr.toString())
+                      as Map<String, dynamic>;
               final full = data['text']?.toString() ?? '';
               if (full.trim().isNotEmpty) {
                 final lines = full.split('\n');
-                final hdrCount = (lines.length * 0.35).ceil().clamp(1, lines.length);
-                final ftrSkip = (lines.length * 0.65).floor().clamp(0, lines.length);
+                final hdrCount = (lines.length * 0.35).ceil().clamp(
+                  1,
+                  lines.length,
+                );
+                final ftrSkip = (lines.length * 0.65).floor().clamp(
+                  0,
+                  lines.length,
+                );
                 completer.complete(
                   OcrExtractedText(
                     fullText: full,
@@ -106,8 +136,11 @@ class OcrBridge {
         },
         (dynamic progVal, dynamic labelVal) {
           if (onProgress == null) return;
-          final p = (progVal is num ? progVal.toDouble() : double.tryParse('$progVal') ?? 0.0)
-              .clamp(0.0, 1.0);
+          final p =
+              (progVal is num
+                      ? progVal.toDouble()
+                      : double.tryParse('$progVal') ?? 0.0)
+                  .clamp(0.0, 1.0);
           final msg = labelVal?.toString().trim() ?? 'Scanning...';
           onProgress(p, msg);
         },
@@ -122,6 +155,3 @@ class OcrBridge {
     );
   }
 }
-
-
-

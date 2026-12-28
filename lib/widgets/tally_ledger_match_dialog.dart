@@ -6,6 +6,11 @@ import '../services/tally_integration_service.dart';
 import '../services/tally_ledger_mapping_service.dart';
 import '../utils/marathi_search_helper.dart';
 
+Future<TallyRemoteLedger?> showTallyLedgerPicker(BuildContext context, {
+  required List<TallyRemoteLedger> ledgers, required String label,
+}) => showDialog<TallyRemoteLedger>(context: context,
+  builder: (_) => _TallyLedgerPicker(ledgers: ledgers, outlet: label));
+
 class TallyLedgerMatchDialog extends StatefulWidget {
   final List<SalesBillModel> bills;
   final String firm;

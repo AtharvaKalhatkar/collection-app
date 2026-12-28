@@ -100,11 +100,14 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         );
         LocationTrackingService().ensureFreshPosition();
       }
-      // Pull latest cloud stock, catalog rates/GST/schemes, orders, and billed deductions if stale (>20s).
-      provider.syncLightweightOperationalIfStale(
-        minAge: const Duration(seconds: 20),
-        notify: false,
-      );
+      // Pull latest cloud stock, catalog rates/GST/schemes, orders, and billed deductions after route slide completes.
+      runAfterRouteTransition(context, () {
+        if (!mounted) return;
+        provider.syncLightweightOperationalIfStale(
+          minAge: const Duration(seconds: 20),
+          notify: false,
+        );
+      });
     });
   }
 
@@ -924,10 +927,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               )
             : null,
       ),
-      body: IndexedStack(
+      body: SmoothTabStack(
         index: _currentBottomNavIndex,
-        children: [
-          ResponsiveContent(
+        builders: [
+          (_) => ResponsiveContent(
             maxWidth: 860,
             child: _buildRetailersTab(
               availableRoutes,
@@ -939,8 +942,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               provider,
             ),
           ),
-          _buildOrderMapTab(allRouteShops, completedShops, bookedShopIds),
-          ResponsiveContent(
+          (_) => _buildOrderMapTab(allRouteShops, completedShops, bookedShopIds),
+          (_) => ResponsiveContent(
             maxWidth: 860,
             child: _buildTransactionsTab(userDateAllOrders),
           ),

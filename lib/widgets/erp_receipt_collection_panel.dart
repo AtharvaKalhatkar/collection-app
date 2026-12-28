@@ -20,6 +20,7 @@ import 'payment_receipt_dialog.dart';
 import 'split_payment_sheet.dart';
 import 'tally_voucher_widgets.dart';
 import 'erp_accounting_panel.dart';
+import 'tally_receipt_sync_dialog.dart';
 
 /// Dedicated ERP F6 Receipt Collection workspace in Billing ERP:
 /// Select any Pending / Partial bill on the left -> record single or mixed split
@@ -125,6 +126,27 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     );
   }
 
+  Future<void> _openTallyReceipts() async {
+    final provider = context.read<CollectionProvider>();
+    final auth = context.read<AuthProvider>();
+    if (auth.currentUser?.canAccessTally != true) return;
+    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
+    // Keep original receipts: projecting to a firm would lose the paired
+    // journals and can incorrectly duplicate a cross-firm bank receipt.
+    final source = provider.collections.where((c) {
+      if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate) &&
+          !c.interFirmJournals.any((j) => _isSameDay(j.date, _receiptDate)) &&
+          !(c.chequeClearedAt != null && _isSameDay(c.chequeClearedAt!, _receiptDate))) return false;
+      if (_routeFilter != 'ALL' && c.routeId != _routeFilter) return false;
+      return search.matchesFields([c.shopName, c.billNumber, c.routeName,
+        provider.englishNameOverrideFor(c.shopName), c.referenceNumber ?? '', c.bankName ?? '']);
+    }).toList()..sort((a, b) => a.collectedAt.compareTo(b.collectedAt));
+    await TallyReceiptSyncDialog.show(context, receipts: source,
+      firm: widget.firmNotifier?.value ?? (_firmFilter == 'ALL' ? OrderCatalogService.purva : _firmFilter),
+      currentReceipt: (id) => provider.collections.where((c) => c.id == id).firstOrNull,
+      canSend: () => auth.currentUser?.canAccessTally == true && !provider.restorePaused);
+  }
+
   Future<void> _openKeyboardReceiptWizard([
     PendingBillModel? initialBill,
   ]) async {
@@ -189,6 +211,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         chequePhotoBase64: res.payment?.chequePhotoBase64,
         remarks: res.payment?.note,
         cashDenominations: res.payment?.cashDenominations,
+        cashReturnedDenominations: res.payment?.cashReturnedDenominations,
         collectorName: auth.currentUser?.plainName ?? 'Office Staff',
       );
       if (!mounted) return;
@@ -588,6 +611,13 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                         ),
                       ),
                     ),
+                    if (auth.currentUser?.canAccessTally == true)
+                      OutlinedButton.icon(
+                        key: const ValueKey('erp_send_receipts_tally'),
+                        onPressed: _saving || provider.restorePaused ? null : _openTallyReceipts,
+                        icon: const Icon(Icons.sync_alt, size: 16),
+                        label: const Text('Send Receipts to Tally'),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -945,7 +975,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                     itemBuilder: (_, idx) {
                       final c = receipts[idx];
                       final notesSummary = c.paymentMode == PaymentMode.cash
-                          ? formatCashDenominationsSummary(c.cashDenominations)
+                          ? formatCashDenominationsSummary(
+                              c.cashDenominations,
+                              returnedDenominations:
+                                  c.cashReturnedDenominations,
+                            )
                           : '';
                       return InkWell(
                         onTap: () {
@@ -1161,6 +1195,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                             chequeDate: res.chequeDate,
                             chequePhotoBase64: res.chequePhotoBase64,
                             cashDenominations: res.cashDenominations,
+                            cashReturnedDenominations:
+                                res.cashReturnedDenominations,
                             remarks: res.note,
                             collectorName:
                                 auth.currentUser?.plainName ?? 'Office Staff',
@@ -1213,6 +1249,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                         final notesSummary = c.paymentMode == PaymentMode.cash
                             ? formatCashDenominationsSummary(
                                 c.cashDenominations,
+                                returnedDenominations:
+                                    c.cashReturnedDenominations,
                               )
                             : '';
                         return InkWell(

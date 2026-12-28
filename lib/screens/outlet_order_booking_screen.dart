@@ -280,10 +280,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       LocationTrackingService().ensureFreshPosition();
-      context.read<CollectionProvider>().syncLightweightOperationalIfStale(
-        minAge: const Duration(seconds: 20),
-        notify: false,
-      );
+      runAfterRouteTransition(context, () {
+        if (!mounted) return;
+        context.read<CollectionProvider>().syncLightweightOperationalIfStale(
+          minAge: const Duration(seconds: 20),
+          notify: false,
+        );
+      });
       final user = context.read<AuthProvider>().currentUser;
       if (user != null && !user.isSuperAdmin && !user.isOffice) {
         LocationTrackingService().recordCustomEvent(

@@ -1,0 +1,835 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/services/receipt_accounting_service.dart';
+import 'package:daily_collection_app/services/tally_receipt_sync_service.dart';
+import 'package:daily_collection_app/widgets/tally_receipt_sync_dialog.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
+
+const purva = 'Purva Enterprises',
+    manas = 'Manas Sales',
+    company = 'Purva Books';
+final day = DateTime(2026, 12, 28);
+CollectionModel receipt(
+  String id, {
+  String shop = 'V Mart',
+  String firm = purva,
+  PaymentMode mode = PaymentMode.upi,
+  double amount = 2000,
+  List<BillPaymentAllocation> allocations = const [],
+  List<InterFirmJournal> journals = const [],
+  bool cashCombined = false,
+  bool accounting = false,
+  double advance = 0,
+  double discount = 0,
+  DateTime? date,
+  String status = 'received',
+  DateTime? cleared,
+}) => CollectionModel(
+  id: id,
+  businessName: firm,
+  shopId: shop,
+  shopName: shop,
+  routeId: 'route',
+  routeName: 'Chakan',
+  billNumber: 'P1',
+  billAmount: 5000,
+  collectedAmount: amount,
+  paymentMode: mode,
+  collectedAt: date ?? day,
+  billDate: day,
+  bankName: 'Union Bank',
+  referenceNumber: 'UTR-12345',
+  chequeNumber: '456789',
+  billAllocations: allocations,
+  interFirmJournals: journals,
+  isConsolidatedCash: cashCombined,
+  isAccountingReceipt: accounting,
+  advanceCredited: advance,
+  discountAmount: discount,
+  receiptStatus: status,
+  chequeClearedAt: cleared,
+);
+
+BillPaymentAllocation allocation(
+  String bill,
+  String firm,
+  double amount, {
+  String? journal,
+  double discount = 0,
+  BillingType type = BillingType.withGst,
+}) => BillPaymentAllocation(
+  pendingBillId: bill,
+  billNumber: bill,
+  businessName: firm,
+  billAmount: 5000,
+  amount: amount,
+  balanceRemaining: 5000 - amount - discount,
+  billDate: day,
+  discountAmount: discount,
+  billingType: type,
+  journalId: journal,
+);
+
+Map<String, String> choices(List<TallyReceiptDraft> drafts) => {
+  for (final d in drafts)
+    for (final e in d.voucher.entries)
+      d.ledgerKey(e): d.partyType(e) != null ? '${e.ledger} TALLY' : e.ledger,
+};
+String field(XmlElement e, String name) => e.getElement(name)?.innerText ?? '';
+
+class FakeReceiptTally {
+  final writes = <String>[];
+  final remote = <String, Map<String, XmlElement>>{};
+  final opening = <String, Map<String, int>>{
+    'V Mart TALLY': {
+      'P1': 500000,
+      'P2': 500000,
+      'M1': 500000,
+      'TALLY-OTHER': 500000,
+    },
+    'V Mart [Without GST] TALLY': {'P2': 500000},
+    'Other shop TALLY': {'P1': 500000},
+  };
+  final masters = <String>{
+    'V Mart TALLY',
+    'V Mart [Without GST] TALLY',
+    'Other shop TALLY',
+    'Cash',
+    'Union Bank',
+    'Discount Allowed',
+    'Cheques Awaiting Clearance',
+    ReceiptAccountingService.interFirmLedger(purva),
+    ReceiptAccountingService.interFirmLedger(manas),
+  };
+  final rejection = <String, String>{};
+  bool loseResponse = false,
+      hideVouchers = false,
+      malformedBills = false,
+      badResponse = false;
+  int nextId = 1;
+  String? _find(XmlDocument doc, String tag) =>
+      doc.findAllElements(tag).firstOrNull?.innerText;
+  Future<String> call(String body, bool readOnly) async {
+    final doc = XmlDocument.parse(body);
+    if (readOnly &&
+        doc.findAllElements('TYPE').any((e) => e.innerText == 'Company')) {
+      return '<ENVELOPE><COLLECTION><COMPANY NAME="$company"/><COMPANY NAME="Manas Books"/></COLLECTION></ENVELOPE>';
+    }
+    final target = _find(doc, 'SVCURRENTCOMPANY')!;
+    if (readOnly) {
+      final type = doc
+          .findAllElements('COLLECTION')
+          .single
+          .getElement('TYPE')!
+          .innerText;
+      if (type == 'Ledger')
+        return '<ENVELOPE><COLLECTION>${masters.map((n) => '<LEDGER NAME="$n"><PARENT>Sundry Debtors</PARENT></LEDGER>').join()}</COLLECTION></ENVELOPE>';
+      if (type == 'Voucher')
+        return '<ENVELOPE><COLLECTION>${hideVouchers ? '' : (remote[target]?.values ?? <XmlElement>[]).map((v) => v.toXmlString()).join()}</COLLECTION></ENVELOPE>';
+      expect(type, 'Bills');
+      if (malformedBills) return '<RESPONSE>Unavailable</RESPONSE>';
+      final party = _find(doc, 'PurvaReceiptLedger')!;
+      final balances = Map<String, int>.from(opening[party] ?? {});
+      for (final v in remote[target]?.values ?? <XmlElement>[]) {
+        for (final e
+            in v
+                .findElements('ALLLEDGERENTRIES.LIST')
+                .where((e) => field(e, 'LEDGERNAME') == party)) {
+          for (final r
+              in e
+                  .findElements('BILLALLOCATIONS.LIST')
+                  .where((r) => field(r, 'BILLTYPE') == 'Agst Ref')) {
+            final n = field(r, 'NAME');
+            balances[n] =
+                (balances[n] ?? 0) -
+                (double.parse(field(r, 'AMOUNT')) * 100).round();
+          }
+        }
+      }
+      return '<ENVELOPE><COLLECTION>${balances.entries.where((e) => e.value != 0).map((e) => '<BILL NAME="${e.key}"><NAME>${e.key}</NAME><CLOSINGBALANCE>${(-e.value / 100).toStringAsFixed(2)}</CLOSINGBALANCE></BILL>').join()}</COLLECTION></ENVELOPE>';
+    }
+    writes.add(body);
+    final v = doc.findAllElements('VOUCHER').single.copy();
+    final number = field(v, 'VOUCHERNUMBER');
+    if (rejection[number] != null) return rejection[number]!;
+    final id = field(v, 'GUID');
+    final wasUpdate = v.getAttribute('ACTION') == 'Alter';
+    if (wasUpdate)
+      expect(
+        v.getAttribute('TAGVALUE'),
+        field(remote[target]![id]!, 'MASTERID'),
+      );
+    if (wasUpdate)
+      expect(v.getAttribute('DATE'), field(remote[target]![id]!, 'DATE'));
+    v.children.add(
+      XmlElement(XmlName('MASTERID'), [], [XmlText('${nextId++}')]),
+    );
+    remote.putIfAbsent(target, () => {})[id] = v;
+    if (loseResponse) throw TimeoutException('Network response lost');
+    if (badResponse) return '<RESPONSE><IGNORED>1</IGNORED></RESPONSE>';
+    return '<RESPONSE><CREATED>${wasUpdate ? 0 : 1}</CREATED><ALTERED>${wasUpdate ? 1 : 0}</ALTERED><ERRORS>0</ERRORS><IGNORED>0</IGNORED></RESPONSE>';
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  Future<List<TallyReceiptOutcome>> send(
+    FakeReceiptTally fake,
+    List<TallyReceiptDraft> ds, {
+    Map<String, String>? map,
+    String firm = purva,
+    String target = company,
+    Map<String, String> refs = const {},
+    Set<String> update = const {},
+  }) => TallyReceiptSyncService(transport: fake.call).send(
+    drafts: ds,
+    firm: firm,
+    company: target,
+    choices: map ?? choices(ds),
+    billChoices: refs,
+    updateIds: update,
+  );
+
+  test(
+    'UPI receipt uses actual ledger, bank, exact bill and retains payment metadata',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('upi'));
+      final result = await send(fake, ds);
+      expect(result.single.status, 'sent');
+      final v = fake.remote[company]!.values.single;
+      final entries = v.findElements('ALLLEDGERENTRIES.LIST').toList();
+      expect(field(entries[0], 'LEDGERNAME'), 'Union Bank');
+      expect(field(entries[0], 'AMOUNT'), '-2000.00');
+      expect(field(entries[1], 'LEDGERNAME'), 'V Mart TALLY');
+      expect(field(entries[1], 'AMOUNT'), '2000.00');
+      expect(v.findAllElements('BILLTYPE').single.innerText, 'Agst Ref');
+      expect(v.findAllElements('NAME').single.innerText, 'P1');
+      expect(
+        v.findAllElements('INSTRUMENTNUMBER').single.innerText,
+        'UTR-12345',
+      );
+      expect(field(v, 'NARRATION'), contains('UPI'));
+      final remaining = await TallyReceiptSyncService(
+        transport: fake.call,
+      ).bills(company, 'V Mart TALLY');
+      expect(
+        remaining.singleWhere((b) => b.name == 'P1').availablePaise,
+        300000,
+      );
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'multiple bills, discount and advance remain balanced with separate references',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'multi',
+          amount: 3100,
+          advance: 100,
+          allocations: [
+            allocation('P1', purva, 2000, discount: 50),
+            allocation('P2', purva, 1000),
+          ],
+        ),
+      );
+      expect((await send(fake, ds)).single.status, 'sent');
+      final v = fake.remote[company]!.values.single;
+      expect(v.findAllElements('BILLTYPE').map((e) => e.innerText), [
+        'Agst Ref',
+        'Agst Ref',
+        'On Account',
+      ]);
+      expect(
+        v.findAllElements('LEDGERNAME').map((e) => e.innerText),
+        contains('Discount Allowed'),
+      );
+      expect(
+        v
+            .findElements('ALLLEDGERENTRIES.LIST')
+            .fold<double>(
+              0,
+              (sum, e) => sum + double.parse(field(e, 'AMOUNT')),
+            ),
+        0,
+      );
+    },
+  );
+
+  test(
+    'consolidated cash produces one cash portion in each company and no bank/JV',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'cash',
+          mode: PaymentMode.cash,
+          amount: 6000,
+          cashCombined: true,
+          allocations: [
+            allocation('P1', purva, 2000),
+            allocation('M1', manas, 4000),
+          ],
+        ),
+      );
+      expect(ds.length, 2);
+      expect(ds.map((d) => d.id).toSet().length, 2);
+      for (final f in [purva, manas]) {
+        final part = ds.where((d) => d.voucher.firm == f).toList();
+        final target = f == purva ? company : 'Manas Books';
+        expect(
+          (await send(fake, part, firm: f, target: target)).single.status,
+          'sent',
+        );
+        final v = fake.remote[target]!.values.single;
+        expect(field(v, 'VOUCHERTYPENAME'), 'Receipt');
+        expect(
+          field(v.findElements('ALLLEDGERENTRIES.LIST').first, 'LEDGERNAME'),
+          'Cash',
+        );
+      }
+      expect(fake.writes.join(), isNot(contains('BANKALLOCATIONS')));
+    },
+  );
+
+  test(
+    'cross-firm receipt sends bank only to receiver and linked balanced journals to both',
+    () async {
+      final fake = FakeReceiptTally();
+      final journal = InterFirmJournal(
+        id: 'j',
+        number: 'JV1',
+        targetFirm: manas,
+        date: day,
+        amount: 4000,
+        narration: 'For Manas bill',
+        createdBy: 'Akash',
+      );
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'cross',
+          amount: 6000,
+          accounting: true,
+          journals: [journal],
+          allocations: [
+            allocation('P1', purva, 2000),
+            allocation('M1', manas, 4000, journal: 'j'),
+          ],
+        ),
+      );
+      expect(ds.length, 3);
+      for (final f in [purva, manas]) {
+        final results = await send(
+          fake,
+          ds.where((d) => d.voucher.firm == f).toList(),
+          firm: f,
+          target: f == purva ? company : 'Manas Books',
+        );
+        expect(results.every((r) => r.status == 'sent'), isTrue);
+      }
+      expect(
+        fake.remote['Manas Books']!.values.single.toXmlString(),
+        isNot(contains('Union Bank')),
+      );
+      expect(
+        fake.remote[company]!.values
+            .where((v) => field(v, 'VOUCHERTYPENAME') == 'Receipt')
+            .length,
+        1,
+      );
+    },
+  );
+
+  test(
+    'a failing source receipt blocks its dependent journal with an actionable reason',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'blocked',
+          amount: 2000,
+          accounting: true,
+          journals: [
+            InterFirmJournal(
+              id: 'j',
+              number: 'JV1',
+              targetFirm: manas,
+              date: day,
+              amount: 2000,
+              narration: '',
+              createdBy: 'A',
+            ),
+          ],
+          allocations: [allocation('M1', manas, 2000, journal: 'j')],
+        ),
+      );
+      fake.rejection['RC-blocked'] =
+          '<RESPONSE><LINEERROR>Bank ledger is not available</LINEERROR></RESPONSE>';
+      final result = await send(
+        fake,
+        ds.where((d) => d.voucher.firm == purva).toList(),
+      );
+      expect(result.map((r) => r.status), ['failed', 'blocked']);
+      expect(result.first.detail, contains('Bank ledger is not available'));
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'missing party/bank and bill references are explicit; corrected bill mapping persists',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('missing'));
+      var map = choices(ds)..remove('account:Union Bank');
+      var result = await send(fake, ds, map: map);
+      expect(result.single.status, 'unmatched');
+      expect(result.single.detail, contains('Union Bank'));
+      fake.opening['V Mart TALLY']!.remove('P1');
+      result = await send(fake, ds);
+      expect(result.single.status, 'bill_missing');
+      expect(result.single.detail, contains('P1'));
+      expect(fake.writes, isEmpty);
+      final refs = {
+        TallyReceiptDraft.billKey('V Mart TALLY', 'P1'): 'TALLY-OTHER',
+      };
+      expect((await send(fake, ds, refs: refs)).single.status, 'sent');
+      expect(
+        fake.remote[company]!.values.single
+            .findAllElements('NAME')
+            .single
+            .innerText,
+        'TALLY-OTHER',
+      );
+      expect(
+        await TallyReceiptSyncService().billMappings(purva, company),
+        refs,
+      );
+    },
+  );
+
+  test(
+    'With/Without GST reuse saved sales aliases without merging firms or categories',
+    () async {
+      final c = receipt(
+        'gst',
+        allocations: [
+          allocation('P1', purva, 1000),
+          allocation('P2', purva, 1000, type: BillingType.withoutGst),
+        ],
+      );
+      final ds = TallyReceiptSyncService.drafts(c);
+      final service = TallyReceiptSyncService();
+      await service.ledgers.saveMappings(purva, company, {
+        jsonEncode(['V Mart', 'withGst']): 'GST PARTY',
+        jsonEncode(['V Mart', 'withoutGst']): 'RETAIL PARTY',
+      });
+      final map = await service.mappings(purva, company);
+      final partyEntries = ds.single.voucher.entries
+          .where((e) => ds.single.partyType(e) != null)
+          .toList();
+      expect(partyEntries.map((e) => map[ds.single.ledgerKey(e)]), [
+        'GST PARTY',
+        'RETAIL PARTY',
+      ]);
+      expect(await service.mappings(manas, company), isEmpty);
+      expect(await service.mappings(purva, 'Other Company'), isEmpty);
+    },
+  );
+
+  test(
+    'overpayment, settled bill, malformed response and wrong company never write',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('over', amount: 6000));
+      expect((await send(fake, ds)).single.detail, contains('exceeds'));
+      fake.opening['V Mart TALLY']!['P1'] = 0;
+      expect((await send(fake, ds)).single.status, 'bill_missing');
+      fake.malformedBills = true;
+      expect((await send(fake, ds)).single.status, 'verification_failed');
+      await expectLater(
+        send(fake, ds, target: 'Wrong company'),
+        throwsStateError,
+      );
+      await expectLater(send(fake, ds, firm: manas), throwsStateError);
+      await expectLater(send(fake, [ds.single, ds.single]), throwsStateError);
+      expect(fake.writes, isEmpty);
+    },
+  );
+
+  test(
+    'multiple receipts for one bill refresh its remaining balance before each write',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = [
+        for (final id in ['first', 'second'])
+          ...TallyReceiptSyncService.drafts(receipt(id, amount: 3000)),
+      ];
+      expect((await send(fake, ds)).map((r) => r.status), ['sent', 'review']);
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'exact Tally rejection is retained, successful receipts skipped on corrected retry',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = [
+        for (final id in ['a', 'b'])
+          ...TallyReceiptSyncService.drafts(receipt(id, amount: 1000)),
+      ];
+      fake.rejection['RC-b'] =
+          '<RESPONSE><CREATED>0</CREATED><ERRORS>1</ERRORS><LINEERROR>Voucher date is outside the financial year</LINEERROR></RESPONSE>';
+      final result = await send(fake, ds);
+      expect(result.map((r) => r.status), ['sent', 'failed']);
+      expect(result.last.detail, 'Voucher date is outside the financial year');
+      fake.rejection.clear();
+      expect((await send(fake, ds)).map((r) => r.status), ['existing', 'sent']);
+      expect(fake.writes.length, 3);
+    },
+  );
+
+  test(
+    'lost response stops batch; retry reconciles remotely, even after local storage clear',
+    () async {
+      final fake = FakeReceiptTally()..loseResponse = true;
+      final ds = [
+        for (final id in ['a', 'b'])
+          ...TallyReceiptSyncService.drafts(receipt(id, amount: 1000)),
+      ];
+      expect((await send(fake, ds)).single.status, 'uncertain');
+      expect(fake.writes.length, 1);
+      fake.loseResponse = false;
+      SharedPreferences.setMockInitialValues({});
+      expect((await send(fake, ds)).map((r) => r.status), ['existing', 'sent']);
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'uncertain or sent transfer missing remotely is blocked, not blindly resent',
+    () async {
+      final fake = FakeReceiptTally()..loseResponse = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('lost'));
+      await send(fake, ds);
+      fake.hideVouchers = true;
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'date correction requires explicit update and alters the existing master ID',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('edit'));
+      await send(fake, ds);
+      final changed = TallyReceiptSyncService.drafts(
+        receipt('edit', date: DateTime(2026, 12, 27)),
+      );
+      expect(changed.single.id, ds.single.id);
+      expect((await send(fake, changed)).single.status, 'changed');
+      expect(fake.writes.length, 1);
+      expect(
+        (await send(fake, changed, update: {changed.single.id})).single.status,
+        'updated',
+      );
+      expect(fake.remote[company]!.length, 1);
+      expect(field(fake.remote[company]!.values.single, 'DATE'), '20261227');
+    },
+  );
+
+  test(
+    'manual Tally edits or changed ERP amounts block automatic overwrite',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('edit'));
+      await send(fake, ds);
+      final changed = TallyReceiptSyncService.drafts(
+        receipt('edit', amount: 2500),
+      );
+      expect(
+        (await send(fake, changed, update: {changed.single.id})).single.status,
+        'review',
+      );
+      final remote = fake.remote[company]!.values.single;
+      remote.getElement('NARRATION')!.innerText = 'Manually changed in Tally';
+      expect(
+        (await send(fake, ds, update: {ds.single.id})).single.status,
+        'review',
+      );
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'legacy receipt voucher number without stable GUID blocks a duplicate',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt('legacy-receipt-long-id'),
+      );
+      fake.remote[company] = {
+        'manual': XmlDocument.parse(
+          '<VOUCHER><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME><VOUCHERNUMBER>legacy-receipt-l</VOUCHERNUMBER></VOUCHER>',
+        ).rootElement,
+      };
+      fake.remote[company]!['manual']!.getElement('VOUCHERNUMBER')!.innerText =
+          ds.single.receipt.id.substring(0, 16);
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes, isEmpty);
+    },
+  );
+
+  test(
+    'awaiting cheque uses clearing ledger; cleared cheque adds one contra and bounced is excluded',
+    () async {
+      final pending = TallyReceiptSyncService.drafts(
+        receipt(
+          'cheque',
+          mode: PaymentMode.cheque,
+          status: 'awaiting_clearance',
+        ),
+      );
+      expect(
+        pending.single.voucher.entries.first.ledger,
+        'Cheques Awaiting Clearance',
+      );
+      final cleared = TallyReceiptSyncService.drafts(
+        receipt(
+          'cheque',
+          mode: PaymentMode.cheque,
+          status: 'cleared',
+          cleared: day,
+        ),
+      );
+      expect(cleared.map((d) => d.voucher.type), ['Receipt', 'Contra']);
+      expect(
+        TallyReceiptSyncService.drafts(receipt('cheque', status: 'bounced')),
+        isEmpty,
+      );
+      expect(
+        () => TallyReceiptSyncService.drafts(
+          receipt(
+            'oldmixed',
+            amount: 2000,
+            allocations: [allocation('M1', manas, 2000)],
+          ),
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'authorization/source recheck stops a stale receipt before any write',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('changed-while-open'));
+      await expectLater(
+        TallyReceiptSyncService(transport: fake.call).send(
+          drafts: ds,
+          firm: purva,
+          company: company,
+          choices: choices(ds),
+          validateBeforeWrite: (_) =>
+              throw StateError('Receipt was edited during review'),
+        ),
+        throwsStateError,
+      );
+      expect(fake.writes, isEmpty);
+    },
+  );
+
+  test(
+    'ambiguous import response is unknown, and retry checks remote acceptance',
+    () async {
+      final fake = FakeReceiptTally()..badResponse = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('ignored'));
+      expect((await send(fake, ds)).single.status, 'uncertain');
+      fake.badResponse = false;
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'a rejected date correction can be retried without losing its last accepted signature',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('retry-edit'));
+      await send(fake, ds);
+      final changed = TallyReceiptSyncService.drafts(
+        receipt('retry-edit', date: DateTime(2026, 12, 27)),
+      );
+      fake.rejection['RC-retry-edit'] =
+          '<RESPONSE><LINEERROR>Voucher is locked</LINEERROR></RESPONSE>';
+      expect(
+        (await send(fake, changed, update: {changed.single.id})).single.status,
+        'failed',
+      );
+      fake.rejection.clear();
+      expect(
+        (await send(fake, changed, update: {changed.single.id})).single.status,
+        'updated',
+      );
+      expect(fake.remote[company]!.length, 1);
+    },
+  );
+
+  for (final mode in PaymentMode.values) {
+    test(
+      '${mode.name} and XML-special ledger/reference names survive export',
+      () {
+        final ds = TallyReceiptSyncService.drafts(
+          receipt('mode-${mode.name}', mode: mode),
+        );
+        final map = choices(ds).map((k, v) => MapEntry(k, '$v & Sons'));
+        final body = TallyReceiptSyncService.xmlFor(
+          ds.single,
+          'Purva & Co',
+          map,
+          {
+            TallyReceiptDraft.billKey('V Mart TALLY & Sons', 'P1'):
+                'Bill <01> & A',
+          },
+        );
+        final doc = XmlDocument.parse(body);
+        expect(
+          doc.findAllElements('SVCURRENTCOMPANY').single.innerText,
+          'Purva & Co',
+        );
+        expect(doc.findAllElements('NAME').single.innerText, 'Bill <01> & A');
+        expect(
+          doc.findAllElements('NARRATION').single.innerText,
+          contains(mode.displayName),
+        );
+        if (mode == PaymentMode.cheque)
+          expect(
+            doc.findAllElements('INSTRUMENTNUMBER').single.innerText,
+            '456789',
+          );
+      },
+    );
+  }
+
+  test(
+    'cancelled Tally voucher cannot be reported as a paid receipt',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('cancelled-in-tally'));
+      await send(fake, ds);
+      fake.remote[company]!.values.single.children.add(
+        XmlElement(XmlName('ISCANCELLED'), [], [XmlText('Yes')]),
+      );
+      final result = await send(fake, ds);
+      expect(result.single.status, 'review');
+      expect(result.single.detail, contains('cancelled or optional'));
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'cheque export preserves instrument date distinct from receipt/clearance date',
+    () {
+      final c = receipt(
+        'dated-cheque',
+        mode: PaymentMode.cheque,
+        status: 'cleared',
+        cleared: DateTime(2026, 12, 30),
+      ).copyWith(remarks: 'Cheque Date: 27 Dec 2026');
+      final ds = TallyReceiptSyncService.drafts(c);
+      final clearance = ds.last;
+      final xml = XmlDocument.parse(
+        TallyReceiptSyncService.xmlFor(clearance, company, choices(ds), {}),
+      );
+      expect(
+        xml.findAllElements('INSTRUMENTDATE').single.innerText,
+        '20261227',
+      );
+      expect(
+        xml.findAllElements('VOUCHER').single.getElement('DATE')!.innerText,
+        '20261230',
+      );
+      expect(
+        xml.findAllElements('INSTRUMENTNUMBER').single.innerText,
+        '456789',
+      );
+    },
+  );
+
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('receipt review and clear error results fit width $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fake = FakeReceiptTally();
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final c = receipt('ui');
+      await service.saveMappings(
+        purva,
+        company,
+        choices(TallyReceiptSyncService.drafts(c)),
+        {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TallyReceiptSyncDialog(
+            receipts: [c],
+            initialFirm: purva,
+            service: service,
+            autoConnect: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_connect')));
+      // The progress indicator remains active beneath the company picker.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(SimpleDialogOption, company));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('receipt_select_ui')),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('receipt_select_ui')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_verify')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('receipt_tally_send')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      fake.rejection['RC-ui'] =
+          '<RESPONSE><LINEERROR>Bank allocation date is invalid</LINEERROR></RESPONSE>';
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_send')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Bank allocation date is invalid'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Tally rejected'), findsOneWidget);
+      expect(find.text('Bank allocation date is invalid'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

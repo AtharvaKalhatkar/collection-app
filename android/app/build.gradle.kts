@@ -38,6 +38,14 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // Physical phones use ARM ABIs; strip x86/x86_64 native libs in release
+        // builds (e.g. plugin JNI/DataStore .so) so APK size stays well below 100 MB.
+        variant.packaging.jniLibs.excludes.addAll("**/x86_64/**", "**/x86/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
@@ -46,4 +54,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Bundled model: fuel amounts can be read offline on the first use.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

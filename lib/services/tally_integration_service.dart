@@ -1103,11 +1103,9 @@ class TallyIntegrationService {
       // names); tax is posted separately to CGST + SGST ledgers (above),
       // so item amounts must allocate to 'SALES' / 'PURCHASE'.
       final itemLedger = xmlEscape(isSales ? 'SALES' : 'PURCHASE');
-      final stockName = xmlEscape(
-        item.isSchemeFree
-            ? item.tallyBillDisplayNameWithBatch
-            : item.tallyBillDisplayName,
-      );
+      // Free quantities use the same stock master; "(FREE)" is a bill label,
+      // not part of the product's name in Tally.
+      final stockName = xmlEscape(item.tallyBillDisplayName);
       final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
       final taxableStr = signedAcctAmount(item.taxableAmount);
 

@@ -1229,5 +1229,102 @@ void main() {
       expect(providerB.allShops.length, equals(1));
       expect(db.products[product.id]?.stock, equals(50));
     });
+
+    test(
+        'Cloud sync preserves real UUID outlets named ATA Kirana / Om Traders and keeps distinct same-name stores with different address or phone',
+        () async {
+      final db = InMemoryCloudDatabase();
+      final route = RouteModel(id: 'r1', name: 'Chakan');
+      db.routes[route.id] = route;
+
+      // Real UUID outlets that were previously wrongly classified by dummyNames
+      db.shops['8af5a7b7-5181-4d35-a2f9-5980ebee738d'] = ShopModel(
+        id: '8af5a7b7-5181-4d35-a2f9-5980ebee738d',
+        name: 'ATA Kirana',
+        address: 'Chakan',
+        mobileNumber: '9822000001',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      db.shops['uuid-om-traders'] = ShopModel(
+        id: 'uuid-om-traders',
+        name: 'Om Traders',
+        address: 'Market Yard',
+        mobileNumber: '9822000002',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      // Distinct branches sharing the same name & routeId but different address & mobile
+      db.shops['uuid-chaudhari-1'] = ShopModel(
+        id: 'uuid-chaudhari-1',
+        name: 'NEW CHAUDHARI TRADERS',
+        address: 'Waghjainagar',
+        mobileNumber: '7023563311',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      db.shops['uuid-chaudhari-2'] = ShopModel(
+        id: 'uuid-chaudhari-2',
+        name: 'NEW CHAUDHARI TRADERS',
+        address: 'Kharabwadi',
+        mobileNumber: '7028781705',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      // True duplicate (same name, routeId, address, mobile) -> deduplicated to 1
+      db.shops['uuid-ambe-1'] = ShopModel(
+        id: 'uuid-ambe-1',
+        name: 'Mam Ambe Traders',
+        address: 'Kadus',
+        mobileNumber: '8248763286',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      db.shops['uuid-ambe-2'] = ShopModel(
+        id: 'uuid-ambe-2',
+        name: 'Mam Ambe Traders',
+        address: ' Kadus ',
+        mobileNumber: '+91 82487 63286',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      // Legacy sample seed ID must still be purged from cloud
+      db.shops['shop-legacy-seed'] = ShopModel(
+        id: 'shop-legacy-seed',
+        name: 'Legacy Sample',
+        address: '',
+        mobileNumber: '',
+        routeId: route.id,
+        routeName: route.name,
+      );
+
+      SharedPreferences.setMockInitialValues({});
+      final provider = CollectionProvider(
+        supabase: FakeSupabaseService(db, online: true),
+        autoInitialize: false,
+      );
+      await provider.initialize();
+      await provider.syncAllWithCloud(
+        notify: false,
+        syncShopsAndRoutes: true,
+      );
+
+      expect(
+        db.shops.containsKey('8af5a7b7-5181-4d35-a2f9-5980ebee738d'),
+        isTrue,
+      );
+      expect(db.shops.containsKey('uuid-om-traders'), isTrue);
+      expect(db.shops.containsKey('shop-legacy-seed'), isFalse);
+
+      final ids = provider.allShops.map((s) => s.id).toSet();
+      expect(ids, contains('8af5a7b7-5181-4d35-a2f9-5980ebee738d'));
+      expect(ids, contains('uuid-om-traders'));
+      expect(ids, containsAll(['uuid-chaudhari-1', 'uuid-chaudhari-2']));
+      expect(
+        provider.allShops.where((s) => s.name == 'Mam Ambe Traders').length,
+        equals(1),
+      );
+      expect(provider.allShops.length, equals(5));
+    });
   });
 }

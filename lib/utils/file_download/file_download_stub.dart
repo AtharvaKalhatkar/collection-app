@@ -8,6 +8,16 @@ Future<void> downloadFileImpl({
   required String mimeType,
 }) async {
   final data = Uint8List.fromList(bytes);
+  if (mimeType == 'application/zip' || mimeType == 'application/json') {
+    final saved = await FilePicker.saveFile(
+      fileName: fileName,
+      bytes: data,
+      mimeType: mimeType,
+      dialogTitle: 'Save $fileName',
+    );
+    if (saved == null) throw StateError('Backup file was not saved.');
+    return;
+  }
   final isDesktop =
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.windows ||

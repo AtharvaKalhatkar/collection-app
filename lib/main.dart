@@ -28,7 +28,11 @@ void main() async {
     ),
   );
 
-  await ErpDisplayScaleService().init();
+  try {
+    await ErpDisplayScaleService().init().timeout(const Duration(seconds: 2));
+  } catch (e) {
+    debugPrint('Display preference startup notice: $e');
+  }
   try {
     await SupabaseService().init().timeout(const Duration(seconds: 4));
   } catch (e) {
@@ -130,11 +134,16 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
                         : windowMediaQuery.size.height;
                     if (logicalW <= 0 || logicalH <= 0) {
                       return MediaQuery(
-                        data: windowMediaQuery.copyWith(textScaler: clampedScaler),
+                        data: windowMediaQuery.copyWith(
+                          textScaler: clampedScaler,
+                        ),
                         child: screen,
                       );
                     }
-                    final scaledSize = Size(logicalW / uiScale, logicalH / uiScale);
+                    final scaledSize = Size(
+                      logicalW / uiScale,
+                      logicalH / uiScale,
+                    );
                     return SizedBox(
                       width: logicalW,
                       height: logicalH,
@@ -151,7 +160,8 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
                             data: windowMediaQuery.copyWith(
                               size: scaledSize,
                               padding: windowMediaQuery.padding / uiScale,
-                              viewPadding: windowMediaQuery.viewPadding / uiScale,
+                              viewPadding:
+                                  windowMediaQuery.viewPadding / uiScale,
                               viewInsets: windowMediaQuery.viewInsets / uiScale,
                               textScaler: clampedScaler,
                             ),
@@ -177,8 +187,7 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
               );
             }
             if (auth.isAuthenticated) {
-              final canUseErp =
-                  auth.currentUser?.canAccessBillingErp ?? false;
+              final canUseErp = auth.currentUser?.canAccessBillingErp ?? false;
               if (isWindowsErpHost) {
                 if (canUseErp) {
                   return const OfficeBillingHubScreen(isEmbedded: true);

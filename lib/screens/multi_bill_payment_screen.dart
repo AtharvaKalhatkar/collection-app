@@ -45,6 +45,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
   final _allocations = <String, TextEditingController>{};
   final _billDiscounts = <String, TextEditingController>{};
   late final Map<int, TextEditingController> _cashCounts;
+  late final Map<int, TextEditingController> _cashReturnCounts;
   final _receiptId = const Uuid().v4();
   String _firm = 'All';
   String? _routeId;
@@ -66,6 +67,9 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
   void initState() {
     super.initState();
     _cashCounts = {
+      for (final d in kCashDenominations) d: TextEditingController(),
+    };
+    _cashReturnCounts = {
       for (final d in kCashDenominations) d: TextEditingController(),
     };
     _firm = widget.initialBusiness ?? _firm;
@@ -95,11 +99,21 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
       ..._allocations.values,
       ..._billDiscounts.values,
       ..._cashCounts.values,
+      ..._cashReturnCounts.values,
       _excessDummyDisCtrl,
     ]) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  void _clearCashCounts() {
+    for (final c in _cashCounts.values) {
+      c.clear();
+    }
+    for (final c in _cashReturnCounts.values) {
+      c.clear();
+    }
   }
 
   double _value(TextEditingController c) => double.tryParse(c.text.trim()) ?? 0;
@@ -132,9 +146,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
     _bank.clear();
     _reference.clear();
     _amount.clear();
-    for (final c in _cashCounts.values) {
-      c.clear();
-    }
+    _clearCashCounts();
     _error = null;
   }
 
@@ -175,9 +187,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
 
   void _updateTotal() {
     _amount.text = _allocated.toStringAsFixed(2);
-    for (final c in _cashCounts.values) {
-      c.clear();
-    }
+    _clearCashCounts();
     _error = null;
   }
 
@@ -430,6 +440,9 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
             cashDenominations: _mode == PaymentMode.cash
                 ? extractCashDenominationCounts(_cashCounts)
                 : null,
+            cashReturnedDenominations: _mode == PaymentMode.cash
+                ? extractCashDenominationCounts(_cashReturnCounts)
+                : null,
           );
       if (!mounted) return;
       setState(() {
@@ -660,9 +673,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                       ),
                       validator: _moneyError,
                       onChanged: (_) {
-                        for (final c in _cashCounts.values) {
-                          c.clear();
-                        }
+                        _clearCashCounts();
                         _autoAllocate(bills);
                       },
                     ),
@@ -1029,11 +1040,17 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                         children: [
                           CashCounterCard(
                             controllers: _cashCounts,
+                            returnedControllers: _cashReturnCounts,
                             cashAmount: _value(_amount),
+                            targetBillAmount: _allocated > 0 ? _allocated : null,
                             onChanged: () {
-                              _amount.text = sumCashDenominations(
+                              final net = netCashDenominationsTotal(
                                 extractCashDenominationCounts(_cashCounts),
-                              ).toStringAsFixed(2);
+                                extractCashDenominationCounts(_cashReturnCounts),
+                              );
+                              _amount.text = (net > 0 ? net : 0).toStringAsFixed(
+                                2,
+                              );
                               _autoAllocate(bills);
                             },
                           ),

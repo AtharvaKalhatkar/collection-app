@@ -1017,7 +1017,7 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                                 '${c.bankName != null && c.bankName!.trim().isNotEmpty ? ' • ${c.bankName!.trim()}' : ''}'
                                                 '${c.chequeNumber != null && c.chequeNumber!.trim().isNotEmpty ? ' • Chq #${c.chequeNumber!.trim()}' : ''}'
                                                 '${c.referenceNumber != null && c.referenceNumber!.isNotEmpty ? ' • Ref: ${c.referenceNumber}' : ''}'
-                                                '${c.paymentMode == PaymentMode.cash && c.cashDenominations?.isNotEmpty == true ? ' • ${formatCashDenominationsSummary(c.cashDenominations)}' : ''}'
+                                                '${c.paymentMode == PaymentMode.cash && (c.cashDenominations?.isNotEmpty == true || c.cashReturnedDenominations?.isNotEmpty == true) ? ' • ${formatCashDenominationsSummary(c.cashDenominations, returnedDenominations: c.cashReturnedDenominations)}' : ''}'
                                                 '${c.remarks != null && c.remarks!.trim().isNotEmpty ? ' • ${c.remarks!.trim()}' : ''}',
                                                 maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,

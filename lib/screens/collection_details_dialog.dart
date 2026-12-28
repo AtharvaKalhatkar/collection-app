@@ -11,6 +11,7 @@ import 'send_reminder_dialog.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/edit_invoice_payment_dialog.dart';
+import '../widgets/edit_receipt_date_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../models/bill_summary.dart';
 
@@ -531,7 +532,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                       Icons.notes_outlined,
                     ),
                   if (collection.paymentMode == PaymentMode.cash &&
-                      collection.cashDenominations?.isNotEmpty == true) ...[
+                      (collection.cashDenominations?.isNotEmpty == true ||
+                          collection.cashReturnedDenominations?.isNotEmpty ==
+                              true)) ...[
                     const SizedBox(height: 14),
                     _buildCashCounterBreakdown(),
                   ],
@@ -949,6 +952,30 @@ class CollectionDetailsDialog extends StatelessWidget {
                   const SizedBox(height: 10),
 
                   // Action Buttons
+                  if ((provider.currentUser?.canEditRecordedPayments ?? false) &&
+                      (collection.hasBillAllocations || collection.isAccountingReceipt)) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('edit_receipt_payment_date'),
+                        icon: const Icon(Icons.edit_calendar_outlined),
+                        label: const Text('Edit Payment Date'),
+                        onPressed: () async {
+                          final saved = await showDialog<bool>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => EditReceiptDateDialog(receipt: collection),
+                          );
+                          if (saved == true && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Payment date updated')),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Row(
                     children: [
                       if ((provider.currentUser?.canEditRecordedPayments ??
@@ -1137,8 +1164,12 @@ class CollectionDetailsDialog extends StatelessWidget {
   }
 
   Widget _buildCashCounterBreakdown() {
-    final counts = collection.cashDenominations!.entries.toList()
+    final counts = (collection.cashDenominations ?? const {}).entries.toList()
       ..sort((a, b) => b.key.compareTo(a.key));
+    final returnedCounts =
+        (collection.cashReturnedDenominations ?? const {}).entries.toList()
+          ..sort((a, b) => b.key.compareTo(a.key));
+    final hasReturn = returnedCounts.isNotEmpty;
 
     return Container(
       key: const ValueKey('collection_cash_counter_details'),
@@ -1209,13 +1240,74 @@ class CollectionDetailsDialog extends StatelessWidget {
                 ],
               ),
             ),
+          if (hasReturn) ...[
+            const Divider(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Cash given (received)',
+                  style: TextStyle(
+                    color: Color(0xFF334155),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  CurrencyFormatter.format(
+                    collection.cashReceivedTotal.toDouble(),
+                  ),
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'RETURN / CHANGE GIVEN (-)',
+              style: TextStyle(
+                color: Color(0xFFB45309),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final entry in returnedCounts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${entry.value} × ${CurrencyFormatter.format(entry.key.toDouble())}',
+                      style: const TextStyle(
+                        color: Color(0xFF92400E),
+                        fontSize: 12,
+                      ),
+                    ),
+                    Text(
+                      '-${CurrencyFormatter.format((entry.key * entry.value).toDouble())}',
+                      style: const TextStyle(
+                        color: Color(0xFFB45309),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
           const Divider(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Cash received',
-                style: TextStyle(
+              Text(
+                hasReturn ? 'Net cash received' : 'Cash received',
+                style: const TextStyle(
                   color: Color(0xFF334155),
                   fontSize: 12,
                   fontWeight: FontWeight.w700,

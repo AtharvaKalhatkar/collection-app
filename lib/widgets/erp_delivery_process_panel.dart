@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../models/erp_billing_models.dart';
 import '../models/pending_bill_model.dart';
+import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/sales_invoice_pdf_service.dart';
@@ -35,6 +37,8 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
   String _selectedDriverId = 'ALL';
   String _selectedVehicleFilter = 'AUTO'; // 'AUTO' / 'ALL' / specific vehicle
   String _statusFilter = 'All'; // 'All' | 'Delivered' | 'Pending' | 'Cancelled'
+  int _activeSection = 0; // 0: Delivery Status | 1: Issues
+  String _issueStatusFilter = 'Pending'; // 'Pending' | 'Approved' | 'Rejected' | 'All'
   String _searchQuery = '';
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -140,11 +144,169 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
       (s, d) => s + (billById[d.pendingBillId]?.totalAmount ?? 0.0),
     );
 
+    // Issues scope (filtered by Firm, Driver, Vehicle, Search; Pending stays
+    // visible across dates so night-time warehouse verification never misses an item).
+    final allIssueDispatches = provider.deliveryIssueDispatches.where((d) {
+      if (activeFirm != null &&
+          (billById[d.pendingBillId]?.businessName ?? d.businessName) !=
+              activeFirm) {
+        return false;
+      }
+      if (_selectedDriverId != 'ALL' && d.driverId != _selectedDriverId) {
+        return false;
+      }
+      if (_selectedVehicleFilter != 'AUTO' &&
+          _selectedVehicleFilter != 'ALL' &&
+          d.vehicleNo.trim() != _selectedVehicleFilter) {
+        return false;
+      }
+      if (!search.matchesFields([
+        d.shopName,
+        d.billNumber,
+        d.driverName,
+        d.vehicleNo,
+        provider.englishNameOverrideFor(d.shopName),
+      ])) {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort(
+        (a, b) => b.deliveryIssue!.reportedAt.compareTo(
+          a.deliveryIssue!.reportedAt,
+        ),
+      );
+
+    final pendingIssueDispatches = allIssueDispatches
+        .where((d) => d.deliveryIssue!.isPending)
+        .toList();
+    final approvedIssueDispatches = allIssueDispatches
+        .where(
+          (d) =>
+              d.deliveryIssue!.isApproved &&
+              (_allDates || _isSameDay(d.dispatchDate, _selectedDate)),
+        )
+        .toList();
+    final rejectedIssueDispatches = allIssueDispatches
+        .where(
+          (d) =>
+              d.deliveryIssue!.isRejected &&
+              (_allDates || _isSameDay(d.dispatchDate, _selectedDate)),
+        )
+        .toList();
+    final historyAllIssues = allIssueDispatches
+        .where(
+          (d) =>
+              d.deliveryIssue!.isPending ||
+              _allDates ||
+              _isSameDay(d.dispatchDate, _selectedDate),
+        )
+        .toList();
+
+    final visibleIssues = switch (_issueStatusFilter) {
+      'Pending' => pendingIssueDispatches,
+      'Approved' => approvedIssueDispatches,
+      'Rejected' => rejectedIssueDispatches,
+      _ => historyAllIssues,
+    };
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Top Sub-Screen Switcher: Delivery Status vs Issues
+          Row(
+            children: [
+              ChoiceChip(
+                key: const ValueKey('dp_section_status'),
+                showCheckmark: false,
+                selected: _activeSection == 0,
+                selectedColor: const Color(0xFF1D4B8F),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.local_shipping_outlined,
+                      size: 16,
+                      color: _activeSection == 0
+                          ? Colors.white
+                          : const Color(0xFF1E3A8A),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Delivery Status ($totalGivenCount)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        color: _activeSection == 0
+                            ? Colors.white
+                            : const Color(0xFF1E3A8A),
+                      ),
+                    ),
+                  ],
+                ),
+                onSelected: (_) => setState(() => _activeSection = 0),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                key: const ValueKey('dp_section_issues'),
+                showCheckmark: false,
+                selected: _activeSection == 1,
+                selectedColor: const Color(0xFFB45309),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.assignment_return_outlined,
+                      size: 16,
+                      color: _activeSection == 1
+                          ? Colors.white
+                          : const Color(0xFFB45309),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Issue',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        color: _activeSection == 1
+                            ? Colors.white
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                    if (pendingIssueDispatches.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _activeSection == 1
+                              ? Colors.white
+                              : const Color(0xFFDC2626),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${pendingIssueDispatches.length}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            color: _activeSection == 1
+                                ? const Color(0xFFB45309)
+                                : Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                onSelected: (_) => setState(() => _activeSection = 1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           // Controls Header: Date -> Driver Login -> Auto Vehicle -> Status Chips
           Container(
             padding: const EdgeInsets.all(12),
@@ -351,74 +513,125 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                // Live 4-KPI Status Bar + Filter Taps
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _StatusSummaryChip(
-                      label: 'Given: $totalGivenCount',
-                      sub: CurrencyFormatter.format(givenAmount),
-                      color: const Color(0xFF1E3A8A),
-                      bgColor: const Color(0xFFEFF6FF),
-                      selected: _statusFilter == 'All',
-                      onTap: () => setState(() => _statusFilter = 'All'),
-                    ),
-                    _StatusSummaryChip(
-                      label: 'Delivered: $deliveredCount',
-                      color: const Color(0xFF15803D),
-                      bgColor: const Color(0xFFDCFCE7),
-                      selected: _statusFilter == 'Delivered',
-                      onTap: () => setState(() => _statusFilter = 'Delivered'),
-                    ),
-                    _StatusSummaryChip(
-                      label: 'Pending: $pendingCount',
-                      color: const Color(0xFFD97706),
-                      bgColor: const Color(0xFFFEF3C7),
-                      selected: _statusFilter == 'Pending',
-                      onTap: () => setState(() => _statusFilter = 'Pending'),
-                    ),
-                    _StatusSummaryChip(
-                      label: 'Cancelled: $cancelledCount',
-                      color: const Color(0xFFDC2626),
-                      bgColor: const Color(0xFFFEE2E2),
-                      selected: _statusFilter == 'Cancelled',
-                      onTap: () => setState(() => _statusFilter = 'Cancelled'),
-                    ),
-                    if (_selectedDriverId != 'ALL' &&
-                        scopedByVehicle.isNotEmpty)
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.print_outlined, size: 16),
-                        label: const Text('Trip PDF'),
-                        onPressed: () {
-                          final driverUser = drivers.firstWhere(
-                            (u) => u.id == _selectedDriverId,
-                          );
-                          final bills = scopedByVehicle
-                              .map((d) => billById[d.pendingBillId])
-                              .whereType<PendingBillModel>()
-                              .toList();
-                          if (bills.isEmpty) return;
-                          SalesInvoicePdfService.printOrDownloadDriverTripSheet(
-                            context,
-                            driverName: driverUser.plainName,
-                            vehicleNo: autoVehicleDisplay,
-                            dispatchDate: _selectedDate,
-                            bills: bills,
-                            shops: provider.allShops,
-                          );
-                        },
+                if (_activeSection == 0)
+                  // Live 4-KPI Status Bar + Filter Taps
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _StatusSummaryChip(
+                        label: 'Given: $totalGivenCount',
+                        sub: CurrencyFormatter.format(givenAmount),
+                        color: const Color(0xFF1E3A8A),
+                        bgColor: const Color(0xFFEFF6FF),
+                        selected: _statusFilter == 'All',
+                        onTap: () => setState(() => _statusFilter = 'All'),
                       ),
-                  ],
-                ),
+                      _StatusSummaryChip(
+                        label: 'Delivered: $deliveredCount',
+                        color: const Color(0xFF15803D),
+                        bgColor: const Color(0xFFDCFCE7),
+                        selected: _statusFilter == 'Delivered',
+                        onTap: () =>
+                            setState(() => _statusFilter = 'Delivered'),
+                      ),
+                      _StatusSummaryChip(
+                        label: 'Pending: $pendingCount',
+                        color: const Color(0xFFD97706),
+                        bgColor: const Color(0xFFFEF3C7),
+                        selected: _statusFilter == 'Pending',
+                        onTap: () => setState(() => _statusFilter = 'Pending'),
+                      ),
+                      _StatusSummaryChip(
+                        label: 'Cancelled: $cancelledCount',
+                        color: const Color(0xFFDC2626),
+                        bgColor: const Color(0xFFFEE2E2),
+                        selected: _statusFilter == 'Cancelled',
+                        onTap: () =>
+                            setState(() => _statusFilter = 'Cancelled'),
+                      ),
+                      if (_selectedDriverId != 'ALL' &&
+                          scopedByVehicle.isNotEmpty)
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.print_outlined, size: 16),
+                          label: const Text('Trip PDF'),
+                          onPressed: () {
+                            final driverUser = drivers.firstWhere(
+                              (u) => u.id == _selectedDriverId,
+                            );
+                            final bills = scopedByVehicle
+                                .map((d) => billById[d.pendingBillId])
+                                .whereType<PendingBillModel>()
+                                .toList();
+                            if (bills.isEmpty) return;
+                            SalesInvoicePdfService.printOrDownloadDriverTripSheet(
+                              context,
+                              driverName: driverUser.plainName,
+                              vehicleNo: autoVehicleDisplay,
+                              dispatchDate: _selectedDate,
+                              bills: bills,
+                              shops: provider.allShops,
+                            );
+                          },
+                        ),
+                    ],
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _StatusSummaryChip(
+                        label: 'Pending Approval: ${pendingIssueDispatches.length}',
+                        color: const Color(0xFFB45309),
+                        bgColor: const Color(0xFFFEF3C7),
+                        selected: _issueStatusFilter == 'Pending',
+                        onTap: () =>
+                            setState(() => _issueStatusFilter = 'Pending'),
+                      ),
+                      _StatusSummaryChip(
+                        label: 'Approved: ${approvedIssueDispatches.length}',
+                        color: const Color(0xFF15803D),
+                        bgColor: const Color(0xFFDCFCE7),
+                        selected: _issueStatusFilter == 'Approved',
+                        onTap: () =>
+                            setState(() => _issueStatusFilter = 'Approved'),
+                      ),
+                      _StatusSummaryChip(
+                        label: 'Rejected: ${rejectedIssueDispatches.length}',
+                        color: const Color(0xFFDC2626),
+                        bgColor: const Color(0xFFFEE2E2),
+                        selected: _issueStatusFilter == 'Rejected',
+                        onTap: () =>
+                            setState(() => _issueStatusFilter = 'Rejected'),
+                      ),
+                      _StatusSummaryChip(
+                        label: 'All Issues: ${historyAllIssues.length}',
+                        color: const Color(0xFF1E3A8A),
+                        bgColor: const Color(0xFFEFF6FF),
+                        selected: _issueStatusFilter == 'All',
+                        onTap: () => setState(() => _issueStatusFilter = 'All'),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          // Status List
+          // Status List or Issues Screen
           Expanded(
-            child: LayoutBuilder(
+            child: _activeSection == 1
+                ? _buildIssuesList(
+                    context: context,
+                    provider: provider,
+                    auth: auth,
+                    drivers: drivers,
+                    billById: billById,
+                    issues: visibleIssues,
+                  )
+                : LayoutBuilder(
               builder: (context, constraints) {
                 final tableWidth = constraints.maxWidth < 1120
                     ? 1120.0
@@ -590,6 +803,74 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                     fontStyle: FontStyle.italic,
                                                   ),
                                                 ),
+                                              if (d.deliveryIssue != null) ...[
+                                                const SizedBox(height: 3),
+                                                InkWell(
+                                                  key: ValueKey(
+                                                    'dp_issue_badge_${d.pendingBillId}',
+                                                  ),
+                                                  onTap: () => setState(
+                                                    () => _activeSection = 1,
+                                                  ),
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 6,
+                                                          vertical: 2,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: d
+                                                              .deliveryIssue!
+                                                              .isApproved
+                                                          ? const Color(
+                                                              0xFFDCFCE7,
+                                                            )
+                                                          : d
+                                                                .deliveryIssue!
+                                                                .isRejected
+                                                          ? const Color(
+                                                              0xFFFEE2E2,
+                                                            )
+                                                          : const Color(
+                                                              0xFFFEF3C7,
+                                                            ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      d.deliveryIssue!.isApproved
+                                                          ? 'Issue Approved (-${CurrencyFormatter.format(d.deliveryIssue!.returnTotal)})'
+                                                          : d
+                                                                .deliveryIssue!
+                                                                .isRejected
+                                                          ? 'Issue Rejected'
+                                                          : 'Issue Pending (-${CurrencyFormatter.format(d.deliveryIssue!.returnTotal)}) • Open',
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: d
+                                                                .deliveryIssue!
+                                                                .isApproved
+                                                            ? const Color(
+                                                                0xFF15803D,
+                                                              )
+                                                            : d
+                                                                  .deliveryIssue!
+                                                                  .isRejected
+                                                            ? const Color(
+                                                                0xFFDC2626,
+                                                              )
+                                                            : const Color(
+                                                                0xFFB45309,
+                                                              ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -877,6 +1158,670 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildIssuesList({
+    required BuildContext context,
+    required CollectionProvider provider,
+    required AuthProvider auth,
+    required List<UserModel> drivers,
+    required Map<String, PendingBillModel> billById,
+    required List<DeliveryDispatchModel> issues,
+  }) {
+    if (issues.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.assignment_turned_in_outlined,
+                size: 52,
+                color: Colors.blueGrey.shade300,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _issueStatusFilter == 'Pending'
+                    ? 'No pending vehicle return issues to verify.'
+                    : 'No delivery issues match this filter.',
+                style: TextStyle(
+                  color: Colors.blueGrey.shade600,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final actor =
+        auth.currentUser ?? (drivers.isNotEmpty ? drivers.first : null);
+
+    return ListView.separated(
+      itemCount: issues.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (ctx, idx) {
+        final d = issues[idx];
+        final issue = d.deliveryIssue!;
+        final bill = billById[d.pendingBillId];
+        final shopDisplay = provider.formatBillingDisplay(
+          bill?.shopName ?? d.shopName,
+        );
+        final changed = issue.changedItems;
+
+        final Color badgeBg;
+        final Color badgeFg;
+        final String badgeText;
+        if (issue.isApproved) {
+          badgeBg = const Color(0xFFDCFCE7);
+          badgeFg = const Color(0xFF15803D);
+          badgeText = 'APPROVED • STOCK REVERTED';
+        } else if (issue.isRejected) {
+          badgeBg = const Color(0xFFFEE2E2);
+          badgeFg = const Color(0xFFDC2626);
+          badgeText = 'REJECTED';
+        } else {
+          badgeBg = const Color(0xFFFEF3C7);
+          badgeFg = const Color(0xFFB45309);
+          badgeText = 'PENDING VEHICLE CHECK';
+        }
+
+        return Container(
+          key: ValueKey('erp_issue_card_${d.pendingBillId}'),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: issue.isPending
+                  ? const Color(0xFFF59E0B)
+                  : issue.isApproved
+                  ? const Color(0xFF86EFAC)
+                  : const Color(0xFFE2E8F0),
+              width: issue.isPending ? 1.5 : 1.0,
+            ),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header row: Invoice, Outlet, Driver, Vehicle, Status Badge
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '#${d.billNumber} • $shopDisplay',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${d.businessName} • Route: ${provider.formatBillingDisplay(d.routeName)} • Dispatch: ${DateFormat("dd MMM yyyy").format(d.dispatchDate)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF475569),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Driver: ${issue.reportedBy}${issue.vehicleNo.isNotEmpty ? " • Vehicle: ${issue.vehicleNo}" : (d.vehicleNo.isNotEmpty ? " • Vehicle: ${d.vehicleNo}" : "")} • Reported: ${DateFormat("dd MMM, hh:mm a").format(issue.reportedAt)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF0369A1),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: badgeFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (issue.driverNote != null && issue.driverNote!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    'Driver Note: ${issue.driverNote}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              // Financial Breakdown Summary
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _issueStatBox(
+                    'Original Bill',
+                    CurrencyFormatter.format(issue.originalGrandTotal),
+                    const Color(0xFF334155),
+                    const Color(0xFFF8FAFC),
+                  ),
+                  _issueStatBox(
+                    'Return Value (${issue.totalReturnedUnits} Pcs)',
+                    '-${CurrencyFormatter.format(issue.returnTotal)}',
+                    const Color(0xFFB45309),
+                    const Color(0xFFFFFBEB),
+                  ),
+                  _issueStatBox(
+                    issue.isFullCancellation
+                        ? 'Bill Result'
+                        : (issue.isApproved
+                              ? 'Updated Bill Total'
+                              : 'Bill Total After Approve'),
+                    issue.isFullCancellation
+                        ? 'FULL CANCEL (₹0)'
+                        : CurrencyFormatter.format(issue.revisedGrandTotal),
+                    const Color(0xFF15803D),
+                    const Color(0xFFF0FDF4),
+                  ),
+                  if (bill != null && bill.collectedAmount > 0.001)
+                    _issueStatBox(
+                      'Collected Today',
+                      CurrencyFormatter.format(bill.collectedAmount),
+                      const Color(0xFF0369A1),
+                      const Color(0xFFF0F9FF),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Item-by-item table of cancelled / changed quantities
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    Container(
+                      color: const Color(0xFF1E3A5F),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      child: const Row(
+                        children: [
+                          Expanded(
+                            flex: 4,
+                            child: Text(
+                              'Item Description',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'Billed Qty',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'New Qty',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'Return (Vehicle)',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: Color(0xFFFDE68A),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'Orig -> New',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    for (final ch in changed)
+                      Container(
+                        decoration: BoxDecoration(
+                          color: ch.isCancelled
+                              ? const Color(0xFFFEF2F2)
+                              : const Color(0xFFFFFBEB),
+                          border: const Border(
+                            top: BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${ch.productName}${ch.isSchemeFree ? " (FREE)" : ""}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Text(
+                                    ch.isCancelled
+                                        ? 'CANCELLED ITEM • Rate ₹${ch.rate.toStringAsFixed(2)}'
+                                        : 'QTY REDUCED • Rate ₹${ch.rate.toStringAsFixed(2)}',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ch.isCancelled
+                                          ? const Color(0xFFDC2626)
+                                          : const Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                '${ch.originalCases}C ${ch.originalUnits}U\n(${ch.originalTotalUnits} ${ch.unit})',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                ch.isCancelled
+                                    ? '0 (CANCEL)'
+                                    : '${ch.revisedCases}C ${ch.revisedUnits}U\n(${ch.revisedTotalUnits} ${ch.unit})',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: ch.isCancelled
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFF15803D),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                '+${ch.returnedUnits} ${ch.unit}\n(${ch.returnedCases}C ${ch.returnedLooseUnits}U)',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    CurrencyFormatter.format(
+                                      ch.originalLineTotal,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      decoration: TextDecoration.lineThrough,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  Text(
+                                    CurrencyFormatter.format(
+                                      ch.revisedLineTotal,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (issue.isPending)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      key: ValueKey('erp_issue_reject_${d.pendingBillId}'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFDC2626),
+                        side: const BorderSide(color: Color(0xFFFCA5A5)),
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text('Reject Issue'),
+                      onPressed: actor == null
+                          ? null
+                          : () => _confirmRejectIssue(
+                              context,
+                              provider,
+                              d,
+                              actor,
+                            ),
+                    ),
+                    ElevatedButton.icon(
+                      key: ValueKey('erp_issue_approve_${d.pendingBillId}'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF15803D),
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.verified_rounded, size: 17),
+                      label: const Text(
+                        'Approve (Revert Stock & Update Bill)',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: actor == null
+                          ? null
+                          : () => _confirmApproveIssue(
+                              context,
+                              provider,
+                              d,
+                              shopDisplay,
+                              actor,
+                            ),
+                    ),
+                  ],
+                )
+              else if (issue.approvedBy != null)
+                Text(
+                  '${issue.isApproved ? "Approved" : "Rejected"} by ${issue.approvedBy}'
+                  '${issue.approvedAt != null ? " on ${DateFormat("dd MMM, hh:mm a").format(issue.approvedAt!)}" : ""}'
+                  '${issue.resolutionNote != null && issue.resolutionNote!.isNotEmpty ? " • ${issue.resolutionNote}" : ""}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: issue.isApproved
+                        ? const Color(0xFF15803D)
+                        : const Color(0xFFDC2626),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _issueStatBox(String label, String val, Color fg, Color bg) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: fg.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF64748B),
+              ),
+            ),
+            Text(
+              val,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _confirmApproveIssue(
+    BuildContext context,
+    CollectionProvider provider,
+    DeliveryDispatchModel dispatch,
+    String shopDisplay,
+    UserModel actor,
+  ) async {
+    final issue = dispatch.deliveryIssue!;
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('Approve Return • #${dispatch.billNumber}'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$shopDisplay • Vehicle ${dispatch.vehicleNo.isNotEmpty ? dispatch.vehicleNo : "—"}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Stock to revert to inventory:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFB45309),
+                ),
+              ),
+              const SizedBox(height: 4),
+              for (final ch in issue.changedItems)
+                Text(
+                  '• ${ch.productName}: +${ch.returnedUnits} ${ch.unit} (${ch.returnedCases}C ${ch.returnedLooseUnits}U)',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              const SizedBox(height: 8),
+              Text(
+                issue.isFullCancellation
+                    ? 'Bill #${dispatch.billNumber} (${CurrencyFormatter.format(issue.originalGrandTotal)}) will be marked Cancelled.'
+                    : 'Bill #${dispatch.billNumber} will auto-update: ${CurrencyFormatter.format(issue.originalGrandTotal)} -> ${CurrencyFormatter.format(issue.revisedGrandTotal)}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF15803D),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: noteCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Vehicle Check Note (Optional)',
+                  hintText: 'Stock verified in vehicle at night',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
+            key: ValueKey('erp_issue_confirm_approve_${dispatch.pendingBillId}'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF15803D),
+              foregroundColor: Colors.white,
+            ),
+            icon: const Icon(Icons.check_circle_outline, size: 17),
+            label: const Text('Confirm Approve'),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+          ),
+        ],
+      ),
+    );
+    final resNote = noteCtrl.text.trim();
+    noteCtrl.dispose();
+    if (ok != true || !context.mounted) return;
+    try {
+      await provider.approveDeliveryIssue(
+        pendingBillId: dispatch.pendingBillId,
+        actor: actor,
+        note: resNote,
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            'Approved! Stock reverted (+${issue.totalReturnedUnits} Pcs) & Bill #${dispatch.billNumber} updated.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.toString().replaceFirst('Bad state: ', '')),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmRejectIssue(
+    BuildContext context,
+    CollectionProvider provider,
+    DeliveryDispatchModel dispatch,
+    UserModel actor,
+  ) async {
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('Reject Issue • #${dispatch.billNumber}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Rejecting keeps original billed stock and original bill amount unchanged.',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason (Optional)',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Back'),
+          ),
+          ElevatedButton(
+            key: ValueKey('erp_issue_confirm_reject_${dispatch.pendingBillId}'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+    final resNote = noteCtrl.text.trim();
+    noteCtrl.dispose();
+    if (ok != true || !context.mounted) return;
+    await provider.rejectDeliveryIssue(
+      pendingBillId: dispatch.pendingBillId,
+      actor: actor,
+      note: resNote,
     );
   }
 }

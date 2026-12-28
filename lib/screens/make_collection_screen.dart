@@ -70,6 +70,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   String? _chequePhotoBase64;
   bool _readingCheque = false;
   late final Map<int, TextEditingController> _cashCountCtrls;
+  late final Map<int, TextEditingController> _cashReturnCtrls;
   bool _updatingCashFromCounter = false;
 
   void _selectPendingBill(String? id) {
@@ -90,6 +91,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     for (final controller in _cashCountCtrls.values) {
       controller.clear();
     }
+    for (final controller in _cashReturnCtrls.values) {
+      controller.clear();
+    }
   }
 
   void _handleCollectedAmountChanged() {
@@ -99,7 +103,11 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
   Map<int, int> _cashCounts() => extractCashDenominationCounts(_cashCountCtrls);
 
-  int get _cashCounterTotal => sumCashDenominations(_cashCounts());
+  Map<int, int> _cashReturnCounts() =>
+      extractCashDenominationCounts(_cashReturnCtrls);
+
+  int get _cashCounterTotal =>
+      netCashDenominationsTotal(_cashCounts(), _cashReturnCounts());
 
   void _updateAmountFromCashCounts() {
     final total = _cashCounterTotal;
@@ -167,6 +175,10 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       for (final denomination in kCashDenominations)
         denomination: TextEditingController(),
     };
+    _cashReturnCtrls = {
+      for (final denomination in kCashDenominations)
+        denomination: TextEditingController(),
+    };
     _collectedAmountController.addListener(_handleCollectedAmountChanged);
     if (widget.initialBusiness != null) {
       _selectedBusiness = widget.initialBusiness!;
@@ -186,6 +198,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   void dispose() {
     _collectedAmountController.removeListener(_handleCollectedAmountChanged);
     for (final controller in _cashCountCtrls.values) {
+      controller.dispose();
+    }
+    for (final controller in _cashReturnCtrls.values) {
       controller.dispose();
     }
     _collectedAmountController.dispose();
@@ -704,23 +719,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     }
 
     final cashCounts = _cashCounts();
+    final cashReturnCounts = _cashReturnCounts();
     if (_selectedMode == PaymentMode.cash) {
-      if (cashCounts.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enter cash note or coin counts before saving'),
-            backgroundColor: AppTheme.error,
-          ),
-        );
-        return;
-      }
-      final countedTotal = sumCashDenominations(cashCounts);
-      if ((countedTotal - amount).abs() > 0.50) {
+      final err = validateCashCounterEntry(
+        cashAmount: amount,
+        received: cashCounts,
+        returned: cashReturnCounts,
+        requireNonEmpty: true,
+      );
+      if (err != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Cash count (${CurrencyFormatter.format(countedTotal.toDouble())}) must match cash amount (${CurrencyFormatter.format(amount)})',
-            ),
+            content: Text(err),
             backgroundColor: AppTheme.error,
           ),
         );
@@ -763,6 +773,10 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
             : null,
         cashDenominations: _selectedMode == PaymentMode.cash
             ? Map.unmodifiable(cashCounts)
+            : null,
+        cashReturnedDenominations:
+            _selectedMode == PaymentMode.cash && cashReturnCounts.isNotEmpty
+            ? Map.unmodifiable(cashReturnCounts)
             : null,
       );
 
@@ -2709,12 +2723,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       cardKey: const ValueKey('make_coll_cash_counter'),
                       totalKey: const ValueKey('make_coll_cash_counter_total'),
                       fieldKeyPrefix: 'make_coll_cash_denomination_count_',
+                      returnedFieldKeyPrefix:
+                          'make_coll_cash_return_denomination_count_',
                       controllers: _cashCountCtrls,
+                      returnedControllers: _cashReturnCtrls,
                       cashAmount:
                           double.tryParse(
                             _collectedAmountController.text.trim(),
                           ) ??
                           0.0,
+                      targetBillAmount: provider
+                          .getPendingBillById(_selectedPendingBillId ?? '')
+                          ?.balanceDue,
                       onChanged: _updateAmountFromCashCounts,
                     ),
                   ],
@@ -3418,6 +3438,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                       chequeDate: res.chequeDate,
                                       chequePhotoBase64: res.chequePhotoBase64,
                                       cashDenominations: res.cashDenominations,
+                                      cashReturnedDenominations:
+                                          res.cashReturnedDenominations,
                                       remarks: res.note,
                                     );
                                 if (context.mounted) {

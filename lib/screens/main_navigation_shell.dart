@@ -5,6 +5,7 @@ import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/theme.dart';
+import '../widgets/clean_ui.dart';
 import 'home_dashboard_screen.dart';
 import 'collections_list_screen.dart';
 import 'routes_shops_screen.dart';
@@ -108,12 +109,12 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     final isOfficeLaptop = useNavRail && user?.isOffice == true;
     final isAdminLaptop = useNavRail && isSuperAdmin;
 
-    late final List<Widget> screens;
+    late final List<WidgetBuilder> tabBuilders;
     late final List<NavigationRailDestination> railDestinations;
 
     if (isOfficeLaptop) {
-      screens = [
-        HomeDashboardScreen(
+      tabBuilders = [
+        (_) => HomeDashboardScreen(
           onNavigateToRoutes: () => _navigateToTab(2),
           onNavigateToCollections: () => _navigateToTab(1),
           onNavigateToOrders: () => Navigator.push(
@@ -123,17 +124,17 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           onNavigateToProfile: () => _navigateToTab(4),
           onNavigateToTracking: null,
         ),
-        CollectionsListScreen(
+        (_) => CollectionsListScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        RoutesShopsScreen(
+        (_) => RoutesShopsScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        OfficeBillingHubScreen(
+        (_) => OfficeBillingHubScreen(
           isEmbedded: true,
           onOpenOverview: () => _navigateToTab(0),
         ),
-        ProfileScreen(
+        (_) => ProfileScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
       ];
@@ -165,8 +166,8 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         ),
       ];
     } else if (isAdminLaptop) {
-      screens = [
-        HomeDashboardScreen(
+      tabBuilders = [
+        (_) => HomeDashboardScreen(
           onNavigateToRoutes: () => _navigateToTab(2),
           onNavigateToCollections: () => _navigateToTab(1),
           onNavigateToOrders: () => Navigator.push(
@@ -179,17 +180,17 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
           ),
         ),
-        CollectionsListScreen(
+        (_) => CollectionsListScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        RoutesShopsScreen(
+        (_) => RoutesShopsScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        OfficeBillingHubScreen(
+        (_) => OfficeBillingHubScreen(
           isEmbedded: true,
           onOpenOverview: () => _navigateToTab(0),
         ),
-        ProfileScreen(
+        (_) => ProfileScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
       ];
@@ -221,8 +222,8 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         ),
       ];
     } else {
-      screens = <Widget>[
-        HomeDashboardScreen(
+      tabBuilders = <WidgetBuilder>[
+        (_) => HomeDashboardScreen(
           onNavigateToRoutes: () => _navigateToTab(2),
           onNavigateToCollections: () => _navigateToTab(1),
           onNavigateToOrders: () => Navigator.push(
@@ -237,13 +238,13 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                   )
               : null,
         ),
-        CollectionsListScreen(
+        (_) => CollectionsListScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        RoutesShopsScreen(
+        (_) => RoutesShopsScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
-        ProfileScreen(
+        (_) => ProfileScreen(
           onBackToOverview: () => _navigateToTab(0),
         ),
       ];
@@ -294,7 +295,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       ),
     ];
 
-    final clampedIndex = _currentIndex.clamp(0, screens.length - 1);
+    final clampedIndex = _currentIndex.clamp(0, tabBuilders.length - 1);
 
     return PopScope(
       canPop: false,
@@ -340,16 +341,16 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(
-                    child: IndexedStack(
+                    child: SmoothTabStack(
                       index: clampedIndex,
-                      children: screens,
+                      builders: tabBuilders,
                     ),
                   ),
                 ],
               )
-            : IndexedStack(
+            : SmoothTabStack(
                 index: clampedIndex,
-                children: screens,
+                builders: tabBuilders,
               ),
         bottomNavigationBar: useNavRail
             ? null

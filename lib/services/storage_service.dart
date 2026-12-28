@@ -249,7 +249,11 @@ class StorageService {
     final entries = <String, dynamic>{};
     final keys = prefs.getKeys().toList()..sort();
     for (final key in keys) {
-      if (key == 'latest_backup_snapshot_v1') continue;
+      if (key == 'latest_backup_snapshot_v1' ||
+          key == businessJournalKey ||
+          key == 'current_logged_in_user_id_v1' ||
+          key == 'backup_restore_paused_v1')
+        continue;
       final val = prefs.get(key);
       if (val is String) {
         entries[key] = {'t': 's', 'v': val};
@@ -272,6 +276,66 @@ class StorageService {
   }
 
   /// Restores a [offlineVaultFormat] JSON payload into [prefs].
+  static void validateTypedVault(dynamic decoded) {
+    if (decoded is! Map ||
+        decoded['format'] != offlineVaultFormat ||
+        decoded['entries'] is! Map ||
+        (decoded['entries'] as Map).isEmpty) {
+      throw const FormatException('Choose a valid Purva ERP data backup.');
+    }
+    final entries = decoded['entries'] as Map;
+    if (decoded['entryCount'] != entries.length) {
+      throw const FormatException('Backup record count does not match.');
+    }
+    for (final e in entries.entries) {
+      final p = e.value;
+      if (e.key is! String || (e.key as String).isEmpty || p is! Map) {
+        throw const FormatException('Invalid backup entry.');
+      }
+      final v = p['v'];
+      final valid = switch (p['t']) {
+        's' => v is String,
+        'l' => v is List && v.every((x) => x is String),
+        'b' => v is bool,
+        'i' => v is int,
+        'd' => v is num && v.isFinite,
+        _ => false,
+      };
+      if (!valid) throw FormatException('Invalid saved value: ${e.key}');
+    }
+    // Validate core business records before any local data is removed.
+    final validators = <String, Function(Map<String, dynamic>)>{
+      _keyRoutes: RouteModel.fromJson,
+      _keyShops: ShopModel.fromJson,
+      _keyCollections: CollectionModel.fromJson,
+      _keyPendingBills: PendingBillModel.fromJson,
+      _keySalesBills: SalesBillModel.fromJson,
+      _keyPurchaseBills: PurchaseBillModel.fromJson,
+      _keySalesOrders: SalesOrderModel.fromJson,
+      _keyCustomProducts: CatalogProduct.fromJson,
+      _keyDeliveryDispatches: DeliveryDispatchModel.fromJson,
+      _keyCashHandovers: CashHandoverModel.fromJson,
+      _keyVehicleCollections: VehicleCollectionModel.fromJson,
+      _keyPurchaseParties: PurchasePartyModel.fromJson,
+      _keyTallyLedgers: TallyLedgerModel.fromJson,
+      _keyCreditNotes: DebitCreditNoteModel.fromJson,
+      _keyDebitNotes: DebitCreditNoteModel.fromJson,
+      _keyPurchaseOrders: PurchaseOrderModel.fromJson,
+      _keyOutletAdvanceDeductions: OutletAdvanceDeduction.fromJson,
+    };
+    for (final validator in validators.entries) {
+      final entry = entries[validator.key];
+      if (entry == null) continue;
+      if (entry['t'] != 'l')
+        throw FormatException('Invalid record list: ${validator.key}');
+      for (final record in entry['v'] as List) {
+        validator.value(
+          Map<String, dynamic>.from(jsonDecode(record as String) as Map),
+        );
+      }
+    }
+  }
+
   static Future<int> restoreTypedEntriesFromJsonString(
     String rawJson,
     SharedPreferences prefs,
@@ -316,7 +380,11 @@ class StorageService {
           if (val is num) ok = await prefs.setDouble(key, val.toDouble());
           break;
       }
-      if (ok) restored++;
+      if (!ok)
+        throw StateError(
+          'Could not restore $key. Original data will be retained.',
+        );
+      restored++;
     }
     return restored;
   }
@@ -384,58 +452,32 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     var restored = 0;
     if (decoded['entries'] is Map) {
-      // Validate all entries before mutating prefs so malformed files abort cleanly.
-      final entries = decoded['entries'] as Map;
-      if (entries.isEmpty) {
-        throw const FormatException('Backup file contains zero records.');
+      validateTypedVault(decoded);
+      final before = {for (final key in prefs.getKeys()) key: prefs.get(key)};
+      try {
+        if (!await prefs.clear())
+          throw StateError('Could not prepare local restore.');
+        restored = await restoreTypedEntriesFromJsonString(raw, prefs);
+        // A backup must not switch the identity of the logged-in administrator.
+        await prefs.remove('current_logged_in_user_id_v1');
+        final session = before['current_logged_in_user_id_v1'];
+        if (session is String)
+          await prefs.setString('current_logged_in_user_id_v1', session);
+        await prefs.remove(businessJournalKey);
+        await prefs.setBool(_keyInitialized, true);
+        await prefs.setBool('backup_restore_paused_v1', true);
+      } catch (_) {
+        await prefs.clear();
+        await _restoreFromValueMap(prefs, before);
+        rethrow;
       }
-      await prefs.clear();
-      restored = await restoreTypedEntriesFromJsonString(raw, prefs);
-      await prefs.setBool(_keyInitialized, true);
     } else if (decoded['routes'] is List ||
         decoded['shops'] is List ||
         decoded['collections'] is List ||
         decoded['pendingBills'] is List) {
-      await prefs.clear();
-      Future<void> saveRawList(String key, Object? list) async {
-        if (list is! List) return;
-        await prefs.setStringList(key, list.map((e) => jsonEncode(e)).toList());
-        restored++;
-      }
-
-      await saveRawList(_keyRoutes, decoded['routes']);
-      await saveRawList(_keyShops, decoded['shops']);
-      await saveRawList(_keyCollections, decoded['collections']);
-      await saveRawList(_keyPendingBills, decoded['pendingBills']);
-      await saveRawList(_keySalesBills, decoded['salesBills']);
-      await saveRawList(_keyPurchaseBills, decoded['purchaseBills']);
-      await saveRawList(_keySalesOrders, decoded['salesOrders']);
-      await saveRawList(_keyCustomProducts, decoded['customProducts']);
-      await saveRawList(_keyDeliveryDispatches, decoded['deliveryDispatches']);
-      await saveRawList(_keyCreditNotes, decoded['creditNotes']);
-      await saveRawList(_keyDebitNotes, decoded['debitNotes']);
-      await saveRawList(_keyPurchaseOrders, decoded['purchaseOrders']);
-      await saveRawList(_keyPurchaseParties, decoded['purchaseParties']);
-      await saveRawList(_keyTallyLedgers, decoded['tallyLedgers']);
-      await saveRawList(
-        _keyOutletAdvanceDeductions,
-        decoded['outletAdvanceDeductions'],
+      throw const FormatException(
+        'This is an old partial snapshot. It cannot replace the full ERP database. Choose a full data backup (.json or .zip).',
       );
-      if (decoded['erpSettings'] is Map) {
-        await prefs.setString(
-          _keyErpSettings,
-          jsonEncode(decoded['erpSettings']),
-        );
-        restored++;
-      }
-      if (decoded['users'] is List) {
-        await prefs.setString(
-          'app_users_cache_v1',
-          jsonEncode(decoded['users']),
-        );
-        restored++;
-      }
-      await prefs.setBool(_keyInitialized, true);
     } else {
       throw const FormatException(
         'Unrecognized backup format. Please pick a Purva ERP Offline Backup (.json) file.',

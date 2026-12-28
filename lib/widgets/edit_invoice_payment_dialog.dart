@@ -35,6 +35,7 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
   late final bool _hasAllocatedConflict;
   late final Map<PaymentMode, double> _initialModeAmounts;
   late final Map<int, int>? _initialCashDenominations;
+  late final Map<int, int>? _initialCashReturnedDenominations;
   late final double _initialDiscount;
   late final String? _initialBankName;
   late final String? _initialRefNo;
@@ -115,6 +116,7 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
 
     final modeTotals = <PaymentMode, double>{};
     final cashNotes = <int, int>{};
+    final cashReturnedNotes = <int, int>{};
     double discountTotal = 0.0;
     String? bankName;
     String? refNo;
@@ -135,6 +137,15 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
         for (final entry in c.cashDenominations!.entries) {
           if (entry.value > 0) {
             cashNotes[entry.key] = (cashNotes[entry.key] ?? 0) + entry.value;
+          }
+        }
+      }
+      if (c.paymentMode == PaymentMode.cash &&
+          c.cashReturnedDenominations != null) {
+        for (final entry in c.cashReturnedDenominations!.entries) {
+          if (entry.value > 0) {
+            cashReturnedNotes[entry.key] =
+                (cashReturnedNotes[entry.key] ?? 0) + entry.value;
           }
         }
       }
@@ -171,10 +182,18 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
       0,
       (s, e) => s + (e.key * e.value),
     );
+    final returnedValue = cashReturnedNotes.entries.fold<int>(
+      0,
+      (s, e) => s + (e.key * e.value),
+    );
+    final netMatched = (notesValue - returnedValue - cashSum).abs() <= 0.50;
     _initialModeAmounts = modeTotals;
-    _initialCashDenominations =
-        (cashNotes.isNotEmpty && (notesValue - cashSum).abs() <= 0.50)
+    _initialCashDenominations = (cashNotes.isNotEmpty && netMatched)
         ? cashNotes
+        : null;
+    _initialCashReturnedDenominations =
+        (cashReturnedNotes.isNotEmpty && netMatched)
+        ? cashReturnedNotes
         : null;
     _initialDiscount = discountTotal > 0.001
         ? discountTotal
@@ -225,6 +244,7 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
         chequePhotoBase64: result.chequePhotoBase64,
         remarks: result.note,
         cashDenominations: result.cashDenominations,
+        cashReturnedDenominations: result.cashReturnedDenominations,
       );
       if (!mounted) return;
       navigator.pop(true);
@@ -502,6 +522,8 @@ class _EditInvoicePaymentDialogState extends State<EditInvoicePaymentDialog> {
                       availableOutletAdvance: availableAdvance,
                       initialModeAmounts: _initialModeAmounts,
                       initialCashDenominations: _initialCashDenominations,
+                      initialCashReturnedDenominations:
+                          _initialCashReturnedDenominations,
                       initialDiscount: _initialDiscount,
                       initialBankName: _initialBankName,
                       initialReferenceNumber: _initialRefNo,

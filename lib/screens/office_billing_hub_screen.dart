@@ -1,3 +1,4 @@
+import 'backup_restore_screen.dart';
 import '../widgets/erp_accounting_panel.dart';
 import 'package:flutter/material.dart';
 import '../widgets/billing_type_dropdown.dart';
@@ -161,6 +162,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     int purchaseCount,
     int readyForDispatchCount,
     int activeDispatchCount,
+    int pendingIssueCount,
     double totalSalesVal,
     double totalPurchaseVal,
     double totalPendingCol,
@@ -479,10 +481,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               }
             }
             var activeDispatchCount = 0;
+            var pendingIssueCount = 0;
             for (final d in provider.deliveryDispatches) {
-              if (d.isActiveForDriver &&
-                  pendingFirmById[d.pendingBillId] == activeFirm) {
+              final dFirm = pendingFirmById[d.pendingBillId] ?? d.businessName;
+              if (d.isActiveForDriver && dFirm == activeFirm) {
                 activeDispatchCount++;
+              }
+              if (d.hasPendingIssue && dFirm == activeFirm) {
+                pendingIssueCount++;
               }
             }
             final computed = (
@@ -491,6 +497,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               purchaseCount: purchaseCount,
               readyForDispatchCount: readyForDispatchCount,
               activeDispatchCount: activeDispatchCount,
+              pendingIssueCount: pendingIssueCount,
               totalSalesVal: totalSalesVal,
               totalPurchaseVal: totalPurchaseVal,
               totalPendingCol: totalPendingCol,
@@ -505,6 +512,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final purchaseCount = kpi.purchaseCount;
     final readyForDispatchCount = kpi.readyForDispatchCount;
     final activeDispatchCount = kpi.activeDispatchCount;
+    final pendingIssueCount = kpi.pendingIssueCount;
     final totalSalesVal = kpi.totalSalesVal;
     final totalPurchaseVal = kpi.totalPurchaseVal;
     final totalPendingCol = kpi.totalPendingCol;
@@ -689,6 +697,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               ],
             ),
             actions: [
+              if (provider.currentUser?.isSuperAdmin == true)
+                TextButton.icon(
+                  onPressed: () => BackupRestoreScreen.open(context),
+                  icon: const Icon(Icons.backup_outlined, color: Colors.white, size: 17),
+                  label: const Text('Backup / Restore', style: TextStyle(color: Colors.white, fontSize: 11)),
+                ),
               if (MediaQuery.sizeOf(context).width >= 1120) ...[
                 Padding(
                   padding: const EdgeInsets.only(right: 5),
@@ -920,7 +934,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
                               : 'Delivery Dispatch ($activeDispatchCount Active)',
                         ),
-                        const Tab(text: 'Delivery Process'),
+                        Tab(
+                          text: pendingIssueCount > 0
+                              ? 'Delivery Process ($pendingIssueCount Issue${pendingIssueCount == 1 ? "" : "s"})'
+                              : 'Delivery Process',
+                        ),
                         const Tab(text: 'Receipt Collection'),
                         const Tab(text: 'Day Book (F10)'),
                         const Tab(text: 'Stock & Catalog'),

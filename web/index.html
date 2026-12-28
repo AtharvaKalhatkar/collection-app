@@ -187,7 +187,7 @@
     <div class="boot-title">Purva Enterprises</div>
     <div class="boot-sub">Opening app...</div>
     <div class="boot-spinner"></div>
-    <button id="app-boot-retry" onclick="window.location.reload()">Retry opening app</button>
+    <button id="app-boot-retry" onclick="window.retryAppBoot()">Retry opening app</button>
   </div>
 
   <!-- PWA Install Banner -->
@@ -209,10 +209,26 @@
     // Remove HTML boot splash once Flutter paints its first frame
     (function() {
       window.__flutterFirstFramePainted = false;
+      window.setAppBootStatus = function(message, failed) {
+        if (window.__flutterFirstFramePainted) return;
+        var status = document.querySelector('#app-boot-splash .boot-sub');
+        if (status) status.textContent = message;
+        if (failed) {
+          var retry = document.getElementById('app-boot-retry');
+          if (retry) retry.style.display = 'inline-block';
+        }
+      };
+      window.retryAppBoot = function() {
+        // Retry app code without deleting local bills, photos or login data.
+        var url = new URL(window.location.href);
+        url.searchParams.set('app-retry', String(Date.now()));
+        window.location.replace(url.toString());
+      };
+      window.setAppBootStatus('Downloading app and display engine…');
       var retryTimer = setTimeout(function() {
         if (window.__flutterFirstFramePainted) return;
         var status = document.querySelector('#app-boot-splash .boot-sub');
-        if (status) status.textContent = 'Startup is taking longer than expected. You can wait or retry.';
+        if (status) status.textContent += ' Please keep this tab open, or retry if it has stopped.';
         var btn = document.getElementById('app-boot-retry');
         if (btn) btn.style.display = 'inline-block';
       }, 20000);
@@ -257,19 +273,8 @@
             var prev = null;
             try { prev = localStorage.getItem('app_deploy_signature_v1'); } catch (_) {}
             try { localStorage.setItem('app_deploy_signature_v1', sig); } catch (_) {}
-            if (prev && prev !== sig && window.__flutterFirstFramePainted) {
-              Promise.resolve(
-                'caches' in window
-                  ? caches.keys().then(function(ks) {
-                      return Promise.all(
-                        ks
-                          .filter(function(k) { return k.indexOf('daily-collection-engine-') !== 0; })
-                          .map(function(k) { return caches.delete(k); })
-                      );
-                    })
-                  : null
-              ).finally(triggerAppReload);
-            }
+            // The worker owns release-cache cleanup. Deleting all caches here
+            // discards the new bundle and forces another full startup download.
           })
           .catch(function() {});
       }
@@ -277,16 +282,14 @@
         var hadController = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function() {
           if (!hadController || reloadingForUpdate) return;
-          // Allow one clean reload if a newer Service Worker takes over before first frame
-          // (so slow legacy SW/bootstrap is upgraded immediately), but never loop.
-          try {
-            if (!window.__flutterFirstFramePainted && sessionStorage.getItem('app_sw_ctrl_reloaded') === '1') {
-              return;
-            }
-            sessionStorage.setItem('app_sw_ctrl_reloaded', '1');
-          } catch (_) {}
-          reloadingForUpdate = true;
-          window.location.reload();
+          // Never interrupt the download/engine while first boot is in flight.
+          triggerAppReload();
+        });
+        navigator.serviceWorker.addEventListener('message', function(event) {
+          var data = event.data;
+          if (data && data.type === 'APP_DOWNLOAD_PROGRESS' && !window.__flutterFirstFramePainted) {
+            window.setAppBootStatus('Downloading ' + data.label + ': ' + (data.bytes / 1048576).toFixed(1) + ' MB…');
+          }
         });
         navigator.serviceWorker.getRegistrations()
           .then(function(regs) {
@@ -488,6 +491,16 @@
     }
 
     // Do NOT pre-warm external 15 MB OCR models during initial boot; OCR loads on first scan.
+
+    // One pass for fuel amounts; no multi-page invoice crops or startup downloads.
+    window.extractFuelTextFromBase64 = async function(base64Data, callback) {
+      try {
+        const worker = await initTesseractWorker();
+        if (!worker) { callback(null); return; }
+        const result = await worker.recognize('data:image/jpeg;base64,' + base64Data);
+        callback(result?.data?.text || null);
+      } catch (_) { callback(null); }
+    };
 
     window.extractBillTextFromBase64 = async function(base64Data, callback) {
       try {

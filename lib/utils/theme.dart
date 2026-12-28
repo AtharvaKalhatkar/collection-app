@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -232,6 +233,57 @@ class AppTheme {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: SmoothSlideFadePageTransitionsBuilder(),
+          TargetPlatform.linux: SmoothSlideFadePageTransitionsBuilder(),
+          TargetPlatform.windows: SmoothSlideFadePageTransitionsBuilder(),
+          TargetPlatform.fuchsia: SmoothSlideFadePageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        },
+      ),
+    );
+  }
+}
+
+/// Lightweight GPU-composited slide + fade page transition across routes.
+/// Avoids heavy zoom snapshot scaling on Web PWA and mobile Android devices.
+class SmoothSlideFadePageTransitionsBuilder extends PageTransitionsBuilder {
+  const SmoothSlideFadePageTransitionsBuilder();
+
+  static final Animatable<Offset> _incomingSlideTween = Tween<Offset>(
+    begin: const Offset(0.045, 0.0),
+    end: Offset.zero,
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+  static final Animatable<double> _incomingFadeTween = Tween<double>(
+    begin: 0.0,
+    end: 1.0,
+  ).chain(CurveTween(curve: const Interval(0.0, 0.72, curve: Curves.easeOut)));
+
+  static final Animatable<Offset> _outgoingParallaxTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.02, 0.0),
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return SlideTransition(
+      position: secondaryAnimation.drive(_outgoingParallaxTween),
+      child: SlideTransition(
+        position: animation.drive(_incomingSlideTween),
+        child: FadeTransition(
+          opacity: animation.drive(_incomingFadeTween),
+          child: child,
+        ),
       ),
     );
   }

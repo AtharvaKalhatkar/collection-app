@@ -493,9 +493,26 @@ class OrderCatalogService {
     int unitsPerCase = 0,
   }) {
     final product = findProductById(productId);
+    // Older orders saved "Family name (pack label)" as their product name.
+    // That suffix is not a user rename: retain the SKU/variant lookup so bills
+    // use its exact Tally name. Real custom names still remain untouched.
+    var lookupName = productName;
+    for (final label in [variantLabel ?? '', packing]) {
+      if (label.trim().isEmpty) continue;
+      final suffix = ' (${label.trim()})';
+      if (!productName.trim().endsWith(suffix)) continue;
+      final baseName = productName.trim().substring(
+        0,
+        productName.trim().length - suffix.length,
+      );
+      if (_builtInNameById[productId] == baseName.trim().toLowerCase()) {
+        lookupName = baseName;
+        break;
+      }
+    }
     final renamed =
-        isBuiltInProductRenamed(productId, productName) ||
-        (product?.customNameLock == true && product?.name == productName);
+        isBuiltInProductRenamed(productId, lookupName) ||
+        (product?.customNameLock == true && product?.name == lookupName);
     final multiVariant = product?.hasMultiVariants ?? false;
     // New flat-SKU order lines store the catalog name verbatim. A surviving
     // internal pack label still identifies stock, but must not replace that
@@ -503,10 +520,10 @@ class OrderCatalogService {
     final isFlatCatalogSnapshot =
         product != null &&
         !multiVariant &&
-        productName.trim() == product.name.trim();
+        lookupName.trim() == product.name.trim();
     return formatOfficialTallyStockItemName(
       productId: productId,
-      productName: productName,
+      productName: lookupName,
       variantLabel: variantLabel,
       packing: packing,
       mrp: mrp,

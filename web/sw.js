@@ -13,7 +13,7 @@ const PRECACHE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(ENGINE_CACHE_NAME).then((cache) => {
+    caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(PRECACHE_ASSETS).catch((err) => {
         console.warn('Pre-cache asset warning:', err);
       });
@@ -85,6 +85,66 @@ function cacheInBackground(event, cacheName, request, response) {
   } catch (_) {}
 }
 
+async function cachedResponse(cacheName, request) {
+  let timer;
+  try {
+    return await Promise.race([
+      caches.open(cacheName).then(cache => cache.match(request)),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500); })
+    ]);
+  } catch (_) { return null; }
+  finally { clearTimeout(timer); }
+}
+
+function withProgress(event, response, label) {
+  if (!response || !response.ok || !response.body || !event.clientId) return response;
+  let received = 0, lastSent = 0;
+  const client = self.clients.get(event.clientId).catch(() => null);
+  const body = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      if (Date.now() - lastSent > 400) {
+        lastSent = Date.now();
+        const bytes = received;
+        client.then(c => { if (c) c.postMessage({ type: 'APP_DOWNLOAD_PROGRESS', bytes, label }); });
+      }
+      controller.enqueue(chunk);
+    }
+  }));
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function shellResponse(event) {
+  const cached = await cachedResponse(CACHE_NAME, event.request);
+  const controller = new AbortController();
+  let timer;
+  try {
+    const response = await Promise.race([
+      (async () => {
+        const response = await fetch(event.request, { cache: 'no-store', signal: controller.signal });
+        // Fetch resolves on headers. Also bound a stalled HTML/bootstrap body.
+        if (response.ok) await response.clone().arrayBuffer();
+        return response;
+      })(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => { controller.abort(); reject(new Error('Shell timeout')); }, 6000);
+      })
+    ]);
+    if (response && response.ok) cacheInBackground(event, CACHE_NAME, event.request, response);
+    return response && response.ok ? response : (cached || response);
+  } catch (_) {
+    if (cached) return cached;
+    if (event.request.mode === 'navigate') {
+      const index = await cachedResponse(CACHE_NAME, new URL('index.html', self.registration.scope).href);
+      if (index) return index;
+    }
+    return Response.error();
+  } finally { clearTimeout(timer); }
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
@@ -104,12 +164,14 @@ self.addEventListener('fetch', (event) => {
   //    Serve strictly Cache-First from ENGINE_CACHE_NAME across deploys so 5.4 MB WASM never re-downloads.
   if (url.origin === self.location.origin && isEngineOrStaticAsset(url)) {
     event.respondWith((async () => {
-      const cache = await caches.open(ENGINE_CACHE_NAME);
-      const cached = await cache.match(event.request);
+      const cacheName = url.pathname.includes('/canvaskit/') ? ENGINE_CACHE_NAME : CACHE_NAME;
+      const cached = await cachedResponse(cacheName, event.request);
       if (cached) return cached;
-      const response = await fetchWithCdnFallback(event.request, relPath);
+      const networkResponse = await fetchWithCdnFallback(event.request, relPath);
+      const response = url.pathname.includes('/canvaskit/')
+        ? withProgress(event, networkResponse, 'display engine') : networkResponse;
       if (response && response.ok) {
-        cacheInBackground(event, ENGINE_CACHE_NAME, event.request, response);
+        cacheInBackground(event, cacheName, event.request, response);
       }
       return response;
     })());
@@ -122,10 +184,9 @@ self.addEventListener('fetch', (event) => {
       (/\.(?:js|mjs)$/.test(url.pathname)) &&
       !isAppShellOrMetadataRequest(event.request, url)) {
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(event.request);
+      const cached = await cachedResponse(CACHE_NAME, event.request);
       if (cached) return cached;
-      const response = await fetchWithCdnFallback(event.request, relPath);
+      const response = withProgress(event, await fetchWithCdnFallback(event.request, relPath), 'app update');
       if (response && response.ok) {
         cacheInBackground(event, CACHE_NAME, event.request, response);
       }
@@ -136,22 +197,7 @@ self.addEventListener('fetch', (event) => {
 
   // 3. App shell HTML & release metadata: Network-First so new versions activate cleanly.
   if (url.origin === self.location.origin && isAppShellOrMetadataRequest(event.request, url)) {
-    event.respondWith(
-      fetch(event.request, { cache: 'no-store' })
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-            cacheInBackground(event, CACHE_NAME, event.request, networkResponse);
-          }
-          return networkResponse;
-        })
-        .catch(() =>
-          caches.match(event.request).then((cached) => {
-            if (cached) return cached;
-            if (event.request.mode === 'navigate') return caches.match('./index.html');
-            return Response.error();
-          })
-        )
-    );
+    event.respondWith(shellResponse(event));
     return;
   }
 });

@@ -70,10 +70,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
   bool _isReadingCheque = false;
   bool _isSaving = false;
   late final Map<int, TextEditingController> _cashCountCtrls;
+  late final Map<int, TextEditingController> _cashReturnCtrls;
   bool _updatingCashFromCounter = false;
 
   void _clearCashCounterCounts() {
     for (final controller in _cashCountCtrls.values) {
+      controller.clear();
+    }
+    for (final controller in _cashReturnCtrls.values) {
       controller.clear();
     }
   }
@@ -85,8 +89,11 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
 
   Map<int, int> _cashCounts() => extractCashDenominationCounts(_cashCountCtrls);
 
+  Map<int, int> _cashReturnCounts() =>
+      extractCashDenominationCounts(_cashReturnCtrls);
+
   void _updateAmountFromCashCounts() {
-    final total = sumCashDenominations(_cashCounts());
+    final total = netCashDenominationsTotal(_cashCounts(), _cashReturnCounts());
     _updatingCashFromCounter = true;
     if (total > 0) {
       _collectedAmountController.text = total.toString();
@@ -101,6 +108,10 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
   void initState() {
     super.initState();
     _cashCountCtrls = {
+      for (final denomination in kCashDenominations)
+        denomination: TextEditingController(),
+    };
+    _cashReturnCtrls = {
       for (final denomination in kCashDenominations)
         denomination: TextEditingController(),
     };
@@ -125,6 +136,9 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
   void dispose() {
     _collectedAmountController.removeListener(_handleCollectedAmountChanged);
     for (final controller in _cashCountCtrls.values) {
+      controller.dispose();
+    }
+    for (final controller in _cashReturnCtrls.values) {
       controller.dispose();
     }
     _billNoController.dispose();
@@ -508,23 +522,17 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
     }
 
     final cashCounts = _cashCounts();
+    final cashReturnCounts = _cashReturnCounts();
     if (_selectedMode == PaymentMode.cash) {
-      if (cashCounts.isEmpty) {
+      final err = validateCashCounterEntry(
+        cashAmount: collAmt,
+        received: cashCounts,
+        returned: cashReturnCounts,
+        requireNonEmpty: true,
+      );
+      if (err != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enter cash note or coin counts before saving'),
-          ),
-        );
-        return;
-      }
-      final countedTotal = sumCashDenominations(cashCounts);
-      if ((countedTotal - collAmt).abs() > 0.50) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Cash count (${CurrencyFormatter.format(countedTotal.toDouble())}) must match cash amount (${CurrencyFormatter.format(collAmt)})',
-            ),
-          ),
+          SnackBar(content: Text(err)),
         );
         return;
       }
@@ -573,6 +581,10 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
         remarks: collectionRemarks.isEmpty ? null : collectionRemarks,
         cashDenominations: _selectedMode == PaymentMode.cash
             ? Map.unmodifiable(cashCounts)
+            : null,
+        cashReturnedDenominations:
+            _selectedMode == PaymentMode.cash && cashReturnCounts.isNotEmpty
+            ? Map.unmodifiable(cashReturnCounts)
             : null,
         salesmanName: provider.salesmanName,
         collectedAt: _collectionDate,
@@ -1891,8 +1903,12 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                           ),
                           fieldKeyPrefix:
                               'record_coll_cash_denomination_count_',
+                          returnedFieldKeyPrefix:
+                              'record_coll_cash_return_denomination_count_',
                           controllers: _cashCountCtrls,
+                          returnedControllers: _cashReturnCtrls,
                           cashAmount: _collectedAmount,
+                          targetBillAmount: _billAmount > 0 ? _billAmount : null,
                           onChanged: _updateAmountFromCashCounts,
                         ),
                       ],

@@ -1,3 +1,5 @@
+import 'tally_company_wise_names_data.dart';
+
 /// Canonical Tally Stock Item names extracted directly from official
 /// Purva Enterprises & Manas Sales Tally Stock Summary / HSN Excel masters.
 const Map<String, String> tallyExactStockItemNames = {
@@ -4925,6 +4927,8 @@ String formatOfficialTallyStockItemName({
   bool preserveExactName = false,
 }) {
   final cleanNameRaw = productName.trim();
+  final suppliedName = exactCompanyWiseTallyName(cleanNameRaw);
+  if (suppliedName != null) return suppliedName;
   if (preserveExactName && cleanNameRaw.isNotEmpty) {
     return cleanNameRaw;
   }
@@ -4933,14 +4937,17 @@ String formatOfficialTallyStockItemName({
   if (allowOfficialLookup) {
     final exactKey = '$productId|$cleanVar';
     final exact =
-        tallyExactStockItemNames[exactKey] ?? manasExactStockItemNames[exactKey];
-    if (exact != null && exact.isNotEmpty) return exact;
+        tallyExactStockItemNames[exactKey] ??
+        manasExactStockItemNames[exactKey];
+    if (exact != null && exact.isNotEmpty) {
+      return exactCompanyWiseTallyName(exact) ?? exact;
+    }
     if (cleanVar.isEmpty) {
       final fallbackExact =
           tallyExactStockItemNames['$productId|'] ??
           manasExactStockItemNames['$productId|'];
       if (fallbackExact != null && fallbackExact.isNotEmpty) {
-        return fallbackExact;
+        return exactCompanyWiseTallyName(fallbackExact) ?? fallbackExact;
       }
     }
   }
@@ -5032,7 +5039,8 @@ String formatOfficialTallyStockItemName({
   if (hasNewTag) {
     parts.add('New');
   }
-  return parts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final formatted = parts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  return exactCompanyWiseTallyName(formatted) ?? formatted;
 }
 
 /// Exact Tally stock-item names for the Manas StkSum catalog.

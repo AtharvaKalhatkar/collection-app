@@ -1,3 +1,4 @@
+import 'backup_restore_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -19,6 +20,7 @@ import 'collection_details_dialog.dart';
 import 'add_shop_screen.dart';
 import '../widgets/payment_qr_dialog.dart';
 import 'profile_screen.dart';
+import 'fuel_register_screen.dart';
 import 'live_staff_locations_screen.dart';
 import 'admin_products_screen.dart';
 import 'office_billing_hub_screen.dart';
@@ -198,7 +200,7 @@ class HomeDashboardScreen extends StatelessWidget {
                                 padding: const EdgeInsets.only(top: 2.0),
                                 child: Text(
                                   'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""}${item.chequeNumber != null ? " • Cheque ${item.chequeNumber}" : ""}${item.chequeDate != null ? " • Cheque date ${DateFormat('dd MMM yyyy').format(item.chequeDate!)}" : ""} • ${provider.formatOutletDisplay(item.routeName)} • $timeStr'
-                                  '${item.paymentMode == PaymentMode.cash && item.cashDenominations?.isNotEmpty == true ? "\n${formatCashDenominationsSummary(item.cashDenominations)}" : ""}',
+                                  '${item.paymentMode == PaymentMode.cash && (item.cashDenominations?.isNotEmpty == true || item.cashReturnedDenominations?.isNotEmpty == true) ? "\n${formatCashDenominationsSummary(item.cashDenominations, returnedDenominations: item.cashReturnedDenominations)}" : ""}',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.blueGrey.shade600,
@@ -2479,6 +2481,9 @@ class HomeDashboardScreen extends StatelessWidget {
     required bool isDesktopGrid,
   }) {
     final specs = <_HomeToolSpec>[
+      if (currentUser?.isSuperAdmin == true)
+        _HomeToolSpec(title: 'Backup & Restore', icon: Icons.backup_outlined,
+          color: const Color(0xFF0F766E), onTap: () => BackupRestoreScreen.open(context)),
       _HomeToolSpec(
         title: 'Upload Bill',
         icon: Icons.add_photo_alternate_outlined,
@@ -2554,6 +2559,15 @@ class HomeDashboardScreen extends StatelessWidget {
         ),
       ],
       if (currentUser?.isSuperAdmin == true) ...[
+        _HomeToolSpec(
+          title: 'CNG / Petrol records',
+          icon: Icons.local_gas_station_outlined,
+          color: const Color(0xFF0D9488),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const FuelRegisterScreen()),
+          ),
+        ),
         _HomeToolSpec(
           title: 'Live Staff Tracking',
           icon: Icons.share_location_outlined,
@@ -2852,7 +2866,7 @@ class HomeDashboardScreen extends StatelessWidget {
                           ),
                           Text(
                             'Bill #${visible[i].billNumber} • ${visible[i].paymentMode.displayName}'
-                            '${visible[i].paymentMode == PaymentMode.cash && visible[i].cashDenominations?.isNotEmpty == true ? " • ${formatCashDenominationsSummary(visible[i].cashDenominations)}" : ""}',
+                            '${visible[i].paymentMode == PaymentMode.cash && (visible[i].cashDenominations?.isNotEmpty == true || visible[i].cashReturnedDenominations?.isNotEmpty == true) ? " • ${formatCashDenominationsSummary(visible[i].cashDenominations, returnedDenominations: visible[i].cashReturnedDenominations)}" : ""}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

@@ -1,4 +1,5 @@
-import 'dart:typed_data';
+import 'dart:convert';
+import 'package:flutter/services.dart';
 
 class OcrExtractedText {
   final String fullText;
@@ -18,7 +19,23 @@ class OcrExtractedText {
 }
 
 class OcrBridge {
-  static Future<OcrExtractedText?> extractTextFromBase64(String base64Image) async {
+  static Future<String?> extractFuelTextFromBase64(String base64Image) async {
+    try {
+      return await const MethodChannel('com.purva.daily_collection/fuel_ocr')
+          .invokeMethod<String>('readText', {
+            'bytes': base64Decode(base64Image),
+          })
+          .timeout(const Duration(seconds: 8));
+    } on MissingPluginException {
+      return null; // Non-Android platforms use cloud recognition when configured.
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  static Future<OcrExtractedText?> extractTextFromBase64(
+    String base64Image,
+  ) async {
     return null;
   }
 
@@ -30,4 +47,3 @@ class OcrBridge {
     return null;
   }
 }
-

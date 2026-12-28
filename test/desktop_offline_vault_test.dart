@@ -311,6 +311,7 @@ void main() {
       addTearDown(p2.dispose);
       expect(p2.allShops, isEmpty);
 
+      p2.setCurrentUser(UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin));
       final summary = await p2.restoreOfflineDatabaseBackup(bytes);
       expect(summary.restoredKeys, greaterThan(0));
       expect(p2.routes.map((r) => r.name), ['Manchar']);

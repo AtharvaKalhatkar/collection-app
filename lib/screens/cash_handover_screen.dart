@@ -576,7 +576,11 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                           final item = bills[idx];
                           final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
                           final notesText = item.paymentMode == PaymentMode.cash
-                              ? formatCashDenominationsSummary(item.cashDenominations)
+                              ? formatCashDenominationsSummary(
+                                  item.cashDenominations,
+                                  returnedDenominations:
+                                      item.cashReturnedDenominations,
+                                )
                               : '';
                           return ListTile(
                             contentPadding: const EdgeInsets.symmetric(
@@ -1259,6 +1263,17 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   ),
               ],
             ),
+            if (receiptNotesSummary.totalReturned > 0.01) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Includes -${CurrencyFormatter.format(receiptNotesSummary.totalReturned)} change returned (Net ${CurrencyFormatter.format(receiptNotesSummary.totalFromNotes)})',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFB45309),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
 
             // Denominations List

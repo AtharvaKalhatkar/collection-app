@@ -1,0 +1,29 @@
+{
+  "name": "purva-backups",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "triggers": {
+    "crons": [
+      "17 * * * *"
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "purva-backups-private"
+    },
+    {
+      "binding": "PHOTOS",
+      "bucket_name": "purva-photos"
+    },
+    {
+      "binding": "FUEL",
+      "bucket_name": "purva-fuel-private"
+    }
+  ],
+  "vars": {
+    "SUPABASE_URL": "https://ytetqikoinacavzsxgop.supabase.co",
+    "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl0ZXRxaWtvaW5hY2F2enN4Z29wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE4NjIyMzksImV4cCI6MjEwNzQzODIzOX0.jTMxPpzD_llgfLgg1hH4zdJyADCD0BXxcuNwZdggpJU"
+  }
+}

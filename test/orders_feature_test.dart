@@ -2947,12 +2947,15 @@ void main() {
         expect(find.byKey(const ValueKey('hierarchy_rank_badge_w_s3')), findsOneWidget);
 
         // 1) Drag s3 (Rank #3) directly onto Rank #1 row (s1) to make s3 #1!
-        final dragS3 = find.byKey(const ValueKey('hierarchy_product_drag_w_s3'));
+        final dragS3 = find.byKey(const ValueKey('hierarchy_grip_w_s3_'));
         final dropRank1 = find.byKey(const ValueKey('hierarchy_rank_drop_w_s1'));
+        final targetSizeBeforeDrag = tester.getSize(dropRank1);
         final g1 = await tester.startGesture(tester.getCenter(dragS3));
         await tester.pump(const Duration(milliseconds: 120));
         await g1.moveTo(tester.getCenter(dropRank1));
         await tester.pump();
+        expect(tester.getSize(dropRank1), targetSizeBeforeDrag,
+            reason: 'Hover must not move the rows while choosing a drop position');
         await g1.up();
         await tester.pumpAndSettle();
 

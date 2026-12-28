@@ -638,7 +638,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   ) async {
     if (entries.length <= 1) return;
     final clampedRank = targetRankOneBased.clamp(1, entries.length);
-    if (entry.isSingleMultiVariantProduct && entry.variant != null) {
+    final targetEntry = entries[clampedRank - 1];
+    if (entry.variant != null && targetEntry.variant != null &&
+        entry.product.id == targetEntry.product.id) {
       final p =
           OrderCatalogService.findProductById(entry.product.id) ??
           entry.product;
@@ -648,8 +650,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       final fromIdx = sorted.indexWhere(
         (v) => v.label.trim().toLowerCase() == entry.variant!.label.trim().toLowerCase(),
       );
-      final toIdx = clampedRank - 1;
-      if (fromIdx == -1 || fromIdx == toIdx) return;
+      final toIdx = sorted.indexWhere((v) =>
+          v.label.trim().toLowerCase() == targetEntry.variant!.label.trim().toLowerCase());
+      if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return;
       final moved = sorted.removeAt(fromIdx);
       sorted.insert(toIdx, moved);
       await provider.reorderMultiVariantProductVariants(
@@ -662,7 +665,6 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     final skus = List<CatalogProduct>.from(group.skus);
     final fromIdx = skus.indexWhere((s) => s.id == entry.product.id);
     if (fromIdx == -1) return;
-    final targetEntry = entries[clampedRank - 1];
     final toIdx = skus
         .indexWhere((s) => s.id == targetEntry.product.id)
         .clamp(0, skus.length - 1);
@@ -778,7 +780,20 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       ),
     );
     if (chosen != null) {
-      await _setExactRankInGroup(provider, group, entries, entry, chosen);
+      try {
+        await _setExactRankInGroup(provider, group, entries, entry, chosen);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Product ranking saved')),
+          );
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save ranking: $error')),
+          );
+        }
+      }
     }
   }
 
@@ -2251,6 +2266,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       child: MouseRegion(
         cursor: SystemMouseCursors.grab,
         child: Draggable<_DraggedCatalogItem>(
+          key: ValueKey('hierarchy_grip_${p.id}_${dragItem.variant?.label ?? ''}'),
           data: dragItem,
           dragAnchorStrategy: pointerDragAnchorStrategy,
           onDragStarted: () => _startDragging(dragItem),
@@ -2565,40 +2581,18 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       },
       builder: (_, candidateData, _) {
         final hovered = candidateData.isNotEmpty;
-        if (!hovered) return row;
-        final isSameGroup =
-            candidateData.first?.resolvedGroupNormKey == group.normKey;
-        final hasCustomRank = group.skus.any((s) => s.sortOrder != null);
-        return Container(
+        // Paint the insertion marker without replacing or resizing the row.
+        // An extra hover label shifted neighbouring targets during a drag.
+        return DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
             border: Border(
-              top: const BorderSide(color: AppTheme.primary, width: 3),
-              bottom: const BorderSide(color: AppTheme.primary, width: 1),
+              top: BorderSide(color: hovered ? AppTheme.primary : Colors.transparent, width: 3),
+              bottom: BorderSide(color: hovered ? AppTheme.primary : Colors.transparent, width: 1),
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                color: const Color(0xFFDBEAFE),
-                child: Text(
-                  isSameGroup
-                      ? 'Drop to set Rank #${entry.rank}'
-                      : (hasCustomRank
-                            ? 'Drop to add to "${group.title}" at #${entry.rank}'
-                            : 'Drop to add to "${group.title}"'),
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF1D4ED8),
-                  ),
-                ),
-              ),
-              row,
-            ],
-          ),
+          position: DecorationPosition.foreground,
+          child: row,
         );
       },
     );

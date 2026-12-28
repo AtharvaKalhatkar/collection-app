@@ -94,8 +94,9 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
       if (mounted) {
         setState(() {
           _isInitializing = false;
-          _initError =
-              'Could not access camera. Please allow camera permissions in your browser.';
+          _initError = e is TimeoutException
+              ? 'Camera did not respond. Allow camera access in the browser permission prompt, then tap Retry Camera.'
+              : 'Could not access camera. Please allow camera permissions in your browser.';
         });
       }
     }

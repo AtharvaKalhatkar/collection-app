@@ -40,6 +40,24 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
   String _shopSearch = '';
   int _collectionViewTab = 0; // 0 = Outlets (Pending Due Only), 1 = Maps (Pending Only)
 
+  Future<void> _syncOutlets(CollectionProvider provider) async {
+    final ok = await provider.syncAllWithCloud(
+      notify: true,
+      syncShopsAndRoutes: true,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Synced ${provider.shops.length} outlets'
+              : 'Offline — showing ${provider.shops.length} saved outlets',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -968,6 +986,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
         .where((s) => dueShopIds.contains(s.id))
         .length;
 
+    final searchText = _shopSearch.trim();
     final shopsInRoute = allVisibleOutlets.where((s) {
       if (!isAllRoutes) {
         if (s.routeId != _selectedRouteId) return false;
@@ -975,21 +994,32 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
       if (_selectedShopId != null && _selectedShopId!.isNotEmpty) {
         if (s.id != _selectedShopId) return false;
       }
-      if (_shopSearch.isNotEmpty) {
-        final q = _shopSearch.trim();
-        final qLower = q.toLowerCase();
-        return MarathiSearchHelper.matches(s.name, q) ||
+      if (searchText.isNotEmpty) {
+        final qLower = searchText.toLowerCase();
+        return MarathiSearchHelper.matches(s.name, searchText) ||
             provider
                 .formatOutletDisplay(s.name)
                 .toLowerCase()
                 .contains(qLower) ||
-            MarathiSearchHelper.matches(s.address, q) ||
+            MarathiSearchHelper.matches(s.address, searchText) ||
             (s.ownerName != null &&
-                MarathiSearchHelper.matches(s.ownerName!, q)) ||
-            s.mobileNumber.contains(q);
+                MarathiSearchHelper.matches(s.ownerName!, searchText)) ||
+            s.mobileNumber.contains(searchText);
       }
       return true;
     }).toList();
+    if (searchText.isNotEmpty && shopsInRoute.length > 1) {
+      final pq = MarathiSearchHelper.prepareQuery(searchText);
+      int rankShop(ShopModel s) {
+        final display = provider.formatOutletDisplay(s.name);
+        final nameRank = pq.rankFields([s.name, display]);
+        if (nameRank != null) return nameRank;
+        if (display.toLowerCase().contains(searchText.toLowerCase())) return 2;
+        return 4;
+      }
+
+      shopsInRoute.sort((a, b) => rankShop(a).compareTo(rankShop(b)));
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -1030,6 +1060,11 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
           ),
           if (MediaQuery.sizeOf(context).width >= 520) ...[
             IconButton(
+              icon: const Icon(Icons.sync_rounded, size: 20),
+              tooltip: 'Sync Outlets',
+              onPressed: () => _syncOutlets(provider),
+            ),
+            IconButton(
               icon: const Icon(Icons.low_priority_rounded, size: 20),
               tooltip: 'Reorder Outlets',
               onPressed: () => _openReorderDialog(context, provider),
@@ -1068,7 +1103,9 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
               icon: const Icon(Icons.more_vert_rounded, size: 20),
               tooltip: 'Route Options',
               onSelected: (val) async {
-                if (val == 'reorder') {
+                if (val == 'sync') {
+                  await _syncOutlets(provider);
+                } else if (val == 'reorder') {
                   _openReorderDialog(context, provider);
                 } else if (val == 'add_route') {
                   final newRoute = await showDialog<RouteModel>(
@@ -1088,6 +1125,10 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                 }
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'sync',
+                  child: Text('Sync Outlets'),
+                ),
                 const PopupMenuItem(
                   value: 'add_route',
                   child: Text('Add Route'),
@@ -1263,7 +1304,12 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
               )
             else
               Expanded(
-                child: CustomScrollView(
+                child: RefreshIndicator(
+                  onRefresh: () => provider.syncAllWithCloud(
+                    notify: true,
+                    syncShopsAndRoutes: true,
+                  ),
+                  child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(
@@ -2589,6 +2635,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                 },
               ),
                   ],
+                ),
                 ),
               ),
           ],

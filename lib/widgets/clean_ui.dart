@@ -516,3 +516,114 @@ class OutletLanguageToggleButton extends StatelessWidget {
     );
   }
 }
+
+/// Defers [action] until the current route transition animation finishes so
+/// background network syncs or heavy work never drops frames mid-slide.
+void runAfterRouteTransition(BuildContext context, VoidCallback action) {
+  final routeAnim = ModalRoute.of(context)?.animation;
+  if (routeAnim == null || routeAnim.isCompleted) {
+    action();
+    return;
+  }
+  void listener(AnimationStatus status) {
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      routeAnim.removeStatusListener(listener);
+      if (context.mounted && status == AnimationStatus.completed) {
+        action();
+      }
+    }
+  }
+
+  routeAnim.addStatusListener(listener);
+}
+
+/// Lazy-mounted IndexedStack with a crisp 160ms directional fade+glide on tab
+/// switches. Unvisited tabs stay unbuilt until first opened (faster startup),
+/// while visited tabs keep their scroll/filter/draft state intact.
+class SmoothTabStack extends StatefulWidget {
+  final int index;
+  final List<WidgetBuilder> builders;
+  final bool lazy;
+
+  const SmoothTabStack({
+    super.key,
+    required this.index,
+    required this.builders,
+    this.lazy = true,
+  });
+
+  @override
+  State<SmoothTabStack> createState() => _SmoothTabStackState();
+}
+
+class _SmoothTabStackState extends State<SmoothTabStack>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+    value: 1.0,
+  );
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  late final Animation<double> _fade = Tween<double>(
+    begin: 0.86,
+    end: 1.0,
+  ).animate(_curved);
+  final Set<int> _visited = {};
+  int _direction = 1;
+
+  int get _clampedIndex => widget.builders.isEmpty
+      ? 0
+      : widget.index.clamp(0, widget.builders.length - 1);
+
+  @override
+  void initState() {
+    super.initState();
+    _visited.add(_clampedIndex);
+  }
+
+  @override
+  void didUpdateWidget(covariant SmoothTabStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextIdx = _clampedIndex;
+    _visited.add(nextIdx);
+    if (oldWidget.index != widget.index) {
+      _direction = widget.index >= oldWidget.index ? 1 : -1;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeIdx = _clampedIndex;
+    final children = List<Widget>.generate(widget.builders.length, (i) {
+      if (!widget.lazy || _visited.contains(i) || i == activeIdx) {
+        return widget.builders[i](context);
+      }
+      return const SizedBox.shrink();
+    });
+
+    final slide = Tween<Offset>(
+      begin: Offset(_direction * 0.02, 0.0),
+      end: Offset.zero,
+    ).animate(_curved);
+
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(
+        position: slide,
+        child: IndexedStack(index: activeIdx, children: children),
+      ),
+    );
+  }
+}

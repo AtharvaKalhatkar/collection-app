@@ -1,6 +1,6 @@
+import 'backup_restore_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import '../models/user_model.dart';
 import '../providers/collection_provider.dart';
 import '../providers/auth_provider.dart';
@@ -1039,6 +1039,7 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
 
+
           // 1. Staff & Role Management (Super Admin & Office)
           if (currentUser == null ||
               currentUser.isSuperAdmin ||
@@ -1596,82 +1597,16 @@ class ProfileScreen extends StatelessWidget {
           ),
           const Divider(height: 1),
 
-          // 4. Automated Cloud Backup (Runs every 4 days)
-          Material(
-            color: Colors.transparent,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppTheme.manasLight,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.cloud_sync_rounded,
-                  color: AppTheme.manasPrimary,
-                  size: 20,
-                ),
-              ),
-              title: const Text(
-                'Cloud Backup',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-              subtitle: Text(
-                provider.lastBackupTime != null
-                    ? 'Last: ${DateFormat('dd MMM, hh:mm a').format(provider.lastBackupTime!)}'
-                    : 'Auto-backup active',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11),
-              ),
-              trailing: ElevatedButton(
-                onPressed: () async {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Creating backup snapshot...'),
-                    ),
-                  );
-                  final ok = await provider.triggerManualBackup();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          ok
-                              ? (provider.isDesktopVaultActive
-                                    ? 'Backup saved to PC & synced!'
-                                    : 'Backup completed & verified in cloud!')
-                              : 'Backup failed. Check network.',
-                        ),
-                        backgroundColor: ok
-                            ? Colors.green.shade700
-                            : Colors.red.shade700,
-                      ),
-                    );
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.manasPrimary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  minimumSize: const Size(0, 32),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: const Text(
-                  'Backup Now',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                ),
-              ),
+          if (currentUser?.isSuperAdmin == true) ...[
+            ListTile(
+              leading: const Icon(Icons.cloud_done_outlined),
+              title: const Text('Automatic Backup & Restore'),
+              subtitle: const Text('Private cloud copies • Download or upload a backup'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => BackupRestoreScreen.open(context),
             ),
-          ),
-          const Divider(height: 1),
+            const Divider(height: 1),
+          ],
 
           // 4. Start Fresh / Clear Transactions
           if (currentUser == null || currentUser.isSuperAdmin) ...[

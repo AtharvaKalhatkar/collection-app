@@ -24,6 +24,7 @@ class SplitPaymentResult {
   >
   legs;
   final Map<int, int>? cashDenominations;
+  final Map<int, int>? cashReturnedDenominations;
   final DateTime? chequeDate;
   final String? chequePhotoBase64;
   final String? note;
@@ -33,6 +34,7 @@ class SplitPaymentResult {
   const SplitPaymentResult({
     required this.legs,
     this.cashDenominations,
+    this.cashReturnedDenominations,
     this.chequeDate,
     this.chequePhotoBase64,
     this.note,
@@ -76,6 +78,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
   final double availableOutletAdvance;
   final Map<PaymentMode, double>? initialModeAmounts;
   final Map<int, int>? initialCashDenominations;
+  final Map<int, int>? initialCashReturnedDenominations;
   final double initialDiscount;
   final bool initialExcessAsAdvance;
   final String? initialBankName;
@@ -105,6 +108,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
     this.availableOutletAdvance = 0.0,
     this.initialModeAmounts,
     this.initialCashDenominations,
+    this.initialCashReturnedDenominations,
     this.initialDiscount = 0.0,
     this.initialExcessAsAdvance = true,
     this.initialBankName,
@@ -137,6 +141,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   late TextEditingController _bankCtrl;
   late TextEditingController _chequeCtrl;
   late final Map<int, TextEditingController> _cashCountCtrls;
+  late final Map<int, TextEditingController> _cashReturnCtrls;
   final TextEditingController _refNoCtrl = TextEditingController();
   final TextEditingController _chequeNoCtrl = TextEditingController();
   final TextEditingController _chequeBankCtrl = TextEditingController();
@@ -154,6 +159,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   void initState() {
     super.initState();
     _cashCountCtrls = {
+      for (final denomination in _cashDenominations)
+        denomination: TextEditingController(),
+    };
+    _cashReturnCtrls = {
       for (final denomination in _cashDenominations)
         denomination: TextEditingController(),
     };
@@ -194,6 +203,13 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         for (final entry in widget.initialCashDenominations!.entries) {
           if (entry.value > 0 && _cashCountCtrls.containsKey(entry.key)) {
             _cashCountCtrls[entry.key]!.text = '${entry.value}';
+          }
+        }
+      }
+      if (widget.initialCashReturnedDenominations != null) {
+        for (final entry in widget.initialCashReturnedDenominations!.entries) {
+          if (entry.value > 0 && _cashReturnCtrls.containsKey(entry.key)) {
+            _cashReturnCtrls[entry.key]!.text = '${entry.value}';
           }
         }
       }
@@ -256,6 +272,9 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     for (final controller in _cashCountCtrls.values) {
       controller.clear();
     }
+    for (final controller in _cashReturnCtrls.values) {
+      controller.clear();
+    }
   }
 
   void _updateCashFromCounts() {
@@ -280,6 +299,9 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     for (final controller in _cashCountCtrls.values) {
       controller.dispose();
     }
+    for (final controller in _cashReturnCtrls.values) {
+      controller.dispose();
+    }
     _refNoCtrl.dispose();
     _chequeNoCtrl.dispose();
     _chequeBankCtrl.dispose();
@@ -299,7 +321,11 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
 
   Map<int, int> _cashCounts() => extractCashDenominationCounts(_cashCountCtrls);
 
-  int get _cashCounterTotal => sumCashDenominations(_cashCounts());
+  Map<int, int> _cashReturnCounts() =>
+      extractCashDenominationCounts(_cashReturnCtrls);
+
+  int get _cashCounterTotal =>
+      netCashDenominationsTotal(_cashCounts(), _cashReturnCounts());
 
   TextEditingController _controllerFor(PaymentMode mode) {
     switch (mode) {
@@ -411,27 +437,20 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     if (_isReadingCheque) return;
     final total = _totalReceiving;
     final counts = _cashCounts();
+    final returnCounts = _cashReturnCounts();
     if (((widget.showCashCounter && widget.requireCashCounter) ||
-            (counts.isNotEmpty &&
+            ((counts.isNotEmpty || returnCounts.isNotEmpty) &&
                 (widget.showCashCounter || widget.showCashCounterOnCash))) &&
         _cashAmt > 0.001) {
-      if (widget.showCashCounter &&
-          widget.requireCashCounter &&
-          counts.isEmpty) {
+      final err = validateCashCounterEntry(
+        cashAmount: _cashAmt,
+        received: counts,
+        returned: returnCounts,
+        requireNonEmpty: widget.showCashCounter && widget.requireCashCounter,
+      );
+      if (err != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enter cash note or coin counts before saving'),
-          ),
-        );
-        return;
-      }
-      if ((_cashCounterTotal - _cashAmt).abs() > 0.50) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Cash count (${CurrencyFormatter.format(_cashCounterTotal.toDouble())}) must match cash amount (${CurrencyFormatter.format(_cashAmt)})',
-            ),
-          ),
+          SnackBar(content: Text(err)),
         );
         return;
       }
@@ -531,6 +550,12 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                 _cashAmt > 0.001 &&
                 counts.isNotEmpty
             ? Map.unmodifiable(counts)
+            : null,
+        cashReturnedDenominations:
+            (widget.showCashCounter || widget.showCashCounterOnCash) &&
+                _cashAmt > 0.001 &&
+                returnCounts.isNotEmpty
+            ? Map.unmodifiable(returnCounts)
             : null,
         chequeDate: _chequeAmt > 0.001 ? _chequeDate : null,
         chequePhotoBase64: _chequeAmt > 0.001 ? _chequePhotoBase64 : null,
@@ -1219,7 +1244,11 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   Widget _buildCashCounter() {
     return CashCounterCard(
       controllers: _cashCountCtrls,
+      returnedControllers: _cashReturnCtrls,
       cashAmount: _cashAmt,
+      targetBillAmount: widget.balanceDue > 0
+          ? widget.balanceDue
+          : widget.billTotal,
       onChanged: _updateCashFromCounts,
     );
   }
@@ -1266,8 +1295,11 @@ class SplitPaymentBottomSheet {
     PaymentMode? initialMode,
     bool showCashCounter = false,
     double availableOutletAdvance = 0.0,
+    double? balanceDueOverride,
+    String? subtitleNote,
     String submitLabel = 'Save & Verify',
   }) {
+    final effectiveDue = balanceDueOverride ?? bill.balanceDue;
     return showModalBottomSheet<SplitPaymentResult>(
       context: context,
       isScrollControlled: true,
@@ -1327,7 +1359,7 @@ class SplitPaymentBottomSheet {
                                   ),
                                 ),
                                 Text(
-                                  '$shopDisplayName • Bill #${bill.billNumber} • Due ${CurrencyFormatter.format(bill.balanceDue)}',
+                                  '$shopDisplayName • Bill #${bill.billNumber} • Due ${CurrencyFormatter.format(effectiveDue)}',
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -1345,10 +1377,47 @@ class SplitPaymentBottomSheet {
                           ),
                         ],
                       ),
+                      if (subtitleNote != null &&
+                          subtitleNote.trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFFFCD34D),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 15,
+                                color: Color(0xFFB45309),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  subtitleNote.trim(),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       SplitPaymentEntryForm(
                         billTotal: bill.totalAmount,
-                        balanceDue: bill.balanceDue,
+                        balanceDue: effectiveDue,
                         firmName: bill.businessName,
                         allowZeroCredit: allowZeroCredit,
                         prefillFullCash: prefillFullCash,

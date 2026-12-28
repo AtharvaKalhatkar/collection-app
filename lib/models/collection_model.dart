@@ -79,6 +79,7 @@ class CollectionModel {
         collectedAt: journal?.date,
         billAllocations: const [],
         clearCashDenominations: true,
+        clearCashReturnedDenominations: true,
       );
     }
   }
@@ -111,6 +112,7 @@ class CollectionModel {
       ),
       billAllocations: matching,
       clearCashDenominations: true,
+      clearCashReturnedDenominations: true,
     );
   }
 
@@ -137,6 +139,7 @@ class CollectionModel {
       ),
       billAllocations: matching,
       clearCashDenominations: true,
+      clearCashReturnedDenominations: true,
     );
   }
 
@@ -156,6 +159,7 @@ class CollectionModel {
   final String? referenceNumber;
   final String? remarks;
   final Map<int, int>? cashDenominations;
+  final Map<int, int>? cashReturnedDenominations;
   final String salesmanName;
   final DateTime collectedAt;
   final DateTime billDate;
@@ -201,6 +205,7 @@ class CollectionModel {
     this.referenceNumber,
     this.remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
     this.salesmanName = 'Akash',
     DateTime? collectedAt,
     DateTime? billDate,
@@ -208,6 +213,9 @@ class CollectionModel {
        billAllocations = List.unmodifiable(billAllocations),
        interFirmJournals = List.unmodifiable(interFirmJournals),
        cashDenominations = _normalizeCashDenominations(cashDenominations),
+       cashReturnedDenominations = _normalizeCashDenominations(
+         cashReturnedDenominations,
+       ),
        photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
            ? List.unmodifiable(photosBase64)
            : (photoBase64 != null && photoBase64.isNotEmpty
@@ -268,12 +276,25 @@ class CollectionModel {
   }
 
   int get photosCount => allPhotoSources.length;
-  int get cashCountedTotal =>
+
+  /// Gross notes/coins handed over by the customer before returning change.
+  int get cashReceivedTotal =>
       cashDenominations?.entries.fold<int>(
         0,
         (total, entry) => total + entry.key * entry.value,
       ) ??
       0;
+
+  /// Notes/coins returned to the customer as change.
+  int get cashReturnedTotal =>
+      cashReturnedDenominations?.entries.fold<int>(
+        0,
+        (total, entry) => total + entry.key * entry.value,
+      ) ??
+      0;
+
+  /// Net cash retained (`cashReceivedTotal - cashReturnedTotal`).
+  int get cashCountedTotal => cashReceivedTotal - cashReturnedTotal;
 
   static Map<int, int>? _normalizeCashDenominations(
     Map<int, int>? denominations,
@@ -322,6 +343,10 @@ class CollectionModel {
       'cashDenominations': cashDenominations?.map(
         (denomination, count) => MapEntry(denomination.toString(), count),
       ),
+      if (cashReturnedDenominations != null)
+        'cashReturnedDenominations': cashReturnedDenominations!.map(
+          (denomination, count) => MapEntry(denomination.toString(), count),
+        ),
       'salesmanName': salesmanName,
       'collectedAt': collectedAt.toIso8601String(),
       'billDate': billDate.toIso8601String(),
@@ -332,6 +357,7 @@ class CollectionModel {
     final json = toJson()
       ..remove('billingType')
       ..remove('cashDenominations')
+      ..remove('cashReturnedDenominations')
       ..remove('billAllocations')
       ..remove('receiptStatus')
       ..remove('discountAmount')
@@ -347,6 +373,7 @@ class CollectionModel {
         billingType != BillingType.withGst ||
         hasBillAllocations ||
         receiptStatus != 'received' ||
+        cashReturnedDenominations != null ||
         discountAmount > 0.0001 ||
         advanceCredited > 0.0001) {
       final metadata = {
@@ -355,6 +382,10 @@ class CollectionModel {
         'cashDenominations': cashDenominations?.map(
           (k, v) => MapEntry('$k', v),
         ),
+        if (cashReturnedDenominations != null)
+          'cashReturnedDenominations': cashReturnedDenominations!.map(
+            (k, v) => MapEntry('$k', v),
+          ),
         'billAllocations': billAllocations.map((a) => a.toJson()).toList(),
         'interFirmJournals': interFirmJournals.map((j) => j.toJson()).toList(),
         'isAccountingReceipt': isAccountingReceipt,
@@ -496,6 +527,12 @@ class CollectionModel {
             metadata?['cashDenominations'] ?? json['cashDenominations'],
           ) ??
           cloudCashCounter?.cashDenominations,
+      cashReturnedDenominations:
+          _parseCashDenominations(
+            metadata?['cashReturnedDenominations'] ??
+                json['cashReturnedDenominations'],
+          ) ??
+          cloudCashCounter?.cashReturnedDenominations,
       salesmanName: json['salesmanName'] as String? ?? 'Akash',
       collectedAt: collDate,
       billDate: bDate,
@@ -517,7 +554,11 @@ class CollectionModel {
     return _normalizeCashDenominations(denominations);
   }
 
-  static ({String? remarks, Map<int, int> cashDenominations})?
+  static ({
+    String? remarks,
+    Map<int, int> cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
+  })?
   _decodeCloudCashCounter(String? value) {
     if (value == null || !value.startsWith(_cashCounterCloudPrefix)) {
       return null;
@@ -529,11 +570,18 @@ class CollectionModel {
       final denominations = _parseCashDenominations(
         payload['cashDenominations'],
       );
+      final returned = _parseCashDenominations(
+        payload['cashReturnedDenominations'],
+      );
       final remarks = payload['remarks'];
       if (denominations == null || (remarks != null && remarks is! String)) {
         return null;
       }
-      return (remarks: remarks as String?, cashDenominations: denominations);
+      return (
+        remarks: remarks as String?,
+        cashDenominations: denominations,
+        cashReturnedDenominations: returned,
+      );
     } on FormatException {
       return null;
     }
@@ -571,6 +619,8 @@ class CollectionModel {
     String? remarks,
     Map<int, int>? cashDenominations,
     bool clearCashDenominations = false,
+    Map<int, int>? cashReturnedDenominations,
+    bool clearCashReturnedDenominations = false,
     String? salesmanName,
     DateTime? collectedAt,
     DateTime? billDate,
@@ -616,6 +666,9 @@ class CollectionModel {
       cashDenominations: clearCashDenominations
           ? null
           : (cashDenominations ?? this.cashDenominations),
+      cashReturnedDenominations: clearCashReturnedDenominations
+          ? null
+          : (cashReturnedDenominations ?? this.cashReturnedDenominations),
       salesmanName: salesmanName ?? this.salesmanName,
       collectedAt: collectedAt ?? this.collectedAt,
       billDate: billDate ?? this.billDate,

@@ -447,5 +447,188 @@ void main() {
         expect(find.textContaining('Notes: ₹500×2'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'MakeCollectionScreen records ₹388 bill with ₹400 given and ₹12 return, displays return breakdown, and computes exact handover net',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final superAdmin = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        final route = RouteModel(id: 'r_ret_1', name: 'Chakan');
+        final staff = UserModel(
+          id: 'u_ret_staff',
+          name: 'Ravi Collector',
+          phone: '9000011112',
+          password: 'pass',
+          role: UserRole.collection,
+          assignedRouteIds: [route.id],
+        );
+        final shop = ShopModel(
+          id: 's_ret_1',
+          name: 'Laxmi Stores',
+          address: 'Bazar Peth',
+          mobileNumber: '9822001133',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final now = DateTime.now();
+        final bill = PendingBillModel(
+          id: 'pb_ret_388',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: now,
+          deliveryDate: now,
+          billNumber: 'PE-388',
+          totalAmount: 388,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([
+            superAdmin.toJson(),
+            staff.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': staff.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_pending_bills_v1': [jsonEncode(bill.toJson())],
+          'app_collections_v1': const <String>[],
+        });
+        LocationTrackingService().setMockLivePosition(null, null);
+        addTearDown(
+          () => LocationTrackingService().setMockLivePosition(null, null),
+        );
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        provider.setCurrentUser(staff);
+        provider.updateProfile(
+          name: staff.name,
+          phone: staff.phone,
+          role: staff.roleDisplayName,
+        );
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              key: const ValueKey('test_ret_make_coll_app'),
+              home: MakeCollectionScreen(
+                initialBusiness: bill.businessName,
+                initialRouteId: bill.routeId,
+                initialPendingBillId: bill.id,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter ₹200 × 2 = ₹400 given by customer
+        final n200 = find.byKey(
+          const ValueKey('make_coll_cash_denomination_count_200'),
+        );
+        await tester.ensureVisible(n200);
+        await tester.pumpAndSettle();
+        await tester.enterText(n200, '2');
+        await tester.pumpAndSettle();
+
+        // Tap 1-tap "Give ₹12 Return" helper -> fills ₹10×1, ₹2×1 -> net ₹388
+        final suggestBtn = find.byKey(
+          const ValueKey('make_coll_cash_return_denomination_count_suggest_btn'),
+        );
+        await tester.ensureVisible(suggestBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(suggestBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<TextFormField>(
+                find.byKey(const ValueKey('make_coll_amount_input')),
+              )
+              .controller
+              ?.text,
+          '388',
+        );
+
+        final saveBtn = find.byKey(const ValueKey('make_coll_save_btn'));
+        await tester.ensureVisible(saveBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        if (find.text('Done / Skip').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Done / Skip'));
+          await tester.pumpAndSettle();
+        }
+
+        expect(provider.collections.length, 1);
+        final saved = provider.collections.single;
+        expect(saved.collectedAmount, 388);
+        expect(saved.cashDenominations, {200: 2});
+        expect(saved.cashReturnedDenominations, {10: 1, 2: 1});
+        expect(saved.cashReceivedTotal, 400);
+        expect(saved.cashReturnedTotal, 12);
+        expect(saved.cashCountedTotal, 388);
+        expect(provider.getPendingBillById(bill.id)?.isPaid, isTrue);
+
+        // Verify handover summary math nets out ₹12 return -> totalFromNotes = ₹388
+        final noteSummary = provider.getCollectedCashDenominationsSummary(
+          forDate: now,
+          business: 'Purva Enterprises',
+          forStaffName: staff.name,
+        );
+        expect(noteSummary.count200, 2);
+        expect(noteSummary.totalReturned, 12);
+        expect(noteSummary.totalFromNotes, 388);
+
+        // View in CollectionsListScreen & CollectionDetailsDialog
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              key: ValueKey('test_ret_admin_ledger_app'),
+              home: CollectionsListScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('In: ₹200×2 • Return: ₹10×1, ₹2×1'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(ValueKey('ledger_card_${saved.id}')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('collection_cash_counter_details')),
+          findsOneWidget,
+        );
+        expect(find.text('Cash given (received)'), findsOneWidget);
+        expect(find.text('RETURN / CHANGE GIVEN (-)'), findsOneWidget);
+        expect(find.text('-₹10'), findsOneWidget);
+        expect(find.text('-₹2'), findsOneWidget);
+        expect(find.text('Net cash received'), findsOneWidget);
+      },
+    );
   });
 }

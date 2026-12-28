@@ -1,0 +1,71 @@
+# Receipt transfer to Tally
+
+Open **Billing ERP → Receipt Collection → Send Receipts to Tally**. The date,
+route and search filters determine which original receipts are offered. Use
+**All dates** to include older collections. Office and Super Admin logins have
+access; transferring is disabled while a restored backup is awaiting review.
+
+## Sending
+
+1. Select the ERP firm and load its company from the local Tally connection.
+2. Select receipts. Existing sales-ledger choices are reused separately for each
+   firm, Tally company, outlet and billing type. Exact unique matches are proposed;
+   other names require selection under **Ledgers & bill allocations**.
+3. Select **Verify selected**. Missing account/party ledgers, missing or settled
+   bill references, excessive allocations and existing vouchers are identified.
+   Choose an actual outstanding reference if Tally uses another bill name.
+4. Select **Send matched**. The service rechecks Tally before each write. Results
+   appear separately for each receipt, journal or cheque-clearance entry.
+5. Correct failed entries and verify again. Confirmed receipts are skipped on
+   subsequent sends. A network timeout is **Result unknown**, not a failed import:
+   reload/verify to reconcile it with Tally before retrying.
+
+Direct transfer uses the existing Windows desktop connection to Tally's XML
+HTTP port 9000, or the existing local bridge at `http://localhost:5050`. A hosted
+HTTPS PWA cannot use that local-only bridge. It offers **Import ledger XML** and
+**Export XML** instead. XML download does not mean Tally accepted the vouchers;
+offline bill references and prior imports are explicitly unverified. Import a
+download once, then verify with a live connection. An existing native binary
+needs a new build to include this feature; rebuilding the PWA does not update it.
+
+## Accounting and corrections
+
+- All drafts come from the complete original collection, using the same
+  accounting service as the ERP ledger. They never use a report projection.
+- Cash, UPI, NEFT and cheque details are preserved. Non-cash receipts use the
+  mapped bank ledger; mode and transaction reference are retained in narration.
+  Bank allocations use Tally's `Others` for UPI/NEFT, and `Cheque` for cheques.
+- Multiple invoice allocations use `Agst Ref`; discounts use a mapped Discount
+  Allowed ledger; advances use `On Account`.
+- Consolidated cash becomes a separate cash portion in each firm's books.
+  Cross-firm bank payments produce the receiving firm's receipt plus paired
+  journals. Switch ERP firm and send both batches. Tally companies do not share
+  an atomic transaction: a successful batch in one company does not confirm the
+  other. A failed entry blocks its later dependent entries in the same batch.
+- Awaiting cheques use the existing clearing ledger. Clearance adds a Contra
+  with the actual cheque date when available. Bounced receipts are excluded;
+  any prior Tally posting must be reviewed separately, not silently deleted.
+- Stable GUIDs, remote accounting-content comparison and a durable device
+  write-ahead log protect sequential retries and recovery after lost responses.
+  The local log and ledger choices are included in full device backups.
+- Date/payment-detail corrections require an explicit **Review update**. Only
+  the known linked voucher is altered by Master ID, and only if its last accepted
+  accounting content still matches. Changed amounts/allocations or manual Tally
+  edits require accounting review. This workflow never deletes Tally entries.
+- Original pre-feature receipt numbers are also checked to flag legacy imports
+  without the new GUID. Unrelated/manual voucher numbers cannot be inferred as
+  equivalent payments; reconciling them is an accounting review task.
+
+## Verification
+
+`test/tally_receipt_sync_test.dart` uses a stateful fake Tally transport to test
+cash and bank posting, cross-firm entries, partial/multiple bills, discounts,
+advances, exact rejection messages, missing mappings, overpayment prevention,
+lost-response reconciliation, safe date corrections, manual-edit protection,
+and mobile/desktop layouts. The existing sales, accounting, receipt-date and
+local-bridge suites provide regression coverage.
+
+A real Tally installation is not available in this development environment.
+Before a production batch, use a copied Tally company and verify one cash, bank,
+partial, and cross-firm receipt against the Receipt Register and Bills Receivable.
+No live accounting vouchers were posted during development.

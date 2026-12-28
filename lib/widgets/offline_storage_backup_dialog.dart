@@ -38,12 +38,13 @@ class _OfflineStorageBackupDialogState
     try {
       await provider.flushDesktopOfflineVaultNow();
       await provider.createManualDesktopTallyBackupNow();
-      await provider.triggerManualBackup();
+      final ok = await provider.triggerManualBackup();
+      if (!ok) throw StateError(provider.backupError ?? 'Super Admin login is required for cloud backup.');
       if (!mounted) return;
       setState(() {
         _statusMessage = provider.isDesktopVaultActive
             ? 'All bills archived & Tally backup saved to disk.'
-            : 'All offline ERP data saved & verified on disk.';
+            : 'Cloud data copy saved and verified.';
       });
     } catch (e) {
       if (!mounted) return;
@@ -508,7 +509,7 @@ class _OfflineStorageBackupDialogState
                       onPressed:
                           _busy ? null : () => _exportPortableBackup(provider),
                       icon: const Icon(Icons.download_rounded, size: 17),
-                      label: const Text('Save Full Backup (.json)'),
+                      label: const Text('Download local data (.json)'),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('offline_restore_backup_btn'),
@@ -522,7 +523,7 @@ class _OfflineStorageBackupDialogState
                       onPressed:
                           _busy ? null : () => _saveToVaultNow(provider),
                       icon: const Icon(Icons.save_rounded, size: 17),
-                      label: const Text('Save to Disk Now'),
+                      label: const Text('Back up to cloud'),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('offline_sync_cloud_btn'),

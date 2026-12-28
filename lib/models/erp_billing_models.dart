@@ -741,6 +741,410 @@ class SalesBillModel {
   };
 }
 
+/// One item-level cancellation or quantity reduction reported by a Driver
+/// at the outlet during delivery, awaiting night-time warehouse verification.
+class DeliveryIssueItemChange {
+  final int lineIndex;
+  final String productId;
+  final String productName;
+  final String? variantLabel;
+  final String company;
+  final String packing;
+  final String unit;
+  final int unitsPerCase;
+  final double rate;
+  final double discountPercent;
+  final double gstPercent;
+  final bool isSchemeFree;
+  final int originalCases;
+  final int originalUnits;
+  final int originalTotalUnits;
+  final int revisedCases;
+  final int revisedUnits;
+  final int revisedTotalUnits;
+  final double originalLineTotal;
+  final double revisedLineTotal;
+
+  const DeliveryIssueItemChange({
+    required this.lineIndex,
+    required this.productId,
+    required this.productName,
+    this.variantLabel,
+    this.company = '',
+    this.packing = '',
+    this.unit = 'Pcs',
+    this.unitsPerCase = 1,
+    this.rate = 0.0,
+    this.discountPercent = 0.0,
+    this.gstPercent = 0.0,
+    this.isSchemeFree = false,
+    required this.originalCases,
+    required this.originalUnits,
+    required this.originalTotalUnits,
+    required this.revisedCases,
+    required this.revisedUnits,
+    required this.revisedTotalUnits,
+    required this.originalLineTotal,
+    required this.revisedLineTotal,
+  });
+
+  int get returnedUnits =>
+      (originalTotalUnits - revisedTotalUnits).clamp(0, originalTotalUnits);
+
+  bool get isCancelled => revisedTotalUnits <= 0 && originalTotalUnits > 0;
+
+  bool get hasChange => revisedTotalUnits != originalTotalUnits;
+
+  double get returnedLineTotal =>
+      (originalLineTotal - revisedLineTotal) > 0
+          ? (originalLineTotal - revisedLineTotal)
+          : 0.0;
+
+  int get returnedCases =>
+      unitsPerCase > 0 ? returnedUnits ~/ unitsPerCase : 0;
+
+  int get returnedLooseUnits =>
+      unitsPerCase > 0 ? returnedUnits % unitsPerCase : returnedUnits;
+
+  Map<String, dynamic> toJson() => {
+    'lineIndex': lineIndex,
+    'productId': productId,
+    'productName': productName,
+    if (variantLabel != null && variantLabel!.isNotEmpty)
+      'variantLabel': variantLabel,
+    if (company.isNotEmpty) 'company': company,
+    if (packing.isNotEmpty) 'packing': packing,
+    'unit': unit,
+    'unitsPerCase': unitsPerCase,
+    'rate': rate,
+    'discountPercent': discountPercent,
+    'gstPercent': gstPercent,
+    if (isSchemeFree) 'isSchemeFree': true,
+    'originalCases': originalCases,
+    'originalUnits': originalUnits,
+    'originalTotalUnits': originalTotalUnits,
+    'revisedCases': revisedCases,
+    'revisedUnits': revisedUnits,
+    'revisedTotalUnits': revisedTotalUnits,
+    'originalLineTotal': originalLineTotal,
+    'revisedLineTotal': revisedLineTotal,
+  };
+
+  factory DeliveryIssueItemChange.fromJson(Map<String, dynamic> json) =>
+      DeliveryIssueItemChange(
+        lineIndex: (json['lineIndex'] as num?)?.toInt() ?? 0,
+        productId: json['productId'] as String? ?? '',
+        productName: json['productName'] as String? ?? '',
+        variantLabel: json['variantLabel'] as String?,
+        company: json['company'] as String? ?? '',
+        packing: json['packing'] as String? ?? '',
+        unit: json['unit'] as String? ?? 'Pcs',
+        unitsPerCase: (json['unitsPerCase'] as num?)?.toInt() ?? 1,
+        rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+        discountPercent: (json['discountPercent'] as num?)?.toDouble() ?? 0.0,
+        gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
+        isSchemeFree: json['isSchemeFree'] as bool? ?? false,
+        originalCases: (json['originalCases'] as num?)?.toInt() ?? 0,
+        originalUnits: (json['originalUnits'] as num?)?.toInt() ?? 0,
+        originalTotalUnits: (json['originalTotalUnits'] as num?)?.toInt() ?? 0,
+        revisedCases: (json['revisedCases'] as num?)?.toInt() ?? 0,
+        revisedUnits: (json['revisedUnits'] as num?)?.toInt() ?? 0,
+        revisedTotalUnits: (json['revisedTotalUnits'] as num?)?.toInt() ?? 0,
+        originalLineTotal:
+            (json['originalLineTotal'] as num?)?.toDouble() ?? 0.0,
+        revisedLineTotal:
+            (json['revisedLineTotal'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
+/// Delivery return / quantity-change issue reported by Driver at an outlet,
+/// displayed in ERP -> Delivery Process -> Issues for night verification.
+class DeliveryIssueModel {
+  final String status; // 'pending', 'approved', 'rejected'
+  final String reportedById;
+  final String reportedBy;
+  final DateTime reportedAt;
+  final String vehicleNo;
+  final String? driverNote;
+  final double originalSubtotal;
+  final double originalTotalGst;
+  final double originalGrandTotal;
+  final double revisedSubtotal;
+  final double revisedTotalGst;
+  final double revisedRoundOff;
+  final double revisedGrandTotal;
+  final List<DeliveryIssueItemChange> items;
+  final String? approvedBy;
+  final DateTime? approvedAt;
+  final String? resolutionNote;
+
+  const DeliveryIssueModel({
+    this.status = 'pending',
+    required this.reportedById,
+    required this.reportedBy,
+    required this.reportedAt,
+    this.vehicleNo = '',
+    this.driverNote,
+    required this.originalSubtotal,
+    required this.originalTotalGst,
+    required this.originalGrandTotal,
+    required this.revisedSubtotal,
+    required this.revisedTotalGst,
+    this.revisedRoundOff = 0.0,
+    required this.revisedGrandTotal,
+    required this.items,
+    this.approvedBy,
+    this.approvedAt,
+    this.resolutionNote,
+  });
+
+  bool get isPending => status == 'pending';
+  bool get isApproved => status == 'approved';
+  bool get isRejected => status == 'rejected';
+
+  List<DeliveryIssueItemChange> get changedItems =>
+      items.where((i) => i.hasChange).toList();
+
+  bool get hasAnyChange => items.any((i) => i.hasChange);
+
+  int get cancelledItemsCount =>
+      items.where((i) => i.isCancelled).length;
+
+  int get qtyReducedItemsCount =>
+      items.where((i) => i.hasChange && !i.isCancelled).length;
+
+  int get totalReturnedUnits =>
+      items.fold<int>(0, (s, i) => s + i.returnedUnits);
+
+  double get returnTotal =>
+      (originalGrandTotal - revisedGrandTotal) > 0
+          ? (originalGrandTotal - revisedGrandTotal)
+          : 0.0;
+
+  bool get isFullCancellation => items.every((i) => i.revisedTotalUnits <= 0);
+
+  DeliveryIssueModel copyWith({
+    String? status,
+    String? reportedById,
+    String? reportedBy,
+    DateTime? reportedAt,
+    String? vehicleNo,
+    String? driverNote,
+    double? originalSubtotal,
+    double? originalTotalGst,
+    double? originalGrandTotal,
+    double? revisedSubtotal,
+    double? revisedTotalGst,
+    double? revisedRoundOff,
+    double? revisedGrandTotal,
+    List<DeliveryIssueItemChange>? items,
+    String? approvedBy,
+    DateTime? approvedAt,
+    String? resolutionNote,
+  }) => DeliveryIssueModel(
+    status: status ?? this.status,
+    reportedById: reportedById ?? this.reportedById,
+    reportedBy: reportedBy ?? this.reportedBy,
+    reportedAt: reportedAt ?? this.reportedAt,
+    vehicleNo: vehicleNo ?? this.vehicleNo,
+    driverNote: driverNote ?? this.driverNote,
+    originalSubtotal: originalSubtotal ?? this.originalSubtotal,
+    originalTotalGst: originalTotalGst ?? this.originalTotalGst,
+    originalGrandTotal: originalGrandTotal ?? this.originalGrandTotal,
+    revisedSubtotal: revisedSubtotal ?? this.revisedSubtotal,
+    revisedTotalGst: revisedTotalGst ?? this.revisedTotalGst,
+    revisedRoundOff: revisedRoundOff ?? this.revisedRoundOff,
+    revisedGrandTotal: revisedGrandTotal ?? this.revisedGrandTotal,
+    items: items ?? this.items,
+    approvedBy: approvedBy ?? this.approvedBy,
+    approvedAt: approvedAt ?? this.approvedAt,
+    resolutionNote: resolutionNote ?? this.resolutionNote,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'status': status,
+    'reportedById': reportedById,
+    'reportedBy': reportedBy,
+    'reportedAt': reportedAt.toIso8601String(),
+    if (vehicleNo.isNotEmpty) 'vehicleNo': vehicleNo,
+    if (driverNote != null && driverNote!.isNotEmpty) 'driverNote': driverNote,
+    'originalSubtotal': originalSubtotal,
+    'originalTotalGst': originalTotalGst,
+    'originalGrandTotal': originalGrandTotal,
+    'revisedSubtotal': revisedSubtotal,
+    'revisedTotalGst': revisedTotalGst,
+    'revisedRoundOff': revisedRoundOff,
+    'revisedGrandTotal': revisedGrandTotal,
+    'items': items.map((i) => i.toJson()).toList(),
+    if (approvedBy != null && approvedBy!.isNotEmpty) 'approvedBy': approvedBy,
+    if (approvedAt != null) 'approvedAt': approvedAt!.toIso8601String(),
+    if (resolutionNote != null && resolutionNote!.isNotEmpty)
+      'resolutionNote': resolutionNote,
+  };
+
+  factory DeliveryIssueModel.fromJson(Map<String, dynamic> json) =>
+      DeliveryIssueModel(
+        status: json['status'] as String? ?? 'pending',
+        reportedById: json['reportedById'] as String? ?? '',
+        reportedBy: json['reportedBy'] as String? ?? '',
+        reportedAt:
+            DateTime.tryParse(json['reportedAt'] as String? ?? '') ??
+            DateTime.now(),
+        vehicleNo: json['vehicleNo'] as String? ?? '',
+        driverNote: json['driverNote'] as String?,
+        originalSubtotal:
+            (json['originalSubtotal'] as num?)?.toDouble() ?? 0.0,
+        originalTotalGst:
+            (json['originalTotalGst'] as num?)?.toDouble() ?? 0.0,
+        originalGrandTotal:
+            (json['originalGrandTotal'] as num?)?.toDouble() ?? 0.0,
+        revisedSubtotal: (json['revisedSubtotal'] as num?)?.toDouble() ?? 0.0,
+        revisedTotalGst: (json['revisedTotalGst'] as num?)?.toDouble() ?? 0.0,
+        revisedRoundOff: (json['revisedRoundOff'] as num?)?.toDouble() ?? 0.0,
+        revisedGrandTotal:
+            (json['revisedGrandTotal'] as num?)?.toDouble() ?? 0.0,
+        items: (json['items'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (e) =>
+                  DeliveryIssueItemChange.fromJson(Map<String, dynamic>.from(e)),
+            )
+            .toList(),
+        approvedBy: json['approvedBy'] as String?,
+        approvedAt: DateTime.tryParse(json['approvedAt'] as String? ?? ''),
+        resolutionNote: json['resolutionNote'] as String?,
+      );
+}
+
+/// Shared calculation helper used by both Driver item-qty/cancel UI and ERP
+/// Issue approval so displayed amounts and updated invoice totals match 100%.
+class DeliveryIssueCalculator {
+  static ({
+    double subtotal,
+    double totalGst,
+    double roundOff,
+    double grandTotal,
+  })
+  computeTotals(List<ErpBillLineItem> items) {
+    final kept = items.where((i) => i.totalUnits > 0).toList();
+    if (kept.isEmpty) {
+      return (subtotal: 0.0, totalGst: 0.0, roundOff: 0.0, grandTotal: 0.0);
+    }
+    final subtotal = kept.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final totalGst = kept.fold<double>(0.0, (s, i) => s + i.gstAmount);
+    final exact = subtotal + totalGst;
+    final rounded = exact.roundToDouble();
+    return (
+      subtotal: subtotal,
+      totalGst: totalGst,
+      roundOff: rounded - exact,
+      grandTotal: rounded,
+    );
+  }
+
+  static DeliveryIssueModel buildIssue({
+    required SalesBillModel salesBill,
+    required Map<int, int> revisedTotalUnitsByLineIndex,
+    required String reportedById,
+    required String reportedBy,
+    String vehicleNo = '',
+    String? driverNote,
+    DateTime? reportedAt,
+  }) {
+    final changes = <DeliveryIssueItemChange>[];
+    final revisedLineItems = <ErpBillLineItem>[];
+
+    for (var i = 0; i < salesBill.items.length; i++) {
+      final orig = salesBill.items[i];
+      final upc = orig.safeUnitsPerCase;
+      final origUnits = orig.totalUnits;
+      final requested = revisedTotalUnitsByLineIndex[i] ?? origUnits;
+      final clampedTotal = requested.clamp(0, origUnits);
+      final revCases = clampedTotal ~/ upc;
+      final revUnits = clampedTotal % upc;
+      final revItem = orig.copyWith(cases: revCases, units: revUnits);
+      if (clampedTotal > 0) {
+        revisedLineItems.add(revItem);
+      }
+      changes.add(
+        DeliveryIssueItemChange(
+          lineIndex: i,
+          productId: orig.productId,
+          productName: orig.displayName,
+          variantLabel: orig.variantLabel,
+          company: orig.company,
+          packing: orig.packing,
+          unit: orig.unit,
+          unitsPerCase: upc,
+          rate: orig.rate,
+          discountPercent: orig.discountPercent,
+          gstPercent: orig.gstPercent,
+          isSchemeFree: orig.isSchemeFree,
+          originalCases: orig.cases,
+          originalUnits: orig.units,
+          originalTotalUnits: origUnits,
+          revisedCases: revCases,
+          revisedUnits: revUnits,
+          revisedTotalUnits: clampedTotal,
+          originalLineTotal: orig.lineTotal,
+          revisedLineTotal: clampedTotal > 0 ? revItem.lineTotal : 0.0,
+        ),
+      );
+    }
+
+    final totals = computeTotals(revisedLineItems);
+    return DeliveryIssueModel(
+      status: 'pending',
+      reportedById: reportedById,
+      reportedBy: reportedBy,
+      reportedAt: reportedAt ?? DateTime.now(),
+      vehicleNo: vehicleNo,
+      driverNote: driverNote?.trim().isEmpty == true ? null : driverNote?.trim(),
+      originalSubtotal: salesBill.subtotal,
+      originalTotalGst: salesBill.totalGst,
+      originalGrandTotal: salesBill.grandTotal,
+      revisedSubtotal: totals.subtotal,
+      revisedTotalGst: totals.totalGst,
+      revisedRoundOff: totals.roundOff,
+      revisedGrandTotal: totals.grandTotal,
+      items: changes,
+    );
+  }
+
+  /// Applies approved [issue] line changes onto [salesBill.items], validating
+  /// that the underlying invoice lines still match what the driver edited.
+  static List<ErpBillLineItem> applyToSalesBillItems(
+    SalesBillModel salesBill,
+    DeliveryIssueModel issue,
+  ) {
+    final byIndex = {for (final c in issue.items) c.lineIndex: c};
+    final out = <ErpBillLineItem>[];
+    for (var i = 0; i < salesBill.items.length; i++) {
+      final orig = salesBill.items[i];
+      final change = byIndex[i];
+      if (change == null) {
+        out.add(orig);
+        continue;
+      }
+      if (change.productId != orig.productId) {
+        throw StateError(
+          'Invoice #${salesBill.billNumber} items changed after driver reported the issue. Reject and review manually.',
+        );
+      }
+      final upc = orig.safeUnitsPerCase;
+      final clampedTotal = change.revisedTotalUnits.clamp(0, orig.totalUnits);
+      if (clampedTotal <= 0) continue;
+      out.add(
+        orig.copyWith(
+          cases: clampedTotal ~/ upc,
+          units: clampedTotal % upc,
+        ),
+      );
+    }
+    return out;
+  }
+}
+
 /// Assignment linking one specific PendingBill to a Delivery Driver for a dispatch run.
 /// Ensures the Driver dashboard & Delivery Map show ONLY ticked/dispatched bills & outlets.
 class DeliveryDispatchModel {
@@ -763,6 +1167,7 @@ class DeliveryDispatchModel {
   final DateTime assignedAt;
   final DateTime? completedAt;
   final String? note;
+  final DeliveryIssueModel? deliveryIssue;
 
   const DeliveryDispatchModel({
     required this.pendingBillId,
@@ -783,6 +1188,7 @@ class DeliveryDispatchModel {
     required this.assignedAt,
     this.completedAt,
     this.note,
+    this.deliveryIssue,
   });
 
   String get id => pendingBillId;
@@ -795,6 +1201,8 @@ class DeliveryDispatchModel {
   bool get isPendingReassign => status == 'pending_redelivery';
   bool get isCancelled => status == 'cancelled';
   bool get isCompleted => isDelivered || isCancelled;
+  bool get hasPendingIssue => deliveryIssue?.isPending == true;
+  bool get hasAnyIssue => deliveryIssue != null;
 
   DeliveryDispatchModel copyWith({
     String? pendingBillId,
@@ -815,6 +1223,8 @@ class DeliveryDispatchModel {
     DateTime? assignedAt,
     DateTime? completedAt,
     String? note,
+    DeliveryIssueModel? deliveryIssue,
+    bool clearDeliveryIssue = false,
   }) => DeliveryDispatchModel(
     pendingBillId: pendingBillId ?? this.pendingBillId,
     salesBillId: salesBillId ?? this.salesBillId,
@@ -834,6 +1244,9 @@ class DeliveryDispatchModel {
     assignedAt: assignedAt ?? this.assignedAt,
     completedAt: completedAt ?? this.completedAt,
     note: note ?? this.note,
+    deliveryIssue: clearDeliveryIssue
+        ? null
+        : (deliveryIssue ?? this.deliveryIssue),
   );
 
   Map<String, dynamic> toJson() => {
@@ -855,6 +1268,7 @@ class DeliveryDispatchModel {
     'assignedAt': assignedAt.toIso8601String(),
     if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
     if (note != null && note!.isNotEmpty) 'note': note,
+    if (deliveryIssue != null) 'deliveryIssue': deliveryIssue!.toJson(),
   };
 
   factory DeliveryDispatchModel.fromJson(Map<String, dynamic> json) =>
@@ -883,6 +1297,11 @@ class DeliveryDispatchModel {
             DateTime.now(),
         completedAt: DateTime.tryParse(json['completedAt'] as String? ?? ''),
         note: json['note'] as String?,
+        deliveryIssue: json['deliveryIssue'] is Map
+            ? DeliveryIssueModel.fromJson(
+                Map<String, dynamic>.from(json['deliveryIssue'] as Map),
+              )
+            : null,
       );
 
   Map<String, dynamic> toSupabaseRow() => {

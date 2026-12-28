@@ -2612,11 +2612,16 @@ class _StatementScreenState extends State<StatementScreen> {
                                         ),
                                       if (item.paymentMode ==
                                               PaymentMode.cash &&
-                                          item.cashDenominations?.isNotEmpty ==
-                                              true)
+                                          (item.cashDenominations?.isNotEmpty ==
+                                                  true ||
+                                              item.cashReturnedDenominations
+                                                      ?.isNotEmpty ==
+                                                  true))
                                         Text(
                                           formatCashDenominationsSummary(
                                             item.cashDenominations,
+                                            returnedDenominations:
+                                                item.cashReturnedDenominations,
                                           ),
                                           style: const TextStyle(
                                             fontSize: 10.5,

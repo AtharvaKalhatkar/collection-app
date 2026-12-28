@@ -431,10 +431,10 @@ class _LocationDashboardScreenState extends State<LocationDashboardScreen>
               child: Container(height: 1, color: AppTheme.border),
             ),
           ),
-          body: IndexedStack(
+          body: SmoothTabStack(
             index: _currentTabIndex,
-            children: [
-              ResponsiveContent(
+            builders: [
+              (_) => ResponsiveContent(
                 maxWidth: 860,
                 child: _buildOutletsTab(
                   context: context,
@@ -448,7 +448,7 @@ class _LocationDashboardScreenState extends State<LocationDashboardScreen>
                   effectivePos: effectivePos,
                 ),
               ),
-              _buildRouteMapTab(
+              (_) => _buildRouteMapTab(
                 context: context,
                 provider: provider,
                 allSelected: allSelected,

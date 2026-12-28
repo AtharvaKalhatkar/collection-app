@@ -13,6 +13,7 @@ class WebCameraHelper {
   String? _viewTypeId;
   bool _isFrontCamera = false;
   bool _isReady = false;
+  int _generation = 0;
 
   bool _hasTorch = false;
   bool _isTorchOn = false;
@@ -25,6 +26,7 @@ class WebCameraHelper {
   String get flashMode => _flashMode;
 
   Future<void> initialize({bool frontCamera = false}) async {
+    final generation = ++_generation;
     _isFrontCamera = frontCamera;
     _stopStream();
 
@@ -46,15 +48,43 @@ class WebCameraHelper {
 
     final facingMode = _isFrontCamera ? 'user' : 'environment';
 
+    Future<html.MediaStream> requestStream(
+      Map<String, dynamic> constraints,
+    ) async {
+      var expired = false;
+      final pending = html.window.navigator.mediaDevices!.getUserMedia(
+        constraints,
+      );
+      // Browsers cannot dismiss their permission prompt programmatically. Stop
+      // any late stream so a cancelled/timed-out request cannot reopen camera.
+      final guarded = pending.then((stream) {
+        if (expired || generation != _generation) {
+          for (final track in stream.getTracks()) {
+            track.stop();
+          }
+          throw StateError('Camera request cancelled.');
+        }
+        return stream;
+      });
+      try {
+        return await guarded.timeout(const Duration(seconds: 15));
+      } on TimeoutException {
+        expired = true;
+        rethrow;
+      }
+    }
+
     try {
       final mediaDevices = html.window.navigator.mediaDevices;
       if (mediaDevices == null) {
-        throw Exception('Camera API (mediaDevices) not available on this browser/context');
+        throw Exception(
+          'Camera API (mediaDevices) not available on this browser/context',
+        );
       }
 
       // Request snappy 720p/1080p camera stream for instant startup and zero lag
       try {
-        _stream = await mediaDevices.getUserMedia({
+        _stream = await requestStream({
           'video': {
             'facingMode': {'ideal': facingMode},
             'width': {'ideal': 1280, 'max': 1920},
@@ -62,16 +92,26 @@ class WebCameraHelper {
           },
           'audio': false,
         });
-      } catch (_) {
+      } catch (e) {
+        if (e is TimeoutException ||
+            generation != _generation ||
+            (e is html.DomException && e.name != 'OverconstrainedError')) {
+          rethrow;
+        }
         // Fallback to basic facingMode constraints if device rejects resolution params
-        _stream = await mediaDevices.getUserMedia({
-          'video': {'facingMode': {'ideal': facingMode}},
+        _stream = await requestStream({
+          'video': {
+            'facingMode': {'ideal': facingMode},
+          },
           'audio': false,
         });
       }
 
       _videoElement!.srcObject = _stream;
-      await _videoElement!.play();
+      await _videoElement!.play().timeout(const Duration(seconds: 8));
+      if (generation != _generation) {
+        throw StateError('Camera request cancelled.');
+      }
       _isReady = true;
       _detectTorch();
 
@@ -80,8 +120,10 @@ class WebCameraHelper {
         await setTorch(true);
       }
     } catch (e) {
-      _stopStream();
-      _isReady = false;
+      if (generation == _generation) {
+        _stopStream();
+        _isReady = false;
+      }
       rethrow;
     }
   }
@@ -115,11 +157,9 @@ class WebCameraHelper {
       final trackJs = js.JsObject.fromBrowserObject(track);
       if (trackJs.hasProperty('applyConstraints')) {
         final advanced = js.JsObject.jsify([
-          {'torch': on}
+          {'torch': on},
         ]);
-        final constraints = js.JsObject.jsify({
-          'advanced': advanced,
-        });
+        final constraints = js.JsObject.jsify({'advanced': advanced});
         trackJs.callMethod('applyConstraints', [constraints]);
       }
     } catch (_) {}
@@ -149,7 +189,8 @@ class WebCameraHelper {
   Future<String?> capturePhotoBase64() async {
     if (_stream == null || !_isReady || _videoElement == null) return null;
 
-    final needTemporaryFlash = (_flashMode == 'auto' || _flashMode == 'on') && !_isTorchOn;
+    final needTemporaryFlash =
+        (_flashMode == 'auto' || _flashMode == 'on') && !_isTorchOn;
     if (needTemporaryFlash) {
       await setTorch(true);
     }
@@ -224,6 +265,7 @@ class WebCameraHelper {
   }
 
   void dispose() {
+    ++_generation;
     _stopStream();
   }
 }

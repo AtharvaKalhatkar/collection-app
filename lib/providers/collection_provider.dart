@@ -28,6 +28,7 @@ import '../services/inventory_sync_service.dart';
 import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
 import '../services/backup_service.dart';
+import '../services/portable_backup_service.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
@@ -84,6 +85,8 @@ class CollectionProvider extends ChangeNotifier {
   int _pendingBusinessWrites = 0;
   Completer<void>? _syncReadInterrupted;
   Timer? _saveSyncTimer;
+  Timer? _catalogRetryTimer;
+  int _catalogRetryAttempt = 0;
   bool _resumeFullSync = false;
   bool _disposed = false;
 
@@ -130,6 +133,35 @@ class CollectionProvider extends ChangeNotifier {
         syncShopsAndRoutes: full,
         scopes: full ? null : const <String>{},
       );
+    });
+  }
+
+  void _scheduleCatalogRetry() {
+    if (_dirtyProductIds.isEmpty && _locallyDeletedProductIds.isEmpty) {
+      _catalogRetryTimer?.cancel();
+      _catalogRetryTimer = null;
+      _catalogRetryAttempt = 0;
+      return;
+    }
+    if (_disposed ||
+        _supabase.isTestMode ||
+        (_catalogRetryTimer?.isActive ?? false)) {
+      return;
+    }
+    // Retry transient failures promptly, then back off while offline instead
+    // of depending only on the four-minute periodic sync or repeated clicks.
+    const delays = [5, 15, 30, 60, 120];
+    final delay = delays[_catalogRetryAttempt.clamp(0, delays.length - 1)];
+    _catalogRetryAttempt++;
+    _catalogRetryTimer = Timer(Duration(seconds: delay), () async {
+      _catalogRetryTimer = null;
+      if (_disposed) return;
+      await syncAllWithCloud(
+        notify: false,
+        syncShopsAndRoutes: false,
+        scopes: const <String>{},
+      );
+      _scheduleCatalogRetry();
     });
   }
 
@@ -263,6 +295,8 @@ class CollectionProvider extends ChangeNotifier {
         Zone.current[_syncZone] == this) {
       return action();
     }
+    if (_backupOperation) return Future.error(StateError('Backup or restore is in progress. Please wait.'));
+    if (_restorePaused) return Future.error(StateError('Review restored data and resume sync in Backup & Restore before editing.'));
     _pendingBusinessWrites++;
     final interrupted = _syncReadInterrupted;
     if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
@@ -893,9 +927,42 @@ class CollectionProvider extends ChangeNotifier {
     return path;
   }
 
-  Future<Uint8List> buildOfflineDatabaseBackupBytes() async {
+  bool _backupOperation = false;
+  bool _restorePaused = false;
+  bool get restorePaused => _restorePaused;
+  String? backupError;
+
+  Future<T> _exclusiveBackup<T>(Future<T> Function() action) async {
+    if (_backupOperation) throw StateError('A backup operation is already running.');
+    _backupOperation = true;
+    try {
+      await _businessWriteTail;
+      await _activeSyncFuture;
+      return await action();
+    } finally { _backupOperation = false; }
+  }
+
+  Future<Uint8List> buildOfflineDatabaseBackupBytes() => _exclusiveBackup(() async {
     await _storage.flushDesktopVaultNow();
     return _storage.exportOfflineVaultJsonBytes();
+  });
+
+  Future<void> exportCompleteBackup({void Function(String)? progress}) async {
+    final user = _currentUser;
+    if (user == null || !user.isSuperAdmin) throw StateError('Super Admin login required.');
+    final vault = await buildOfflineDatabaseBackupBytes();
+    final service = PortableBackupService(user);
+    // Never label a partial media download as a complete backup.
+    final bytes = await service.exportArchive(vault, progress: progress);
+    await downloadFile(bytes: bytes, fileName: 'Purva_Manas_Backup_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.zip', mimeType: 'application/zip');
+  }
+
+  Future<void> resumeAfterBackupRestore() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('backup_restore_paused_v1', false);
+    _restorePaused = false;
+    notifyListeners();
+    await syncAllWithCloud(syncShopsAndRoutes: true);
   }
 
   Future<void> exportOfflineDatabaseBackup() async {
@@ -920,14 +987,19 @@ class CollectionProvider extends ChangeNotifier {
     })
   >
   restoreOfflineDatabaseBackup(Uint8List bytes) async {
-    final summary = await _storage.restoreOfflineVaultJsonBytes(bytes);
-    await _reloadAllLocalStateFromStorage();
-    _invalidateCaches();
-    notifyListeners();
-    return summary;
+    if (_currentUser?.isSuperAdmin != true) throw StateError('Super Admin login required.');
+    return _exclusiveBackup(() async {
+      final summary = await _storage.restoreOfflineVaultJsonBytes(bytes);
+      _restorePaused = true;
+      await _reloadAllLocalStateFromStorage();
+      _invalidateCaches();
+      notifyListeners();
+      return summary;
+    });
   }
 
   Future<void> _reloadAllLocalStateFromStorage() async {
+    _restorePaused = (await SharedPreferences.getInstance()).getBool('backup_restore_paused_v1') ?? false;
     _routes = await _storage.loadRoutes();
     _shops = await _storage.loadShops();
     _collections = await _storage.loadCollections();
@@ -1731,6 +1803,29 @@ class CollectionProvider extends ChangeNotifier {
   List<SalesBillModel> get salesBills => List.unmodifiable(_salesBills);
   List<DeliveryDispatchModel> get deliveryDispatches =>
       List.unmodifiable(_deliveryDispatches);
+  List<DeliveryDispatchModel> get deliveryIssueDispatches => List.unmodifiable(
+    _deliveryDispatches.where((d) => d.deliveryIssue != null),
+  );
+  int get pendingDeliveryIssueCount =>
+      _deliveryDispatches.where((d) => d.hasPendingIssue).length;
+
+  /// Balance due shown to driver at the outlet: if a pending item-cancel /
+  /// qty-change issue exists on this dispatch, reflects the revised invoice
+  /// total minus anything already settled so the driver tells the owner the
+  /// exact payable amount right away.
+  double effectiveDriverBalanceDue(PendingBillModel bill) {
+    final issue = getDispatchForBill(bill.id)?.deliveryIssue;
+    if (issue != null && issue.isPending) {
+      final adjusted =
+          issue.revisedGrandTotal -
+          bill.creditAdjustment -
+          bill.advanceAdjustment -
+          bill.collectedAmount -
+          bill.discountAdjustment;
+      return adjusted > 0 ? adjusted : 0.0;
+    }
+    return bill.balanceDue;
+  }
   List<DebitCreditNoteModel> get creditNotes => List.unmodifiable(_creditNotes);
   List<DebitCreditNoteModel> get debitNotes => List.unmodifiable(_debitNotes);
   List<PurchaseOrderModel> get purchaseOrders =>
@@ -1962,24 +2057,19 @@ class CollectionProvider extends ChangeNotifier {
   DateTime? get lastBackupTime => _lastBackupTime;
 
   Future<bool> triggerManualBackup() async {
-    final authService = AuthService();
-    final users = await authService.loadUsers();
-    final success = await _backupService.createBackup(
-      routes: _routes,
-      shops: _shops,
-      collections: _collections,
-      pendingBills: _pendingBills,
-      users: users,
-      trigger: 'manual',
-    );
-    if (_storage.isDesktopVaultActive) {
-      await _storage.createManualDesktopTallyBackupNow();
-    }
-    if (success) {
-      _lastBackupTime = DateTime.now();
+    if (_currentUser?.isSuperAdmin != true || _restorePaused) return false;
+    try {
+      final vault = await buildOfflineDatabaseBackupBytes();
+      await _backupService.createBackup(vault: vault, user: _currentUser!);
+      _lastBackupTime = await _backupService.getLastBackupTime();
+      backupError = null;
       notifyListeners();
+      return true;
+    } catch (e) {
+      backupError = 'Automatic backup could not complete. Check connection and retry.';
+      notifyListeners();
+      return false;
     }
-    return success;
   }
 
   Future<void>? _initFuture;
@@ -2170,6 +2260,7 @@ class CollectionProvider extends ChangeNotifier {
     await _storage.ensureDesktopVaultRestored();
 
     await _storage.recoverBusinessTransaction();
+    _restorePaused = (await SharedPreferences.getInstance()).getBool('backup_restore_paused_v1') ?? false;
 
     // 1. Initialize local cache first for instant UI availability
     final isFirst = await _storage.isFirstLaunch();
@@ -2731,15 +2822,9 @@ class CollectionProvider extends ChangeNotifier {
   }
 
   bool _isDummyShopIdName(String shopId, String shopName) {
-    if (shopId.startsWith('shop-') || shopId.startsWith('sample-')) return true;
-    const dummyNames = {
-      'ata kirana',
-      'shree ganesh traders',
-      'mahesh provision store',
-      'sai krupa supermarket',
-      'om traders',
-    };
-    return dummyNames.contains(shopName.trim().toLowerCase());
+    // Only purge legacy sample seed IDs; real outlets with genuine IDs must
+    // never be auto-deleted by name (e.g. ATA Kirana, Om Traders, etc.).
+    return shopId.startsWith('shop-') || shopId.startsWith('sample-');
   }
 
   bool _isDummyShop(ShopModel s) => _isDummyShopIdName(s.id, s.name);
@@ -2886,8 +2971,19 @@ class CollectionProvider extends ChangeNotifier {
     final seenIds = <String>{};
     final seenKeys = <String>{};
     final result = <ShopModel>[];
+    final multiSpace = RegExp(r'\s+');
+    final nonDigit = RegExp(r'[^0-9]');
     for (final s in list) {
-      final key = '${s.name.trim().toLowerCase()}_${s.routeId}';
+      final normName = s.name.trim().toLowerCase().replaceAll(multiSpace, ' ');
+      final normAddr = s.address.trim().toLowerCase().replaceAll(
+        multiSpace,
+        ' ',
+      );
+      final digits = s.mobileNumber.replaceAll(nonDigit, '');
+      final normPhone = digits.length > 10
+          ? digits.substring(digits.length - 10)
+          : digits;
+      final key = '${normName}_${s.routeId}_${normAddr}_$normPhone';
       if (seenIds.add(s.id) && seenKeys.add(key)) {
         result.add(s);
       }
@@ -2918,7 +3014,7 @@ class CollectionProvider extends ChangeNotifier {
   void notifyListeners() {
     if (_disposed) return;
     _invalidateCaches();
-    if (_businessTransactionActive) return;
+    if (_businessTransactionActive || _backupOperation || _restorePaused) return;
     _stateRevision++;
     _applyCreditAdjustments();
     super.notifyListeners();
@@ -3159,7 +3255,7 @@ class CollectionProvider extends ChangeNotifier {
       if (billStream != null) {
         _pendingBillsSubscription = billStream.listen(
           (cloudBills) async {
-            if (_businessTransactionActive) return;
+            if (_businessTransactionActive || _backupOperation || _restorePaused) return;
             final merged = _mergeCloudEntity<PendingBillModel>(
               localItems: _pendingBills,
               cloudItems: cloudBills,
@@ -3194,7 +3290,7 @@ class CollectionProvider extends ChangeNotifier {
       if (collStream != null) {
         _collectionsSubscription = collStream.listen(
           (cloudColls) async {
-            if (_businessTransactionActive) return;
+            if (_businessTransactionActive || _backupOperation || _restorePaused) return;
             final previousCollIds = {for (final c in _collections) c.id};
             final merged = _mergeCloudEntity<CollectionModel>(
               localItems: _collections,
@@ -3230,7 +3326,7 @@ class CollectionProvider extends ChangeNotifier {
       if (shopStream != null) {
         _shopsSubscription = shopStream.listen(
           (cloudShops) async {
-            if (_businessTransactionActive) return;
+            if (_businessTransactionActive || _backupOperation || _restorePaused) return;
             final cleanCloudShops = <ShopModel>[];
             for (final s in cloudShops) {
               if (_isDummyShop(s)) {
@@ -3269,7 +3365,7 @@ class CollectionProvider extends ChangeNotifier {
       if (routeStream != null) {
         _routesSubscription = routeStream.listen(
           (cloudRoutes) async {
-            if (_businessTransactionActive) return;
+            if (_businessTransactionActive || _backupOperation || _restorePaused) return;
             final merged = _mergeCloudEntity<RouteModel>(
               localItems: _routes,
               cloudItems: cloudRoutes,
@@ -3300,6 +3396,7 @@ class CollectionProvider extends ChangeNotifier {
     bool? syncShopsAndRoutes,
     Set<String>? scopes,
   }) async {
+    if (_backupOperation || _restorePaused) return false;
     if (_businessTransactionActive || _pendingBusinessWrites > 0 || _disposed) {
       _resumeFullSync = _resumeFullSync || scopes == null || scopes.isNotEmpty;
       _scheduleSaveSync();
@@ -3363,6 +3460,7 @@ class CollectionProvider extends ChangeNotifier {
       _pendingResyncAllScopes = false;
       _pendingResyncScopes.clear();
       if (!completer.isCompleted) completer.complete();
+      _scheduleCatalogRetry();
     }
     return lastOk;
   }
@@ -3539,12 +3637,16 @@ class CollectionProvider extends ChangeNotifier {
         );
         if (shopsRes.success) {
           final cleanCloudShops = <ShopModel>[];
+          final dummyShopIds = <String>[];
           for (final s in shopsRes.items) {
             if (_isDummyShop(s)) {
-              _supabase.deleteShop(s.id);
+              dummyShopIds.add(s.id);
             } else if (!_locallyDeletedShopIds.contains(s.id)) {
               cleanCloudShops.add(_hydrateShopTaxDetails(s));
             }
+          }
+          if (dummyShopIds.isNotEmpty) {
+            await _syncWrite(() => _supabase.deleteShopsBulk(dummyShopIds));
           }
           final merged = _mergeCloudEntity<ShopModel>(
             localItems: _shops,
@@ -3632,10 +3734,14 @@ class CollectionProvider extends ChangeNotifier {
             }
             await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
             await _storage.saveCustomProducts(_customProducts);
+            // Quiet/background retries must also refresh the pending-sync UI
+            // and any acknowledged stock values once the cloud confirms them.
+            hasDataChanged = true;
           }
         } else {
           _dirtyProductIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+          hasDataChanged = true;
         }
       }
       // Only download full custom product catalog on initial/manual sync or
@@ -4738,33 +4844,11 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
-      try {
-        final lastBackup = await _backupService.getLatestBackupTimeShared();
-        final now = DateTime.now();
-        if (lastBackup == null || now.difference(lastBackup).inDays >= 4) {
-          final usersForBackup = latestUsers.isNotEmpty
-              ? latestUsers
-              : await AuthService().loadUsers();
-          _lastBackupTime = await _backupService.getLatestBackupTimeShared();
-          await _businessWriteTail;
-          if (_businessTransactionActive ||
-              _pendingBusinessWrites > 0 ||
-              _disposed) {
-            return;
-          }
-          // Maintenance runs independently of saves. Freeze one committed
-          // snapshot before the backup service performs any asynchronous work.
-          await _backupService.checkAndRunAutoBackup(
-            routes: List.of(_routes),
-            shops: List.of(_shops),
-            collections: List.of(_collections),
-            pendingBills: List.of(_pendingBills),
-            users: List.of(usersForBackup),
-          );
-          _lastBackupTime = await _backupService.getLatestBackupTimeShared();
+      if (_currentUser?.isSuperAdmin == true && !_restorePaused) {
+        final lastBackup = await _backupService.getLastBackupTime();
+        if (lastBackup == null || DateTime.now().difference(lastBackup) >= BackupService.autoBackupInterval) {
+          await triggerManualBackup();
         }
-      } catch (e) {
-        debugPrint('Auto backup notice: $e');
       }
     } finally {
       _maintenanceRunning = false;
@@ -5508,6 +5592,7 @@ class CollectionProvider extends ChangeNotifier {
     double coinsAmount,
     int receiptCountWithNotes,
     double totalFromNotes,
+    double totalReturned,
   })
   getCollectedCashDenominationsSummary({
     required DateTime forDate,
@@ -5522,51 +5607,59 @@ class CollectionProvider extends ChangeNotifier {
     );
     int c500 = 0, c200 = 0, c100 = 0, c50 = 0, c20 = 0, c10 = 0;
     double coins = 0.0;
+    double receivedSum = 0.0;
+    double returnedSum = 0.0;
     int withNotes = 0;
-    for (final c in cashReceipts) {
-      final denoms = c.cashDenominations;
-      if (denoms == null || denoms.isEmpty) continue;
-      withNotes++;
+    void applyNotes(Map<int, int>? denoms, int sign) {
+      if (denoms == null || denoms.isEmpty) return;
       for (final entry in denoms.entries) {
         final d = entry.key;
         final cnt = entry.value;
-        if (cnt <= 0) continue;
+        if (cnt <= 0 || d <= 0) continue;
+        final delta = cnt * sign;
+        if (sign > 0) {
+          receivedSum += d * cnt;
+        } else {
+          returnedSum += d * cnt;
+        }
         switch (d) {
           case 500:
-            c500 += cnt;
+            c500 += delta;
           case 200:
-            c200 += cnt;
+            c200 += delta;
           case 100:
-            c100 += cnt;
+            c100 += delta;
           case 50:
-            c50 += cnt;
+            c50 += delta;
           case 20:
-            c20 += cnt;
+            c20 += delta;
           case 10:
-            c10 += cnt;
+            c10 += delta;
           default:
-            if (d > 0) coins += d * cnt;
+            coins += d * delta;
         }
       }
     }
-    final total =
-        (c500 * 500) +
-        (c200 * 200) +
-        (c100 * 100) +
-        (c50 * 50) +
-        (c20 * 20) +
-        (c10 * 10) +
-        coins;
+
+    for (final c in cashReceipts) {
+      final hasIn = c.cashDenominations?.isNotEmpty == true;
+      final hasOut = c.cashReturnedDenominations?.isNotEmpty == true;
+      if (!hasIn && !hasOut) continue;
+      withNotes++;
+      applyNotes(c.cashDenominations, 1);
+      applyNotes(c.cashReturnedDenominations, -1);
+    }
     return (
-      count500: c500,
-      count200: c200,
-      count100: c100,
-      count50: c50,
-      count20: c20,
-      count10: c10,
-      coinsAmount: coins,
+      count500: c500 < 0 ? 0 : c500,
+      count200: c200 < 0 ? 0 : c200,
+      count100: c100 < 0 ? 0 : c100,
+      count50: c50 < 0 ? 0 : c50,
+      count20: c20 < 0 ? 0 : c20,
+      count10: c10 < 0 ? 0 : c10,
+      coinsAmount: coins < 0 ? 0.0 : coins,
       receiptCountWithNotes: withNotes,
-      totalFromNotes: total,
+      totalFromNotes: receivedSum - returnedSum,
+      totalReturned: returnedSum,
     );
   }
 
@@ -7891,6 +7984,7 @@ class CollectionProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _saveSyncTimer?.cancel();
+    _catalogRetryTimer?.cancel();
     final interrupted = _syncReadInterrupted;
     if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
     _autoSyncTimer?.cancel();
@@ -8117,6 +8211,7 @@ class CollectionProvider extends ChangeNotifier {
     String? chequePhotoBase64,
     String? remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
   }) => _businessWrite(() async {
     // A retry of the same Save operation cannot duplicate the payment.
     for (final receipt in _collections) {
@@ -8221,12 +8316,23 @@ class CollectionProvider extends ChangeNotifier {
       throw ArgumentError('Enter the cheque number, bank and cheque date.');
     }
     if (paymentMode == PaymentMode.cash &&
-        cashDenominations != null &&
-        cashDenominations.isNotEmpty &&
-        cashDenominations.entries.fold<int>(0, (s, e) => s + e.key * e.value) *
-                100 !=
-            totalPaise) {
-      throw ArgumentError('The cash count must equal the payment total.');
+        ((cashDenominations != null && cashDenominations.isNotEmpty) ||
+            (cashReturnedDenominations != null &&
+                cashReturnedDenominations.isNotEmpty))) {
+      final receivedPaise =
+          (cashDenominations ?? const {}).entries
+              .fold<int>(0, (s, e) => s + e.key * e.value) *
+          100;
+      final returnedPaise =
+          (cashReturnedDenominations ?? const {}).entries
+              .fold<int>(0, (s, e) => s + e.key * e.value) *
+          100;
+      if (returnedPaise > receivedPaise) {
+        throw ArgumentError('Return given cannot exceed cash received.');
+      }
+      if (receivedPaise - returnedPaise != totalPaise) {
+        throw ArgumentError('The cash count must equal the payment total.');
+      }
     }
     final first = bills.first;
     if (advancePaise > 0 && (bills.map((b) => b.billingType).toSet().length > 1 ||
@@ -8280,6 +8386,9 @@ class CollectionProvider extends ChangeNotifier {
       remarks: note.isEmpty ? null : note,
       cashDenominations: paymentMode == PaymentMode.cash
           ? cashDenominations
+          : null,
+      cashReturnedDenominations: paymentMode == PaymentMode.cash
+          ? cashReturnedDenominations
           : null,
       photosBase64:
           paymentMode == PaymentMode.cheque && chequePhotoBase64 != null
@@ -8338,6 +8447,59 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
+  /// Correct the original receipt in place, including its automatic paired JV.
+  /// Manual journals retain their own posting dates; allocations and money do
+  /// not change. The business transaction persists the receipt and sync outbox.
+  Future<void> updateReceiptPaymentDate(
+    String receiptId,
+    DateTime date,
+  ) => _businessWrite(() async {
+    if (!(_currentUser?.canEditRecordedPayments ?? false)) {
+      throw StateError('Only Super Admin or Akash can edit recorded payments.');
+    }
+    final index = _collections.indexWhere((c) => c.id == receiptId);
+    if (index < 0) throw StateError('Receipt no longer exists.');
+    final receipt = _collections[index];
+    DateTime day(DateTime value) => DateTime(value.year, value.month, value.day);
+    final selectedDay = day(date);
+    final automaticId = 'auto-${receipt.id}';
+    final invoiceDates = receipt.hasBillAllocations
+        ? receipt.billAllocations
+              .where((a) => a.journalId == null || a.journalId == automaticId)
+              .map((a) => a.billDate)
+        : receipt.billNumber.trim().isNotEmpty
+        ? [receipt.billDate]
+        : <DateTime>[];
+    if (invoiceDates.any((d) => selectedDay.isBefore(day(d)))) {
+      throw StateError('Payment date cannot precede the bill date.');
+    }
+    if (receipt.interFirmJournals.any(
+      (j) => j.id != automaticId && selectedDay.isAfter(day(j.date)),
+    )) {
+      throw StateError('Payment date cannot be after a linked journal date.');
+    }
+    if (receipt.chequeClearedAt != null &&
+        selectedDay.isAfter(day(receipt.chequeClearedAt!))) {
+      throw StateError('Payment date cannot be after cheque clearance.');
+    }
+    final old = receipt.collectedAt;
+    final corrected = DateTime(date.year, date.month, date.day, old.hour,
+        old.minute, old.second, old.millisecond, old.microsecond);
+    final updated = receipt.copyWith(
+      collectedAt: corrected,
+      interFirmJournals: receipt.interFirmJournals.map((j) =>
+        j.id != automaticId ? j : InterFirmJournal(
+          id: j.id, number: j.number, targetFirm: j.targetFirm,
+          date: corrected, amount: j.amount, narration: j.narration,
+          createdBy: j.createdBy,
+        ),
+      ).toList(),
+    );
+    _collections[index] = updated;
+    await _storage.saveCollections(_collections);
+    await _markDirty(_dirtyCollectionIds, _keyDirtyCollections, [receipt.id]);
+  });
+
   Future<void> updateAllocatedChequeStatus(
     String receiptId, {
     required bool bounced,
@@ -8387,6 +8549,7 @@ class CollectionProvider extends ChangeNotifier {
     String? referenceNumber,
     String? remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
   }) => _businessWrite(() async {
     pendingBill = getPendingBillById(pendingBill.id) ?? pendingBill;
     if (pendingBill.status.trim().toLowerCase() == 'cancelled') {
@@ -8452,6 +8615,9 @@ class CollectionProvider extends ChangeNotifier {
           : null,
       cashDenominations: paymentMode == PaymentMode.cash
           ? cashDenominations
+          : null,
+      cashReturnedDenominations: paymentMode == PaymentMode.cash
+          ? cashReturnedDenominations
           : null,
       salesmanName: _salesmanName,
       collectedAt: collectionDate,
@@ -8535,6 +8701,7 @@ class CollectionProvider extends ChangeNotifier {
     String? chequePhotoBase64,
     String? remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
     bool markDeliveredDispatch = false,
     String? collectorName,
   }) => _businessWrite(() async {
@@ -8676,6 +8843,9 @@ class CollectionProvider extends ChangeNotifier {
         cashDenominations: leg.mode == PaymentMode.cash
             ? cashDenominations
             : null,
+        cashReturnedDenominations: leg.mode == PaymentMode.cash
+            ? cashReturnedDenominations
+            : null,
         salesmanName: collector,
         collectedAt: collectionDate,
         billDate: pendingBill.invoiceDate,
@@ -8785,6 +8955,7 @@ class CollectionProvider extends ChangeNotifier {
     String? chequePhotoBase64,
     String? remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
     String? collectorName,
   }) => _businessWrite(() async {
     if (_currentUser != null && !_currentUser!.canEditRecordedPayments) {
@@ -9042,6 +9213,9 @@ class CollectionProvider extends ChangeNotifier {
           remarks: legRemark,
           cashDenominations: leg.mode == PaymentMode.cash
               ? cashDenominations
+              : null,
+          cashReturnedDenominations: leg.mode == PaymentMode.cash
+              ? cashReturnedDenominations
               : null,
           salesmanName: effectiveCollector,
           collectedAt: collectionDate,
@@ -10495,107 +10669,79 @@ _Daily Collection Pro Cash Verification_
 
   Future<bool> addCustomProduct(
     CatalogProduct incomingProduct,
-  ) => _businessWrite<bool>(() async {
-    final product = OrderCatalogService.applyPurvaTaxDefaults(
-      _withoutBatchTrackingForSupportedFirms(incomingProduct),
-    );
-    final preRateSnapshot = _snapshotProductRates();
-    final key = OrderCatalogService.skuKey(product);
-    final replacedDuplicates = _customProducts
-        .where(
-          (p) => p.id != product.id && OrderCatalogService.skuKey(p) == key,
-        )
-        .toList();
-    final duplicateIds = replacedDuplicates.map((p) => p.id).toList();
-
-    _customProducts.removeWhere(
-      (p) => p.id == product.id || OrderCatalogService.skuKey(p) == key,
-    );
-    _customProducts.add(product);
-    OrderCatalogService.addCustomProduct(product);
-    final pushRev = (_productMutationRev[product.id] ?? 0) + 1;
-    _productMutationRev[product.id] = pushRev;
-
-    _locallyDeletedProductIds.remove(product.id);
-    _sessionDeletedProductIds.remove(product.id);
-    final wasHidden = _hiddenProductIds.remove(product.id);
-    if (wasHidden) {
-      OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
-      _dirtyHiddenProductsFlag = true;
-      await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
-      await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
-    }
-    _dirtyProductIds.add(product.id);
-    for (final dupId in duplicateIds) {
-      _dirtyProductIds.remove(dupId);
-      _locallyDeletedProductIds.add(dupId);
-    }
-
-    final changedRateKeys = _collectChangedRateKeys(
-      preRateSnapshot,
-      product,
-      replacedProducts: replacedDuplicates,
-    );
-    if (changedRateKeys.isNotEmpty) {
-      await _syncBookedOrderRatesForCatalogUpdates(
-        changedRateKeys: changedRateKeys,
-        notify: false,
+  ) async {
+    await _businessWrite<void>(() async {
+      final product = OrderCatalogService.applyPurvaTaxDefaults(
+        _withoutBatchTrackingForSupportedFirms(incomingProduct),
       );
-    }
+      final preRateSnapshot = _snapshotProductRates();
+      final key = OrderCatalogService.skuKey(product);
+      final replacedDuplicates = _customProducts
+          .where(
+            (p) => p.id != product.id && OrderCatalogService.skuKey(p) == key,
+          )
+          .toList();
+      final duplicateIds = replacedDuplicates.map((p) => p.id).toList();
 
-    await _storage.saveCustomProducts(_customProducts);
-    await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
-    await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
-    await _storage.flushDesktopVaultNow();
-    _syncOpenOrderStockReservations();
-    notifyListeners();
+      _customProducts.removeWhere(
+        (p) => p.id == product.id || OrderCatalogService.skuKey(p) == key,
+      );
+      _customProducts.add(product);
+      OrderCatalogService.addCustomProduct(product);
+      _productMutationRev[product.id] =
+          (_productMutationRev[product.id] ?? 0) + 1;
 
-    if (duplicateIds.isNotEmpty) {
-      if (await _supabase.deleteCustomProductsBulk(duplicateIds)) {
-        _locallyDeletedProductIds.removeAll(duplicateIds);
-        await _storage.saveIdSet(
-          _keyDeletedProducts,
-          _locallyDeletedProductIds,
+      _locallyDeletedProductIds.remove(product.id);
+      _sessionDeletedProductIds.remove(product.id);
+      final wasHidden = _hiddenProductIds.remove(product.id);
+      if (wasHidden) {
+        OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+        _dirtyHiddenProductsFlag = true;
+        await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
+      }
+      _dirtyProductIds.add(product.id);
+      for (final dupId in duplicateIds) {
+        _dirtyProductIds.remove(dupId);
+        _locallyDeletedProductIds.add(dupId);
+      }
+
+      final changedRateKeys = _collectChangedRateKeys(
+        preRateSnapshot,
+        product,
+        replacedProducts: replacedDuplicates,
+      );
+      if (changedRateKeys.isNotEmpty) {
+        await _syncBookedOrderRatesForCatalogUpdates(
+          changedRateKeys: changedRateKeys,
+          notify: false,
         );
       }
-    }
 
-    // Automatically offload product photo to cloud storage (or shrink offline fallback)
-    final readyProduct = await _offloadProductPhotoToCloud(product);
-    if (_productsDiffer(readyProduct, product)) {
-      final idx = _customProducts.indexWhere((p) => p.id == readyProduct.id);
-      if (idx != -1 && (_productMutationRev[product.id] ?? 0) == pushRev) {
-        _customProducts[idx] = readyProduct;
-        OrderCatalogService.addCustomProduct(readyProduct);
-        await _storage.saveCustomProducts(_customProducts);
-        notifyListeners();
-      }
-    }
+      await _storage.saveCustomProducts(_customProducts);
+      await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+      await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      await _storage.flushDesktopVaultNow();
+      _syncOpenOrderStockReservations();
+      notifyListeners();
+    });
 
-    var cloudSynced = !_supabase.isInitialized;
-    if (await _supabase.saveCustomProduct(readyProduct)) {
-      cloudSynced = true;
-      if ((_productMutationRev[product.id] ?? 0) == pushRev) {
-        _dirtyProductIds.remove(readyProduct.id);
-        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
-        if (_businessTransactionActive) {
-          final ackId = readyProduct.id;
-          _afterBusinessCommit.add(() async {
-            _acceptStockAcknowledgement(ackId);
-          });
-        } else {
-          _acceptStockAcknowledgement(readyProduct.id);
-        }
-      }
+    // The commit above records inventory movements and persists the outbox.
+    // Upload that committed version through the serialized sync engine. Calling
+    // saveCustomProduct inside _businessWrite is deliberately blocked by the
+    // service and used to report every online edit as a failed cloud save.
+    // Nested writes leave uploading to the outer transaction's scheduled sync.
+    if (_businessTransactionActive || Zone.current[_syncZone] == this) {
+      return false;
     }
-    if (_dirtyHiddenProductsFlag) {
-      if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
-        _dirtyHiddenProductsFlag = false;
-        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
-      }
-    }
-    return cloudSynced;
-  });
+    await syncAllWithCloud(
+      notify: false,
+      syncShopsAndRoutes: false,
+      scopes: const <String>{},
+    );
+    return !_dirtyProductIds.contains(incomingProduct.id) &&
+        !_locallyDeletedProductIds.contains(incomingProduct.id);
+  }
 
   Map<String, double> get companySchemePercents =>
       Map.unmodifiable(_companySchemePercents);
@@ -11017,28 +11163,46 @@ _Daily Collection Pro Cash Verification_
   /// Order Screen product group and syncs locally + cloud.
   Future<void> reorderOrderGroupProducts({
     required List<CatalogProduct> orderedProducts,
-  }) async {
+  }) => _businessWrite(() async {
     if (orderedProducts.isEmpty) return;
+    final latest = <CatalogProduct>[];
+    final seen = <String>{};
+    for (final product in orderedProducts) {
+      final current = OrderCatalogService.findProductById(product.id);
+      if (current == null || !seen.add(product.id)) {
+        throw StateError('The product list changed. Refresh and try ranking again.');
+      }
+      latest.add(current);
+    }
     final updated = <CatalogProduct>[
-      for (int i = 0; i < orderedProducts.length; i++)
-        orderedProducts[i].copyWith(sortOrder: i + 1),
+      for (int i = 0; i < latest.length; i++)
+        latest[i].copyWith(sortOrder: i + 1),
     ];
     await _bulkUpdateCatalogProducts(updated);
-  }
+  });
 
   /// Persists explicit 1-based ranking (`sortOrder`) for variants inside a
   /// multi-variant [CatalogProduct] and syncs locally + cloud.
   Future<void> reorderMultiVariantProductVariants({
     required CatalogProduct product,
     required List<ProductPackVariant> orderedVariants,
-  }) async {
+  }) => _businessWrite(() async {
     if (orderedVariants.isEmpty) return;
+    final current = OrderCatalogService.findProductById(product.id);
+    if (current == null) throw StateError('This product no longer exists.');
+    final byLabel = {for (final v in current.variants) v.label: v};
+    final labels = orderedVariants.map((v) => v.label).toList();
+    if (labels.toSet().length != labels.length ||
+        labels.length != byLabel.length ||
+        labels.any((label) => !byLabel.containsKey(label))) {
+      throw StateError('The variants changed. Refresh and try ranking again.');
+    }
     final ranked = <ProductPackVariant>[
-      for (int i = 0; i < orderedVariants.length; i++)
-        orderedVariants[i].copyWith(sortOrder: i + 1),
+      for (int i = 0; i < labels.length; i++)
+        byLabel[labels[i]]!.copyWith(sortOrder: i + 1),
     ];
-    await _bulkUpdateCatalogProducts([product.copyWith(variants: ranked)]);
-  }
+    await _bulkUpdateCatalogProducts([current.copyWith(variants: ranked)]);
+  });
 
   Future<void> addCatalogCompany(String name, {String? firm}) async {
     final t = name.trim();
@@ -13459,12 +13623,17 @@ _Daily Collection Pro Cash Verification_
     final existingPending = getPendingBillById(savedBill.pendingBillId);
     if (existingPending != null) {
       final collected = existingPending.collectedAmount;
+      final settled =
+          collected +
+          existingPending.creditAdjustment +
+          existingPending.advanceAdjustment +
+          existingPending.discountAdjustment;
       final isWaiting =
-          existingPending.isAwaitingDelivery && collected <= 0.001;
+          existingPending.isAwaitingDelivery && settled <= 0.001;
       final nextStatus = isWaiting
           ? 'awaiting_delivery'
           : ((savedBill.grandTotal > 0 &&
-                    collected >= savedBill.grandTotal - 0.001)
+                    settled >= savedBill.grandTotal - 0.50)
                 ? 'paid'
                 : (collected > 0.001 ? 'partial' : 'pending'));
       await updatePendingBill(
@@ -13480,6 +13649,7 @@ _Daily Collection Pro Cash Verification_
           billNumber: savedBill.billNumber,
           totalAmount: savedBill.grandTotal,
           status: nextStatus,
+          clearPhoto: nextStatus == 'paid',
         ),
       );
     }
@@ -13489,8 +13659,7 @@ _Daily Collection Pro Cash Verification_
     );
     if (dispIdx != -1) {
       final prev = _deliveryDispatches[dispIdx];
-      final updatedDisp = DeliveryDispatchModel(
-        pendingBillId: prev.pendingBillId,
+      final updatedDisp = prev.copyWith(
         salesBillId: savedBill.id,
         billNumber: savedBill.billNumber,
         businessName: savedBill.firm,
@@ -13499,15 +13668,6 @@ _Daily Collection Pro Cash Verification_
         routeId: savedBill.routeId,
         routeName: savedBill.routeName,
         billDate: savedBill.billDate,
-        dispatchDate: prev.dispatchDate,
-        driverId: prev.driverId,
-        driverName: prev.driverName,
-        vehicleNo: prev.vehicleNo,
-        status: prev.status,
-        assignedBy: prev.assignedBy,
-        assignedAt: prev.assignedAt,
-        completedAt: prev.completedAt,
-        note: prev.note,
       );
       _deliveryDispatches[dispIdx] = updatedDisp;
       _dirtyDispatchIds.add(updatedDisp.pendingBillId);
@@ -14404,6 +14564,7 @@ _Daily Collection Pro Cash Verification_
     String? chequePhotoBase64,
     String? remarks,
     Map<int, int>? cashDenominations,
+    Map<int, int>? cashReturnedDenominations,
     String? collectorName,
   }) => recordSplitCollectionForPendingBill(
     pendingBill: bill,
@@ -14415,6 +14576,7 @@ _Daily Collection Pro Cash Verification_
     chequePhotoBase64: chequePhotoBase64,
     remarks: remarks,
     cashDenominations: cashDenominations,
+    cashReturnedDenominations: cashReturnedDenominations,
     markDeliveredDispatch: true,
     collectorName: collectorName,
   );
@@ -14484,4 +14646,223 @@ _Daily Collection Pro Cash Verification_
       debugPrint('Delivery pending timeline notice: $e');
     }
   }
+
+  Future<void> _persistAndSyncDispatch(DeliveryDispatchModel updatedDisp) async {
+    final idx = _deliveryDispatches.indexWhere(
+      (d) => d.pendingBillId == updatedDisp.pendingBillId,
+    );
+    if (idx != -1) {
+      _deliveryDispatches[idx] = updatedDisp;
+    } else {
+      _deliveryDispatches.insert(0, updatedDisp);
+    }
+    _dirtyDispatchIds.add(updatedDisp.pendingBillId);
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+    if (await _supabase.saveDeliveryDispatchesBulk([updatedDisp])) {
+      await _clearDirty(_dirtyDispatchIds, _keyDirtyDispatches, [
+        updatedDisp.pendingBillId,
+      ]);
+    }
+  }
+
+  /// Driver reports cancelled item(s) or reduced qty at the outlet without
+  /// touching ERP stock or the official Sales Bill until office verifies
+  /// vehicle return stock at night and clicks Approve.
+  Future<DeliveryIssueModel> submitDeliveryIssue({
+    required PendingBillModel bill,
+    required UserModel driver,
+    required Map<int, int> revisedTotalUnitsByLineIndex,
+    String? note,
+  }) => _businessWrite(() async {
+    final dispIdx = _deliveryDispatches.indexWhere(
+      (d) => d.pendingBillId == bill.id,
+    );
+    if (dispIdx == -1) {
+      throw StateError(
+        'Only dispatched delivery bills support item cancellation / qty edits.',
+      );
+    }
+    final disp = _deliveryDispatches[dispIdx];
+    if (disp.deliveryIssue?.isApproved == true) {
+      throw StateError(
+        'Issue on #${bill.billNumber} has already been approved by office.',
+      );
+    }
+    final sb = getSalesBillForPendingBill(bill);
+    if (sb == null || sb.items.isEmpty) {
+      throw StateError(
+        'Itemized Sales Bill not found for #${bill.billNumber}.',
+      );
+    }
+    final issue = DeliveryIssueCalculator.buildIssue(
+      salesBill: sb,
+      revisedTotalUnitsByLineIndex: revisedTotalUnitsByLineIndex,
+      reportedById: driver.id,
+      reportedBy: driver.plainName,
+      vehicleNo: disp.vehicleNo,
+      driverNote: note,
+    );
+    if (!issue.hasAnyChange) {
+      throw StateError('No item was cancelled or changed in quantity.');
+    }
+    await _persistAndSyncDispatch(disp.copyWith(deliveryIssue: issue));
+    return issue;
+  });
+
+  /// Removes a pending unapproved issue if the driver restores original qtys.
+  Future<void> clearDeliveryIssue(String pendingBillId) => _businessWrite(() async {
+    final disp = getDispatchForBill(pendingBillId);
+    if (disp == null || disp.deliveryIssue == null || disp.deliveryIssue!.isApproved) {
+      return;
+    }
+    await _persistAndSyncDispatch(disp.copyWith(clearDeliveryIssue: true));
+  });
+
+  /// Office verifies vehicle return stock in ERP -> Delivery Process -> Issues
+  /// and approves: automatically reverts returned stock to inventory AND updates
+  /// the Sales Bill & Pending Bill (or cancels if all items were cancelled).
+  Future<SalesBillModel?> approveDeliveryIssue({
+    required String pendingBillId,
+    required UserModel actor,
+    String? note,
+  }) => _businessWrite(() async {
+    final disp = getDispatchForBill(pendingBillId);
+    if (disp == null || disp.deliveryIssue == null) {
+      throw StateError('Delivery issue not found.');
+    }
+    final issue = disp.deliveryIssue!;
+    if (issue.isApproved) {
+      throw StateError('This delivery issue is already approved.');
+    }
+
+    final pb = getPendingBillById(pendingBillId);
+    final sb =
+        (pb != null ? getSalesBillForPendingBill(pb) : null) ??
+        _salesBills
+            .where(
+              (s) =>
+                  s.pendingBillId == pendingBillId ||
+                  (disp.salesBillId != null && s.id == disp.salesBillId),
+            )
+            .firstOrNull;
+    if (sb == null) {
+      throw StateError('Linked Sales Bill #${disp.billNumber} not found.');
+    }
+    if (sb.status.trim().toLowerCase() == 'cancelled') {
+      throw StateError('Sales Bill #${sb.billNumber} is already cancelled.');
+    }
+
+    final revisedItems = DeliveryIssueCalculator.applyToSalesBillItems(
+      sb,
+      issue,
+    );
+    final collected = _collectedAmountForSalesBill(sb);
+    final resolvedNote = note?.trim().isNotEmpty == true
+        ? note!.trim()
+        : 'Approved by ${actor.plainName}';
+
+    if (revisedItems.isEmpty) {
+      if (collected > 0.001) {
+        throw StateError(
+          'Payment of ${CurrencyFormatter.format(collected)} is already recorded on #${sb.billNumber}. Remove/edit the payment in Ledger before cancelling the whole bill.',
+        );
+      }
+      final cancelRes = await cancelSalesBill(
+        sb.id,
+        note: 'All items cancelled in Delivery Issue ($resolvedNote)',
+      );
+      if (cancelRes != SalesCancellationResult.cancelled &&
+          cancelRes != SalesCancellationResult.alreadyCancelled) {
+        throw StateError('Could not cancel Sales Bill #${sb.billNumber}.');
+      }
+      final cur = getDispatchForBill(pendingBillId) ?? disp;
+      final approvedIssue = issue.copyWith(
+        status: 'approved',
+        approvedBy: actor.plainName,
+        approvedAt: DateTime.now(),
+        resolutionNote: resolvedNote,
+      );
+      await _persistAndSyncDispatch(
+        cur.copyWith(
+          status: 'cancelled',
+          completedAt: cur.completedAt ?? DateTime.now(),
+          deliveryIssue: approvedIssue,
+        ),
+      );
+      return _salesBills.where((b) => b.id == sb.id).firstOrNull;
+    }
+
+    final totals = DeliveryIssueCalculator.computeTotals(revisedItems);
+    final existingPb = getPendingBillById(sb.pendingBillId);
+    final settledAlready =
+        collected +
+        (existingPb?.creditAdjustment ?? 0.0) +
+        (existingPb?.advanceAdjustment ?? 0.0) +
+        (existingPb?.discountAdjustment ?? 0.0);
+    if (settledAlready > totals.grandTotal + 0.50) {
+      throw StateError(
+        'Already recorded receipts/adjustments (${CurrencyFormatter.format(settledAlready)}) exceed the revised total (${CurrencyFormatter.format(totals.grandTotal)}). Edit payment in Ledger first.',
+      );
+    }
+
+    final savedBill = await updateSalesBill(
+      existingBill: sb,
+      updatedDraft: sb.copyWith(
+        items: revisedItems,
+        subtotal: totals.subtotal,
+        totalGst: totals.totalGst,
+        roundOff: totals.roundOff,
+        grandTotal: totals.grandTotal,
+      ),
+    );
+
+    final cur = getDispatchForBill(pendingBillId) ?? disp;
+    final updatedPb = getPendingBillById(savedBill.pendingBillId);
+    final isNowPaid =
+        updatedPb?.isPaid == true ||
+        (totals.grandTotal > 0 && settledAlready >= totals.grandTotal - 0.50);
+    final nextDispStatus =
+        (cur.isDelivered && isNowPaid) ? 'delivered_paid' : cur.status;
+    final approvedIssue = issue.copyWith(
+      status: 'approved',
+      approvedBy: actor.plainName,
+      approvedAt: DateTime.now(),
+      resolutionNote: resolvedNote,
+    );
+    await _persistAndSyncDispatch(
+      cur.copyWith(status: nextDispStatus, deliveryIssue: approvedIssue),
+    );
+    return savedBill;
+  });
+
+  /// Office rejects the reported issue without reverting stock or changing bill.
+  Future<void> rejectDeliveryIssue({
+    required String pendingBillId,
+    required UserModel actor,
+    String? note,
+  }) => _businessWrite(() async {
+    final disp = getDispatchForBill(pendingBillId);
+    if (disp == null || disp.deliveryIssue == null) {
+      throw StateError('Delivery issue not found.');
+    }
+    if (!disp.deliveryIssue!.isPending) {
+      throw StateError('Only pending issues can be rejected.');
+    }
+    final resolvedNote = note?.trim().isNotEmpty == true
+        ? note!.trim()
+        : 'Rejected by ${actor.plainName}';
+    await _persistAndSyncDispatch(
+      disp.copyWith(
+        deliveryIssue: disp.deliveryIssue!.copyWith(
+          status: 'rejected',
+          approvedBy: actor.plainName,
+          approvedAt: DateTime.now(),
+          resolutionNote: resolvedNote,
+        ),
+      ),
+    );
+  });
 }

@@ -1028,11 +1028,19 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                       ],
                                     ),
                                     if (item.paymentMode == PaymentMode.cash &&
-                                        item.cashDenominations?.isNotEmpty == true)
+                                        (item.cashDenominations?.isNotEmpty ==
+                                                true ||
+                                            item.cashReturnedDenominations
+                                                    ?.isNotEmpty ==
+                                                true))
                                       Padding(
                                         padding: const EdgeInsets.only(top: 3),
                                         child: Text(
-                                          formatCashDenominationsSummary(item.cashDenominations),
+                                          formatCashDenominationsSummary(
+                                            item.cashDenominations,
+                                            returnedDenominations:
+                                                item.cashReturnedDenominations,
+                                          ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
