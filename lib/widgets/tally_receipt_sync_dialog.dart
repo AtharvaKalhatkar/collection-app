@@ -268,7 +268,7 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
     for (final d in _chosen) {
       _results.remove(d.id);
     }
-    await _service.review(
+    final outcomes = await _service.review(
       drafts: _chosen,
       firm: _firm,
       company: _target,
@@ -278,8 +278,12 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
         if (mounted) setState(() => _results[r.id] = r);
       },
     );
+    final confirmed = outcomes.where((r) => r.accepted).length;
+    final ready = outcomes.where((r) => r.canSend).length;
+    final blocked = outcomes.where((r) => r.status == 'blocked').length;
     _message =
-        'Verification finished. Ready entries can be sent; issues are shown beside each entry.';
+        '$confirmed already in Tally • $ready ready to send • $blocked waiting for linked entries. Company: $_target. '
+        'Existing entries will be skipped. Resolve any issues shown below before retrying.';
   });
 
   Future<void> _send({TallyReceiptDraft? update}) => _work(() async {
@@ -304,6 +308,21 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
     final issues = outcomes.where((r) => !r.accepted).length;
     _message =
         '$sent sent • $duplicates duplicates skipped (already in Tally) • $issues need attention • ${drafts.length - outcomes.length} not attempted. Company: $_target.';
+    if (outcomes.isNotEmpty && outcomes.every((r) => r.accepted)) {
+      final nextFirms = _all
+          .where(
+            (d) =>
+                _selected.contains(d.receipt.id) &&
+                d.receipt.businessName == _firm &&
+                d.voucher.firm != _firm,
+          )
+          .map((d) => d.voucher.firm)
+          .toSet();
+      if (nextFirms.isNotEmpty) {
+        _message +=
+            ' Next: switch ERP firm to ${nextFirms.join(' / ')}, load that Tally company, and verify/send its linked journal. Each company is sent separately.';
+      }
+    }
     _issuesOnly = outcomes.any((r) => !r.accepted);
   });
 

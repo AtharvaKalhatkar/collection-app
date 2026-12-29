@@ -263,24 +263,33 @@ void main() {
       // Integrated Cart/Review CTA lives inside bottom bar cleanly
       expect(find.byIcon(Icons.shopping_cart_outlined), findsOneWidget);
 
-      final cardFinder = find.text('SANTOOR WHITE SOAP 100G FAMILY PACK CL24');
+      await tester.tap(find.byKey(const ValueKey('order_company_header_Wipro')));
+      await tester.pumpAndSettle();
+
+      final cardFinder = find.text('Santoor White Soap 100g Family Pack');
       final cartBtnFinder = find.byIcon(Icons.shopping_cart_outlined);
       expect(cardFinder, findsOneWidget);
       final cardRect = tester.getRect(cardFinder);
       final cartRect = tester.getRect(cartBtnFinder);
       expect(cardRect.overlaps(cartRect), isFalse, reason: 'Product card and Cart CTA must never overlap');
 
-      // Enter quantity in product card CS box and switch to Submit Order tab at narrow 320px width
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(ListView),
-              matching: find.byType(TextField),
-            )
-            .first,
-        '2',
-      );
-      await tester.pump();
+      // Tap card -> enter quantity in modal CS box and switch to Submit Order tab at narrow 320px width
+      await tester.tap(cardFinder);
+      await tester.pumpAndSettle();
+      final modalCsField = find
+          .byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key as ValueKey<String>).value.startsWith('modal_cs_input_'),
+          )
+          .first;
+      await tester.ensureVisible(modalCsField);
+      await tester.enterText(modalCsField, '2');
+      await tester.pumpAndSettle();
+      final doneBtn = find.byKey(const ValueKey('order_detail_done'));
+      await tester.ensureVisible(doneBtn);
+      await tester.tap(doneBtn);
+      await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(320, 620);
       final submitErrors = await runCapturingErrors(tester, () async {
         await tester.tap(find.text('Review (1)'));

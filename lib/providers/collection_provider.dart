@@ -12834,25 +12834,19 @@ _Daily Collection Pro Cash Verification_
     return updatedOrders;
   }
 
-  String generateNextSalesInvoiceNumber(String firm, {int offset = 0}) {
-    final series = _erpSettings.seriesFor(firm);
+  String generateNextSalesInvoiceNumber(String firm, {
+    int offset = 0,
+    InvoiceSeriesConfig? seriesOverride,
+  }) {
+    final series = seriesOverride ?? _erpSettings.seriesFor(firm);
     final now = DateTime.now();
-    final periodLabel = series.periodLabel(now);
-    final prefix = series.prefix.trim();
-    final periodPrefix = [
-      prefix,
-      periodLabel,
-    ].where((p) => p.isNotEmpty).join(series.separator);
-
-    int trailingNumber(String raw) {
-      final match = RegExp(r'(\d+)\s*$').firstMatch(raw.trim());
-      if (match == null) return 0;
-      return int.tryParse(match.group(1)!) ?? 0;
-    }
+    final firmKey = _erpSettings.seriesKeyForFirm(firm);
 
     final existing = <String>{
-      ..._salesBills.map((b) => b.billNumber.trim().toUpperCase()),
-      ..._pendingBills.map((b) => b.billNumber.trim().toUpperCase()),
+      ..._salesBills.where((b) => _erpSettings.seriesKeyForFirm(b.firm) == firmKey)
+          .map((b) => b.billNumber.trim().toUpperCase()),
+      ..._pendingBills.where((b) => _erpSettings.seriesKeyForFirm(b.businessName) == firmKey)
+          .map((b) => b.billNumber.trim().toUpperCase()),
     };
 
     // Skip past every number already issued in this series so a deleted or
@@ -12860,12 +12854,8 @@ _Daily Collection Pro Cash Verification_
     var highestUsed = 0;
     for (final raw in existing) {
       if (raw.isEmpty) continue;
-      if (series.restartEachPeriod &&
-          periodPrefix.isNotEmpty &&
-          !raw.startsWith(periodPrefix.toUpperCase())) {
-        continue;
-      }
-      final used = trailingNumber(raw);
+      final used = series.numberFrom(raw,
+          date: series.restartEachPeriod ? now : null) ?? 0;
       if (used > highestUsed) highestUsed = used;
     }
 
@@ -12902,9 +12892,9 @@ _Daily Collection Pro Cash Verification_
   /// Saves company configuration from ERP > Settings and applies it to every
   /// bill letterhead straight away.
   Future<void> updateErpSettings(ErpSettings settings) async {
+    await _storage.saveErpSettings(settings);
     _erpSettings = settings;
     _applyErpLetterheads();
-    await _storage.saveErpSettings(settings);
     await _storage.flushDesktopVaultNow();
     notifyListeners();
   }
@@ -12912,9 +12902,7 @@ _Daily Collection Pro Cash Verification_
   /// Keeps the series' next number ahead of the bill just saved.
   Future<void> advanceSalesInvoiceSeries(String firm, String billNumber) async {
     final series = _erpSettings.seriesFor(firm);
-    final match = RegExp(r'(\d+)\s*$').firstMatch(billNumber.trim());
-    if (match == null) return;
-    final saved = int.tryParse(match.group(1)!) ?? 0;
+    final saved = series.numberFrom(billNumber) ?? 0;
     if (saved <= 0) return;
     final current = series.nextNumber <= 0 ? 1 : series.nextNumber;
     if (saved + 1 <= current) return;

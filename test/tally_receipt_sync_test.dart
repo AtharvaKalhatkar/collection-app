@@ -112,7 +112,12 @@ class FakeReceiptTally {
   bool loseResponse = false,
       hideVouchers = false,
       malformedBills = false,
-      badResponse = false;
+      badResponse = false,
+      tallyIdentifiers = false,
+      legacyNarration = false,
+      renameOnAccount = false;
+  String? importResponse;
+  final reads = <String>[];
   int nextId = 1;
   String? _find(XmlDocument doc, String tag) =>
       doc.findAllElements(tag).firstOrNull?.innerText;
@@ -124,15 +129,42 @@ class FakeReceiptTally {
     }
     final target = _find(doc, 'SVCURRENTCOMPANY')!;
     if (readOnly) {
+      reads.add(body);
       final type = doc
           .findAllElements('COLLECTION')
           .single
           .getElement('TYPE')!
           .innerText;
-      if (type == 'Ledger')
+      if (type == 'Ledger') {
         return '<ENVELOPE><COLLECTION>${masters.map((n) => '<LEDGER NAME="$n"><PARENT>Sundry Debtors</PARENT></LEDGER>').join()}</COLLECTION></ENVELOPE>';
-      if (type == 'Voucher')
-        return '<ENVELOPE><COLLECTION>${hideVouchers ? '' : (remote[target]?.values ?? <XmlElement>[]).map((v) => v.toXmlString()).join()}</COLLECTION></ENVELOPE>';
+      }
+      if (type == 'Voucher') {
+        // Simulate the TDL filter, rather than returning every voucher and
+        // accidentally testing only the client's second-stage filter.
+        final candidates = (remote[target]?.values ?? <XmlElement>[]).where((
+          v,
+        ) {
+          final guid = field(v, 'GUID');
+          final narration = field(v, 'NARRATION');
+          return guid == _find(doc, 'PurvaReceiptGuid') ||
+              guid == _find(doc, 'PurvaSavedGuid') ||
+              field(v, 'MASTERID') == _find(doc, 'PurvaMasterId') ||
+              (field(v, 'VOUCHERTYPENAME') == _find(doc, 'PurvaReceiptType') &&
+                  (field(v, 'VOUCHERNUMBER') ==
+                          _find(doc, 'PurvaReceiptNumber') ||
+                      field(v, 'VOUCHERNUMBER') ==
+                          _find(doc, 'PurvaLegacyReceiptNumber') ||
+                      (_find(doc, 'PurvaReceiptMarker') != null &&
+                          narration.contains(
+                            _find(doc, 'PurvaReceiptMarker')!,
+                          )) ||
+                      (_find(doc, 'PurvaVoucherMarker') != null &&
+                          narration.contains(
+                            _find(doc, 'PurvaVoucherMarker')!,
+                          ))));
+        });
+        return '<ENVELOPE><COLLECTION>${hideVouchers ? '' : candidates.map((v) => v.toXmlString()).join()}</COLLECTION></ENVELOPE>';
+      }
       expect(type, 'Bills');
       if (malformedBills) return '<RESPONSE>Unavailable</RESPONSE>';
       final party = _find(doc, 'PurvaReceiptLedger')!;
@@ -159,21 +191,45 @@ class FakeReceiptTally {
     final v = doc.findAllElements('VOUCHER').single.copy();
     final number = field(v, 'VOUCHERNUMBER');
     if (rejection[number] != null) return rejection[number]!;
-    final id = field(v, 'GUID');
+    var id = field(v, 'GUID');
     final wasUpdate = v.getAttribute('ACTION') == 'Alter';
-    if (wasUpdate)
-      expect(
-        v.getAttribute('TAGVALUE'),
-        field(remote[target]![id]!, 'MASTERID'),
+    String masterId;
+    if (wasUpdate) {
+      final prior = remote[target]!.entries.singleWhere(
+        (e) => field(e.value, 'MASTERID') == v.getAttribute('TAGVALUE'),
       );
-    if (wasUpdate)
-      expect(v.getAttribute('DATE'), field(remote[target]![id]!, 'DATE'));
-    v.children.add(
-      XmlElement(XmlName('MASTERID'), [], [XmlText('${nextId++}')]),
-    );
+      id = prior.key;
+      masterId = field(prior.value, 'MASTERID');
+      expect(v.getAttribute('DATE'), field(prior.value, 'DATE'));
+      expect(field(v, 'GUID'), field(prior.value, 'GUID'));
+      expect(field(v, 'VOUCHERNUMBER'), field(prior.value, 'VOUCHERNUMBER'));
+    } else {
+      masterId = '${nextId++}';
+    }
+    v.children.add(XmlElement(XmlName('MASTERID'), [], [XmlText(masterId)]));
+    if (tallyIdentifiers && !wasUpdate) {
+      v.getElement('GUID')!.innerText = 'tally-company-${nextId - 1}';
+      v.attributes.removeWhere((a) => a.name.local == 'REMOTEID');
+      v.getElement('VOUCHERNUMBER')!.innerText = '${5352 + nextId - 1}';
+    }
+    if (legacyNarration) {
+      final narration = v.getElement('NARRATION')!;
+      narration.innerText = narration.innerText.replaceFirst(
+        RegExp(r' \| ERP Voucher: .*$'),
+        '',
+      );
+    }
+    if (renameOnAccount) {
+      for (final ref in v.findAllElements('BILLALLOCATIONS.LIST')) {
+        if (field(ref, 'BILLTYPE') == 'On Account') {
+          ref.getElement('NAME')!.innerText = 'On Account';
+        }
+      }
+    }
     remote.putIfAbsent(target, () => {})[id] = v;
     if (loseResponse) throw TimeoutException('Network response lost');
     if (badResponse) return '<RESPONSE><IGNORED>1</IGNORED></RESPONSE>';
+    if (importResponse != null) return importResponse!;
     return '<RESPONSE><CREATED>${wasUpdate ? 0 : 1}</CREATED><ALTERED>${wasUpdate ? 1 : 0}</ALTERED><ERRORS>0</ERRORS><IGNORED>0</IGNORED></RESPONSE>';
   }
 }
@@ -196,6 +252,385 @@ void main() {
     choices: map ?? choices(ds),
     billChoices: refs,
     updateIds: update,
+  );
+
+  List<TallyReceiptDraft> crossDrafts() => TallyReceiptSyncService.drafts(
+    receipt(
+      '873e45e3-f802-4582-9627-b2e989b9b298',
+      amount: 320,
+      accounting: true,
+      mode: PaymentMode.cheque,
+      status: 'awaiting_clearance',
+      allocations: [
+        allocation('P1', purva, 160),
+        allocation('M1', manas, 160, journal: 'j'),
+      ],
+      journals: [
+        InterFirmJournal(
+          id: 'j',
+          number: 'AUTO-cross',
+          targetFirm: manas,
+          date: day,
+          amount: 160,
+          narration: 'Inter-firm allocation',
+          createdBy: 'A',
+        ),
+      ],
+    ),
+  );
+
+  test(
+    'receipt 5353 with Tally GUID and legacy narration recovers then sends only journals',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true
+        ..renameOnAccount = true
+        ..loseResponse = true
+        ..hideVouchers = true;
+      final all = crossDrafts();
+      final source = all.where((d) => d.voucher.firm == purva).toList();
+      expect((await send(fake, source)).single.status, 'uncertain');
+      expect(fake.writes.length, 1);
+      fake
+        ..loseResponse = false
+        ..hideVouchers = false;
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final reviewed = await service.review(
+        drafts: source,
+        firm: purva,
+        company: company,
+        choices: choices(source),
+      );
+      expect(reviewed.map((r) => r.status), ['existing', 'ready']);
+      expect(reviewed.first.detail, contains('5353'));
+      expect((await send(fake, source)).map((r) => r.status), [
+        'existing',
+        'sent',
+      ]);
+      final target = all.where((d) => d.voucher.firm == manas).toList();
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect(fake.writes.length, 3);
+      expect(fake.remote[company]!.length, 2);
+      expect(fake.remote['Manas Books']!.length, 1);
+      expect(
+        fake.reads.any(
+          (r) => r.contains('Narration Contains ##PurvaReceiptMarker'),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'lost acknowledgement recovers automatically without a second import',
+    () async {
+      final fake = FakeReceiptTally()
+        ..loseResponse = true
+        ..tallyIdentifiers = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('auto-recover'));
+      final result = (await send(fake, ds)).single;
+      expect(result.status, 'sent');
+      expect(result.detail, contains('5353'));
+      expect(fake.writes.length, 1);
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'LASTVCHID-only response is confirmed through live content and saved',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..importResponse =
+            '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT><LASTVCHID>1</LASTVCHID></IMPORTRESULT></DATA></BODY></ENVELOPE>';
+      final ds = TallyReceiptSyncService.drafts(receipt('last-id'));
+      expect((await send(fake, ds)).single.status, 'sent');
+      final prefs = await SharedPreferences.getInstance();
+      final history =
+          jsonDecode(
+                prefs.getString(
+                  'app_tally_receipt_history_v1:${TallyLedgerMappingService.scope(purva, company)}',
+                )!,
+              )
+              as Map;
+      expect(history[ds.single.id]['tallyMasterId'], '1');
+      expect(history[ds.single.id]['tallyGuid'], 'tally-company-1');
+      expect(history[ds.single.id]['tallyNumber'], '5353');
+      expect(
+        fake.reads.any(
+          (r) => r.contains('<PurvaMasterId TYPE="String">1</PurvaMasterId>'),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'legacy automatic-numbered receipt is recognised after clearing local storage',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('legacy-auto'));
+      await send(fake, ds);
+      SharedPreferences.setMockInitialValues({});
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'legacy marker candidates still require exact amounts and bill allocations',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('changed-ref'));
+      await send(fake, ds);
+      final v = fake.remote[company]!.values.single;
+      v
+              .findAllElements('BILLALLOCATIONS.LIST')
+              .single
+              .getElement('NAME')!
+              .innerText =
+          'P2';
+      final result = (await send(fake, ds)).single;
+      expect(result.status, 'review');
+      expect(result.detail, contains('5353'));
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'duplicated receipt identity remains blocked even if both copies match',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('two-matches'));
+      await send(fake, ds);
+      final copy = fake.remote[company]!.values.single.copy();
+      copy.getElement('GUID')!.innerText = 'second-tally-guid';
+      copy.getElement('MASTERID')!.innerText = '99';
+      copy.getElement('VOUCHERNUMBER')!.innerText = '9999';
+      fake.remote[company]!['second'] = copy;
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'receipt reference must match completely, not just a UUID prefix',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      await send(
+        fake,
+        TallyReceiptSyncService.drafts(receipt('same-prefix-long')),
+      );
+      final ds = TallyReceiptSyncService.drafts(receipt('same-prefix'));
+      expect((await send(fake, ds)).single.status, 'sent');
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'selecting only a source journal cannot bypass a missing source receipt',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = crossDrafts();
+      final source = ds.where((d) => d.voucher.firm == purva).toList();
+      final result = await send(fake, [source.last], map: choices(source));
+      expect(result.single.status, 'blocked');
+      expect(result.single.detail, contains('First confirm Receipt'));
+      expect(fake.writes, isEmpty);
+    },
+  );
+
+  test(
+    'target journal requires live source company receipt and journal',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = crossDrafts();
+      final source = ds.where((d) => d.voucher.firm == purva).toList();
+      final target = ds.where((d) => d.voucher.firm == manas).toList();
+      await send(fake, [source.first], map: choices(source));
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'blocked',
+      );
+      expect(fake.writes.length, 1);
+      await send(fake, source);
+      fake.remote[company]!.remove(source.first.id);
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'blocked',
+      );
+      expect(fake.remote['Manas Books'], isNull);
+    },
+  );
+
+  test(
+    'verification shows linked journal blocked when receipt outcome remains unknown',
+    () async {
+      final fake = FakeReceiptTally()
+        ..loseResponse = true
+        ..hideVouchers = true;
+      final ds = crossDrafts().where((d) => d.voucher.firm == purva).toList();
+      await send(fake, ds);
+      final results = await TallyReceiptSyncService(
+        transport: fake.call,
+      ).review(drafts: ds, firm: purva, company: company, choices: choices(ds));
+      expect(results.map((r) => r.status), ['review', 'blocked']);
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'date correction retains Tally automatic number, GUID and Master ID',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('native-update'));
+      await send(fake, ds);
+      final changed = TallyReceiptSyncService.drafts(
+        receipt('native-update', date: DateTime(2026, 12, 29)),
+      );
+      expect((await send(fake, changed)).single.status, 'changed');
+      expect(
+        (await send(fake, changed, update: {changed.single.id})).single.status,
+        'updated',
+      );
+      expect(fake.remote[company]!.length, 1);
+      final v = fake.remote[company]!.values.single;
+      expect(field(v, 'GUID'), 'tally-company-1');
+      expect(field(v, 'MASTERID'), '1');
+      expect(field(v, 'VOUCHERNUMBER'), '5353');
+      expect(field(v, 'DATE'), '20261229');
+    },
+  );
+
+  test(
+    'cancelled automatic-numbered legacy receipt is not confirmed',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('cancelled-native'));
+      await send(fake, ds);
+      fake.remote[company]!.values.single.children.add(
+        XmlElement(XmlName('ISCANCELLED'), [], [XmlText('Yes')]),
+      );
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'a confirmed deleted automatic-numbered receipt can be recreated once',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('deleted-native'));
+      await send(fake, ds);
+      fake.remote[company]!.clear();
+      expect((await send(fake, ds)).single.status, 'sent');
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'LASTVCHID without visible matching content never authorises a retry',
+    () async {
+      final fake = FakeReceiptTally()
+        ..hideVouchers = true
+        ..importResponse = '<RESPONSE><LASTVCHID>1</LASTVCHID></RESPONSE>';
+      final ds = TallyReceiptSyncService.drafts(receipt('id-not-proof'));
+      expect((await send(fake, ds)).single.status, 'uncertain');
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+      final prefs = await SharedPreferences.getInstance();
+      final history =
+          jsonDecode(
+                prefs.getString(
+                  'app_tally_receipt_history_v1:${TallyLedgerMappingService.scope(purva, company)}',
+                )!,
+              )
+              as Map;
+      expect(history[ds.single.id]['status'], 'uncertain');
+      expect(history[ds.single.id]['tallyMasterId'], '1');
+    },
+  );
+
+  test(
+    'Tally-generated bank defaults on a mapped holding ledger do not hide the receipt',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true
+        ..renameOnAccount = true;
+      final ds = crossDrafts()
+          .where((d) => d.voucher.type == 'Receipt')
+          .toList();
+      final map = {
+        ...choices(ds),
+        'account:Cheques Awaiting Clearance': 'Union Bank',
+      };
+      await send(fake, ds, map: map);
+      final entry = fake.remote[company]!.values.single
+          .findElements('ALLLEDGERENTRIES.LIST')
+          .first;
+      entry.children.add(
+        XmlDocument.parse(
+          '<BANKALLOCATIONS.LIST><TRANSACTIONTYPE>Cheque/DD</TRANSACTIONTYPE><INSTRUMENTNUMBER></INSTRUMENTNUMBER><INSTRUMENTDATE>20261228</INSTRUMENTDATE><BANKNAME></BANKNAME><AMOUNT>-320.00</AMOUNT></BANKALLOCATIONS.LIST>',
+        ).rootElement.copy(),
+      );
+      SharedPreferences.setMockInitialValues({});
+      expect((await send(fake, ds, map: map)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'explicitly requested bank transaction details still require an exact match',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('bank-changed'));
+      await send(fake, ds);
+      fake.remote[company]!.values.single
+              .findAllElements('INSTRUMENTNUMBER')
+              .single
+              .innerText =
+          'OTHER-UTR';
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+    },
   );
 
   test(
@@ -641,7 +1076,9 @@ void main() {
   test(
     'lost response stops batch; retry reconciles remotely, even after local storage clear',
     () async {
-      final fake = FakeReceiptTally()..loseResponse = true;
+      final fake = FakeReceiptTally()
+        ..loseResponse = true
+        ..hideVouchers = true;
       final ds = [
         for (final id in ['a', 'b'])
           ...TallyReceiptSyncService.drafts(receipt(id, amount: 1000)),
@@ -649,6 +1086,7 @@ void main() {
       expect((await send(fake, ds)).single.status, 'uncertain');
       expect(fake.writes.length, 1);
       fake.loseResponse = false;
+      fake.hideVouchers = false;
       SharedPreferences.setMockInitialValues({});
       expect((await send(fake, ds)).map((r) => r.status), ['existing', 'sent']);
       expect(fake.writes.length, 2);
@@ -658,7 +1096,9 @@ void main() {
   test(
     'uncertain transfer missing remotely is blocked, not blindly resent',
     () async {
-      final fake = FakeReceiptTally()..loseResponse = true;
+      final fake = FakeReceiptTally()
+        ..loseResponse = true
+        ..hideVouchers = true;
       final ds = TallyReceiptSyncService.drafts(receipt('lost'));
       await send(fake, ds);
       fake.hideVouchers = true;
@@ -791,11 +1231,11 @@ void main() {
   );
 
   test(
-    'ambiguous import response is unknown, and retry checks remote acceptance',
+    'ambiguous import response is recovered by reading the posted voucher',
     () async {
       final fake = FakeReceiptTally()..badResponse = true;
       final ds = TallyReceiptSyncService.drafts(receipt('ignored'));
-      expect((await send(fake, ds)).single.status, 'uncertain');
+      expect((await send(fake, ds)).single.status, 'sent');
       fake.badResponse = false;
       expect((await send(fake, ds)).single.status, 'existing');
       expect(fake.writes.length, 1);
@@ -853,11 +1293,12 @@ void main() {
           doc.findAllElements('NARRATION').single.innerText,
           contains(mode.displayName),
         );
-        if (mode == PaymentMode.cheque)
+        if (mode == PaymentMode.cheque) {
           expect(
             doc.findAllElements('INSTRUMENTNUMBER').single.innerText,
             '456789',
           );
+        }
       },
     );
   }

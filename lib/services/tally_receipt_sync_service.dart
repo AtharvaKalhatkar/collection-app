@@ -194,8 +194,9 @@ class TallyReceiptSyncService {
     final banks = chequeBankNames(ledgers);
     for (final draft in drafts) {
       if (!draft.voucher.entries.any(draft.hasBankAllocation) ||
-          draft.bankTransactionType(resolved) != 'Cheque/DD')
+          draft.bankTransactionType(resolved) != 'Cheque/DD') {
         continue;
+      }
       final raw = draft.chequeBankName(resolved);
       final match = matchChequeBankName(raw, banks);
       if (match != null) {
@@ -401,6 +402,15 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     TallyReceiptDraft draft,
     String company,
   ) async {
+    final previous = (await _read(
+      'history',
+      draft.voucher.firm,
+      company,
+    ))[draft.id];
+    final masterId = previous is Map
+        ? '${previous['tallyMasterId'] ?? ''}'
+        : '';
+    final savedGuid = previous is Map ? '${previous['tallyGuid'] ?? ''}' : '';
     final legacyNumber = draft.receipt.id.length > 16
         ? draft.receipt.id.substring(0, 16)
         : draft.receipt.id;
@@ -415,9 +425,17 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
             'PurvaReceiptNumber': draft.voucher.number,
             'PurvaReceiptType': draft.voucher.type,
             'PurvaLegacyReceiptNumber': legacyNumber,
+            'PurvaReceiptMarker': 'ERP Receipt: ${draft.receipt.id}',
+            'PurvaVoucherMarker': 'ERP Voucher: ${draft.id}',
+            if (savedGuid.isNotEmpty) 'PurvaSavedGuid': savedGuid,
+            if (int.tryParse(masterId) != null && int.parse(masterId) > 0)
+              'PurvaMasterId': masterId,
           },
           filter:
-              r'($GUID = ##PurvaReceiptGuid) OR ((($VoucherNumber = ##PurvaReceiptNumber) OR (($VoucherNumber = ##PurvaLegacyReceiptNumber) AND ($VoucherTypeName = "Receipt"))) AND ($VoucherTypeName = ##PurvaReceiptType))',
+              r'($GUID = ##PurvaReceiptGuid) OR '
+              '${savedGuid.isEmpty ? '' : r'($GUID = ##PurvaSavedGuid) OR '}'
+              '${int.tryParse(masterId) != null && int.parse(masterId) > 0 ? r'($$String:$MasterID = ##PurvaMasterId) OR ' : ''}'
+              r'((($VoucherNumber = ##PurvaReceiptNumber) OR ($VoucherNumber = ##PurvaLegacyReceiptNumber) OR ($Narration Contains ##PurvaReceiptMarker) OR ($Narration Contains ##PurvaVoucherMarker)) AND ($VoucherTypeName = ##PurvaReceiptType))',
         ),
         true,
       ),
@@ -427,12 +445,41 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         .where(
           (v) =>
               _field(v, 'GUID') == draft.id ||
+              _linkedTo(draft, v, previous) ||
+              (masterId.isNotEmpty && _field(v, 'MASTERID') == masterId) ||
               ((_field(v, 'VOUCHERNUMBER') == draft.voucher.number ||
                       (draft.voucher.type == 'Receipt' &&
                           _field(v, 'VOUCHERNUMBER') == legacyNumber)) &&
                   _field(v, 'VOUCHERTYPENAME') == draft.voucher.type),
         )
         .toList();
+  }
+
+  static bool _marker(XmlElement voucher, String label, String value) => RegExp(
+    '(?:^|\\|\\s*)${RegExp.escape(label)}:\\s*${RegExp.escape(value)}(?=\\s*(?:\\||\$))',
+  ).hasMatch(_field(voucher, 'NARRATION'));
+
+  // A voucher number alone is not an identity: Tally may allocate its own
+  // number. Older exports already contain the receipt UUID in the narration.
+  // That marker only finds candidates; accounting content is checked below.
+  static bool _linkedTo(
+    TallyReceiptDraft draft,
+    XmlElement v,
+    dynamic previous,
+  ) {
+    if (_field(v, 'VOUCHERTYPENAME') != draft.voucher.type) return false;
+    if (_field(v, 'GUID') == draft.id ||
+        _field(v, 'REMOTEID') == draft.id ||
+        v.getAttribute('REMOTEID') == draft.id ||
+        (previous is Map &&
+            '${previous['tallyGuid'] ?? ''}'.isNotEmpty &&
+            _field(v, 'GUID') == previous['tallyGuid'])) {
+      return true;
+    }
+    if (_field(v, 'NARRATION').contains('ERP Voucher:')) {
+      return _marker(v, 'ERP Voucher', draft.id);
+    }
+    return _marker(v, 'ERP Receipt', draft.receipt.id);
   }
 
   static Iterable<XmlElement> _entries(XmlElement voucher) =>
@@ -445,7 +492,11 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
 
   /// Compare actual accounting content, not just the GUID or a narration marker.
   /// Sorting handles Tally reordering its nested XML on export.
-  static String signature(XmlElement voucher, {bool includeChequeBank = true}) {
+  static String signature(
+    XmlElement voucher, {
+    bool includeChequeBank = true,
+    bool normalizeOnAccount = false,
+  }) {
     final entries = [
       for (final e in _entries(voucher))
         jsonEncode([
@@ -454,7 +505,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           ([
             for (final r in e.findElements('BILLALLOCATIONS.LIST'))
               jsonEncode([
-                _field(r, 'NAME'),
+                normalizeOnAccount && _field(r, 'BILLTYPE') == 'On Account'
+                    ? ''
+                    : _field(r, 'NAME'),
                 _field(r, 'BILLTYPE'),
                 _money(_field(r, 'AMOUNT')),
               ]),
@@ -479,7 +532,10 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
             jsonEncode([
               _field(voucher, 'DATE'),
               _field(voucher, 'VOUCHERTYPENAME'),
-              _field(voucher, 'NARRATION'),
+              _field(voucher, 'NARRATION').replaceFirst(
+                RegExp(r'\s*\|\s*ERP Voucher: [0-9a-fA-F-]{36}$'),
+                '',
+              ),
               entries,
             ]),
           ),
@@ -493,6 +549,27 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       previous['signature'] == signature(remote) ||
       previous['signature'] == signature(remote, includeChequeBank: false);
 
+  // Tally supplies display names for On Account allocations and can add bank
+  // allocation defaults when an ERP clearing account is mapped to a bank.
+  // Compare every bank detail we actually requested, without treating those
+  // extra defaults as a missing receipt. Never relax ledger/amount/bill checks.
+  static bool _sameImportedContent(XmlElement remote, XmlElement desired) {
+    final requestedBanks = _entries(desired)
+        .where((e) => e.findElements('BANKALLOCATIONS.LIST').isNotEmpty)
+        .map((e) => _field(e, 'LEDGERNAME'))
+        .toSet();
+    final normalized = remote.copy();
+    for (final entry in _entries(normalized)) {
+      if (!requestedBanks.contains(_field(entry, 'LEDGERNAME'))) {
+        entry.children.removeWhere(
+          (e) => e is XmlElement && e.name.local == 'BANKALLOCATIONS.LIST',
+        );
+      }
+    }
+    return signature(normalized, normalizeOnAccount: true) ==
+        signature(desired, normalizeOnAccount: true);
+  }
+
   static String xmlFor(
     TallyReceiptDraft draft,
     String company,
@@ -500,6 +577,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     Map<String, String> billChoices, {
     String? masterId,
     String? originalDate,
+    String? originalGuid,
+    String? originalNumber,
   }) {
     final v = draft.voucher;
     final r = draft.receipt;
@@ -519,10 +598,10 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       '${masterId == null ? '' : ' TAGNAME="Master ID" TAGVALUE="${_escape(masterId)}"'} OBJVIEW="Accounting Voucher View">',
     );
     b.write(
-      '<GUID>${draft.id}</GUID><DATE>$date</DATE><EFFECTIVEDATE>$date</EFFECTIVEDATE><VOUCHERTYPENAME>${v.type}</VOUCHERTYPENAME>'
-      '<VOUCHERNUMBER>${_escape(v.number)}</VOUCHERNUMBER><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>'
+      '<GUID>${_escape(originalGuid ?? draft.id)}</GUID><DATE>$date</DATE><EFFECTIVEDATE>$date</EFFECTIVEDATE><VOUCHERTYPENAME>${v.type}</VOUCHERTYPENAME>'
+      '<VOUCHERNUMBER>${_escape(originalNumber ?? v.number)}</VOUCHERNUMBER><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>'
       '${partyName == null ? '' : '<PARTYLEDGERNAME>${_escape(partyName)}</PARTYLEDGERNAME>'}'
-      '<NARRATION>${_escape('${v.narration} | Mode: ${r.paymentMode.displayName} | ERP Receipt: ${r.id}')}</NARRATION>',
+      '<NARRATION>${_escape('${v.narration} | Mode: ${r.paymentMode.displayName} | ERP Receipt: ${r.id} | ERP Voucher: ${draft.id}')}</NARRATION>',
     );
     for (final entry in v.entries) {
       final ledger = choices[draft.ledgerKey(entry)];
@@ -574,6 +653,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     Map<String, String> billChoices,
     Set<String> remoteLedgers, {
     Map<String, List<TallyOutstandingBill>>? billCache,
+    bool checkDependencies = true,
   }) async {
     for (final entry in draft.voucher.entries) {
       final name = choices[draft.ledgerKey(entry)];
@@ -622,7 +702,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           'The linked Tally voucher is cancelled or optional. Review it in Tally; it is not confirmed as a posted payment.',
         );
       }
-      if (_field(remote, 'GUID') != draft.id) {
+      if (!_linkedTo(draft, remote, previous)) {
         return TallyReceiptOutcome(
           draft.id,
           'review',
@@ -630,12 +710,13 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         );
       }
       final actual = signature(remote);
-      if (actual == signature(desired)) {
-        await _record(draft, company, 'sent', actual);
+      if (actual == signature(desired) ||
+          _sameImportedContent(remote, desired)) {
+        await _record(draft, company, 'sent', actual, remote: remote);
         return TallyReceiptOutcome(
           draft.id,
           'existing',
-          'Duplicate entry — not sent. ${draft.voucher.type} voucher ${draft.voucher.number} already exists in $company. The ledger, amount and bill allocations match; no second entry was created.',
+          'Duplicate entry — not sent. ${draft.voucher.type} voucher ${_field(remote, 'VOUCHERNUMBER')} already exists in $company (ERP: ${draft.voucher.number}). The ledger, amount and bill allocations match; no second entry was created.',
         );
       }
       // Only a date/narration correction is safe here. Structural changes may
@@ -653,7 +734,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       return TallyReceiptOutcome(
         draft.id,
         'review',
-        'Tally and ERP differ. Review amounts, allocations or manual Tally edits. Nothing is overwritten or duplicated.',
+        'Found ${draft.voucher.type} voucher ${_field(remote, 'VOUCHERNUMBER')} in $company, but Tally and ERP differ. Review its date, ledgers, amounts, bill allocations and payment details. Nothing is overwritten or duplicated.',
       );
     }
     if (previous is Map &&
@@ -661,8 +742,18 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       return TallyReceiptOutcome(
         draft.id,
         'review',
-        'Previous transfer is not visible in this Tally company. Check the company and transfer before retrying.',
+        'The previous transfer is still unconfirmed in $company. Check the ${draft.voucher.type} register for ${draft.receipt.shopName} on ${TallyIntegrationService.formatTallyDate(draft.voucher.date)} and the ERP receipt reference ${draft.receipt.id}. Then use Verify selected. No second entry will be sent while its result is unknown.',
       );
+    }
+    if (checkDependencies) {
+      final dependency = await _checkDependencies(
+        draft,
+        company,
+        choices,
+        billChoices,
+        remoteLedgers,
+      );
+      if (dependency != null) return dependency;
     }
     final totals = <String, int>{};
     for (final entry in draft.voucher.entries) {
@@ -701,6 +792,64 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     );
   }
 
+  Future<TallyReceiptOutcome?> _checkDependencies(
+    TallyReceiptDraft draft,
+    String company,
+    Map<String, String> choices,
+    Map<String, String> billChoices,
+    Set<String> names,
+  ) async {
+    if (draft.voucher.type == 'Receipt') return null;
+    final prerequisites = drafts(draft.receipt).where(
+      (d) =>
+          d.voucher.firm == draft.receipt.businessName &&
+          (d.voucher.type == 'Receipt' ||
+              (draft.voucher.type == 'Journal' &&
+                  draft.voucher.firm != draft.receipt.businessName &&
+                  d.voucher.type == 'Journal' &&
+                  d.voucher.number == draft.voucher.number)),
+    );
+    for (final prerequisite in prerequisites) {
+      final sameFirm = prerequisite.voucher.firm == draft.voucher.firm;
+      final target = sameFirm
+          ? company
+          : await ledgers.lastCompany(prerequisite.voucher.firm);
+      try {
+        if (!sameFirm && !(await ledgers.companies()).contains(target)) {
+          throw StateError('Open $target in Tally.');
+        }
+        final outcome = await _check(
+          prerequisite,
+          target,
+          sameFirm
+              ? choices
+              : await mappings(prerequisite.voucher.firm, target),
+          sameFirm
+              ? billChoices
+              : await billMappings(prerequisite.voucher.firm, target),
+          sameFirm
+              ? names
+              : (await ledgers.ledgers(target)).map((e) => e.name).toSet(),
+          checkDependencies: false,
+        );
+        await _recordCheck(prerequisite, target, outcome);
+        if (outcome.accepted) continue;
+        return TallyReceiptOutcome(
+          draft.id,
+          'blocked',
+          'First confirm ${prerequisite.voucher.type} ${prerequisite.voucher.number} in ${prerequisite.voucher.firm} / $target. ${outcome.detail} Then verify this linked entry again.',
+        );
+      } catch (e) {
+        return TallyReceiptOutcome(
+          draft.id,
+          'blocked',
+          'Could not confirm the preceding ${prerequisite.voucher.type} in ${prerequisite.voucher.firm} / $target: $e. Open that company and verify its receipt first.',
+        );
+      }
+    }
+    return null;
+  }
+
   static bool _sameAccounting(XmlElement a, XmlElement b) {
     XmlElement normalized(XmlElement v) {
       final copy = v.copy();
@@ -714,18 +863,24 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       return copy;
     }
 
-    return signature(normalized(a)) == signature(normalized(b));
+    return signature(normalized(a), normalizeOnAccount: true) ==
+        signature(normalized(b), normalizeOnAccount: true);
   }
 
   Future<void> _record(
     TallyReceiptDraft draft,
     String company,
     String status,
-    String fingerprint,
-  ) async {
+    String fingerprint, {
+    XmlElement? remote,
+    String? masterId,
+  }) async {
     final history = await _read('history', draft.voucher.firm, company);
     final prior = history[draft.id];
     history[draft.id] = {
+      if (prior is Map)
+        for (final key in ['tallyMasterId', 'tallyGuid', 'tallyNumber'])
+          if (prior[key] != null) key: prior[key],
       'status': status,
       'signature': status == 'sent'
           ? fingerprint
@@ -733,6 +888,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       'pendingSignature': fingerprint,
       'receiptId': draft.receipt.id,
       'number': draft.voucher.number,
+      ...?(masterId == null ? null : {'tallyMasterId': masterId}),
+      if (remote != null) ...{
+        'tallyMasterId': _field(remote, 'MASTERID'),
+        'tallyGuid': _field(remote, 'GUID'),
+        'tallyNumber': _field(remote, 'VOUCHERNUMBER'),
+      },
       'at': DateTime.now().toIso8601String(),
       'sourceFingerprint': TallyTransferStatusService.receiptFingerprint(
         draft.receipt,
@@ -820,6 +981,41 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     }
   }
 
+  Future<TallyReceiptOutcome?> _reconcileAfterWrite(
+    TallyReceiptDraft draft,
+    String company,
+    Map<String, String> choices,
+    Map<String, String> billChoices,
+    Set<String> names, {
+    required bool updating,
+  }) async {
+    try {
+      final checked = await _check(
+        draft,
+        company,
+        choices,
+        billChoices,
+        names,
+        checkDependencies: false,
+      );
+      if (!checked.accepted) return null;
+      final record = (await _read(
+        'history',
+        draft.voucher.firm,
+        company,
+      ))[draft.id];
+      final number = record is Map ? record['tallyNumber'] : null;
+      return TallyReceiptOutcome(
+        draft.id,
+        updating ? 'updated' : 'sent',
+        'Confirmed in $company: ${draft.voucher.type} ${number ?? draft.voucher.number}. Tally was checked after the transfer; no second entry was sent.',
+      );
+    } catch (_) {
+      // A failed read-back is never permission to repeat an import.
+      return null;
+    }
+  }
+
   Future<List<TallyReceiptOutcome>> send({
     required List<TallyReceiptDraft> drafts,
     required String firm,
@@ -889,6 +1085,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         }
         String? masterId;
         String? originalDate;
+        String? originalGuid;
+        String? originalNumber;
         if (updating) {
           final current = await _existing(draft, company);
           final history = (await _read('history', firm, company))[draft.id];
@@ -906,6 +1104,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           }
           masterId = _field(current.single, 'MASTERID');
           originalDate = _field(current.single, 'DATE');
+          originalGuid = _field(current.single, 'GUID');
+          originalNumber = _field(current.single, 'VOUCHERNUMBER');
           if (masterId.isEmpty) {
             throw StateError('Tally voucher ID unavailable.');
           }
@@ -917,6 +1117,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           billChoices,
           masterId: masterId,
           originalDate: originalDate,
+          originalGuid: originalGuid,
+          originalNumber: originalNumber,
         );
         final fingerprint = signature(
           XmlDocument.parse(body).findAllElements('VOUCHER').single,
@@ -952,6 +1154,22 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
             blockedReceipts.add(draft.receipt.id);
             continue;
           }
+          final lastId = responseDoc
+              .findAllElements('LASTVCHID')
+              .firstOrNull
+              ?.innerText
+              .trim();
+          if (lastId != null && (int.tryParse(lastId) ?? 0) > 0) {
+            // Tally's internal Master ID is distinct from its printed voucher
+            // number. Keep it even if the import summary is incomplete.
+            await _record(
+              draft,
+              company,
+              'sending',
+              fingerprint,
+              masterId: lastId,
+            );
+          }
           final response = TallyIntegrationService.parseTallyImportResponse(
             responseBody,
           );
@@ -960,19 +1178,31 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
               response.altered == (updating ? 1 : 0) &&
               response.errors == 0 &&
               response.ignored == 0 &&
-              errors.isEmpty;
+              errors.isEmpty &&
+              !responseDoc
+                  .findAllElements('STATUS')
+                  .any((e) => e.innerText.trim() == '0');
           final rejected =
               response.created == 0 &&
               response.altered == 0 &&
               response.errors > 0;
           if (accepted) {
             await _record(draft, company, 'sent', fingerprint);
+            final confirmed = await _reconcileAfterWrite(
+              draft,
+              company,
+              choices,
+              billChoices,
+              names,
+              updating: updating,
+            );
             emit(
-              TallyReceiptOutcome(
-                draft.id,
-                updating ? 'updated' : 'sent',
-                '${updating ? 'Updated existing voucher' : 'Accepted by Tally'} in $company.',
-              ),
+              confirmed ??
+                  TallyReceiptOutcome(
+                    draft.id,
+                    updating ? 'updated' : 'sent',
+                    '${updating ? 'Updated existing voucher' : 'Accepted by Tally'} in $company.',
+                  ),
             );
           } else if (rejected) {
             await _record(draft, company, 'failed', fingerprint);
@@ -987,22 +1217,48 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
             );
             blockedReceipts.add(draft.receipt.id);
           } else {
+            final confirmed = await _reconcileAfterWrite(
+              draft,
+              company,
+              choices,
+              billChoices,
+              names,
+              updating: updating,
+            );
+            if (confirmed != null) {
+              emit(confirmed);
+              continue;
+            }
+            await _record(draft, company, 'uncertain', fingerprint);
             emit(
               TallyReceiptOutcome(
                 draft.id,
                 'uncertain',
-                'No clear acceptance. Reload to check Tally before retrying.',
+                'Tally did not return a clear confirmation, and the follow-up check could not confirm this entry in $company. Use Verify selected after checking the Tally receipt register. Do not create another receipt manually; linked entries have been stopped.',
               ),
             );
             break;
           }
         } catch (e) {
+          final confirmed = await _reconcileAfterWrite(
+            draft,
+            company,
+            choices,
+            billChoices,
+            names,
+            updating: updating,
+          );
+          if (confirmed != null) {
+            emit(confirmed);
+            continue;
+          }
           // Durable sending marker deliberately survives a lost response.
+          await _record(draft, company, 'uncertain', fingerprint);
           emit(
             TallyReceiptOutcome(
               draft.id,
               'uncertain',
-              'Transfer result unknown: $e. Reload to check Tally.',
+              'Transfer result unconfirmed in $company: $e. The automatic follow-up check could not confirm it. Use Verify selected; no second entry or later linked entry was sent.',
             ),
           );
           break;

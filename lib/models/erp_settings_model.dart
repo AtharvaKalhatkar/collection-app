@@ -25,9 +25,58 @@ class InvoiceSeriesConfig {
     this.restartEachPeriod = true,
   });
 
-  factory InvoiceSeriesConfig.defaultsFor(String firmKey) => InvoiceSeriesConfig(
-    prefix: firmKey.toLowerCase().contains('manas') ? 'MS' : 'PE',
-  );
+  factory InvoiceSeriesConfig.defaultsFor(String firmKey) =>
+      InvoiceSeriesConfig(
+        prefix: firmKey.toLowerCase().contains('manas') ? 'MS' : 'PE',
+      );
+
+  /// Continue the exact numbering used before migrating to this ERP. Keep the
+  /// supplied text and zero padding; do not infer or reset a financial year.
+  factory InvoiceSeriesConfig.continueAfter(String lastInvoice) {
+    final value = lastInvoice.trim();
+    final match = RegExp(r'^(.+?)([0-9]+)$').firstMatch(value);
+    if (match == null ||
+        value.length > 40 ||
+        RegExp(r'\s').hasMatch(value) ||
+        match.group(2)!.length > 12) {
+      throw const FormatException(
+        'Enter the full invoice number ending in digits, e.g. M262707334.',
+      );
+    }
+    final digits = match.group(2)!;
+    final number = int.parse(digits);
+    return InvoiceSeriesConfig(
+      prefix: match.group(1)!,
+      separator: '',
+      periodToken: InvoicePeriodToken.none,
+      nextNumber: number + 1,
+      numberPadding: digits.length,
+      restartEachPeriod: false,
+    );
+  }
+
+  /// Extract only this series' counter, never a date or another series' number.
+  /// A date restricts matching to that period; otherwise accept any period.
+  int? numberFrom(String invoice, {DateTime? date}) {
+    final periodPattern = date != null
+        ? RegExp.escape(periodLabel(date))
+        : switch (periodToken) {
+            InvoicePeriodToken.yearMonth => r'\d{4}',
+            InvoicePeriodToken.year => r'\d{2}',
+            InvoicePeriodToken.financialYear => r'\d{2}-\d{2}',
+            InvoicePeriodToken.none => '',
+          };
+    final stem = [
+      RegExp.escape(prefix.trim()),
+      periodPattern,
+    ].where((part) => part.isNotEmpty).join(RegExp.escape(separator));
+    final boundary = stem.isEmpty ? '' : RegExp.escape(separator);
+    final match = RegExp(
+      '^$stem$boundary([0-9]+)\$',
+      caseSensitive: false,
+    ).firstMatch(invoice.trim());
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
 
   String periodLabel(DateTime date) {
     final yy = (date.year % 100).toString().padLeft(2, '0');
@@ -56,7 +105,8 @@ class InvoiceSeriesConfig {
     return parts.join(separator);
   }
 
-  String preview([DateTime? date]) => format(date ?? DateTime.now(), nextNumber);
+  String preview([DateTime? date]) =>
+      format(date ?? DateTime.now(), nextNumber);
 
   InvoiceSeriesConfig copyWith({
     String? prefix,
@@ -138,23 +188,24 @@ class FirmBillProfile {
     required this.upiId,
   });
 
-  factory FirmBillProfile.fromBase(String id, FirmBankInfo base) => FirmBillProfile(
-    id: id,
-    invoiceTitle: base.displayInvoiceTitle,
-    address: base.address,
-    gstin: base.gstin,
-    fssaiNumbers: List<String>.from(base.fssaiNumbers),
-    email: base.email,
-    mobile: base.mobileNumber,
-    stateName: base.stateName,
-    stateCode: base.stateCode,
-    bankName: base.bankName,
-    branch: base.branch,
-    accountNumber: base.accountNumber,
-    accountType: base.accountType,
-    ifscCode: base.ifscCode,
-    upiId: base.upiId,
-  );
+  factory FirmBillProfile.fromBase(String id, FirmBankInfo base) =>
+      FirmBillProfile(
+        id: id,
+        invoiceTitle: base.displayInvoiceTitle,
+        address: base.address,
+        gstin: base.gstin,
+        fssaiNumbers: List<String>.from(base.fssaiNumbers),
+        email: base.email,
+        mobile: base.mobileNumber,
+        stateName: base.stateName,
+        stateCode: base.stateCode,
+        bankName: base.bankName,
+        branch: base.branch,
+        accountNumber: base.accountNumber,
+        accountType: base.accountType,
+        ifscCode: base.ifscCode,
+        upiId: base.upiId,
+      );
 
   bool get isDefaultForBase {
     final base = FirmDetailsHelper.baseFor(id);
@@ -416,16 +467,22 @@ class ErpLoadSheetSettings {
     }
     return ErpLoadSheetSettings(
       landscape: json['landscape'] as bool? ?? d.landscape,
-      columnsPerPage: ((json['columnsPerPage'] as num?)?.toInt() ?? d.columnsPerPage)
-          .clamp(1, 2),
+      columnsPerPage:
+          ((json['columnsPerPage'] as num?)?.toInt() ?? d.columnsPerPage).clamp(
+            1,
+            2,
+          ),
       combineOutletsInSecondColumn:
           json['combineOutletsInSecondColumn'] as bool? ??
           d.combineOutletsInSecondColumn,
       fontSize: ((json['fontSize'] as num?)?.toDouble() ?? d.fontSize)
           .clamp(7.5, 13.0)
           .toDouble(),
-      rowsPerColumn: ((json['rowsPerColumn'] as num?)?.toInt() ?? d.rowsPerColumn)
-          .clamp(10, 48),
+      rowsPerColumn:
+          ((json['rowsPerColumn'] as num?)?.toInt() ?? d.rowsPerColumn).clamp(
+            10,
+            48,
+          ),
       showCartoonFormula:
           json['showCartoonFormula'] as bool? ?? d.showCartoonFormula,
       includeItemSheetByDefault:

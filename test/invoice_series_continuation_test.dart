@@ -1,0 +1,239 @@
+import 'package:daily_collection_app/models/erp_billing_models.dart';
+import 'package:daily_collection_app/models/erp_settings_model.dart';
+import 'package:daily_collection_app/models/pending_bill_model.dart';
+import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
+import 'package:daily_collection_app/screens/erp_settings_screen.dart';
+import 'package:daily_collection_app/services/supabase_service.dart';
+import 'package:daily_collection_app/widgets/erp_sales_invoice_builder.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'erp_receipt_collection_selection_test.dart' show admin, TestReceiptAuth;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late CollectionProvider provider;
+  setUp(() async {
+    SupabaseService.forceTestOffline = true;
+    SharedPreferences.setMockInitialValues({
+      'app_sample_data_initialized_v1': true,
+      'forced_clean_transactions_v5': true,
+    });
+    provider = CollectionProvider(autoInitialize: false);
+    await provider.initialize();
+    provider.setCurrentUser(admin);
+  });
+  tearDown(() {
+    provider.dispose();
+    SupabaseService.forceTestOffline = null;
+  });
+
+  Future<void> configure() => provider.updateErpSettings(
+    provider.erpSettings.copyWith(
+      salesSeries: {
+        'purva': InvoiceSeriesConfig.continueAfter('P262700123'),
+        'manas': InvoiceSeriesConfig.continueAfter('M262707334'),
+      },
+    ),
+  );
+
+  Future<void> pending(String firm, String number) => provider.addPendingBill(
+    PendingBillModel(
+      id: '$firm-$number',
+      businessName: firm,
+      shopId: 's',
+      shopName: 'Test shop',
+      routeId: 'r',
+      routeName: 'Test route',
+      billNumber: number,
+      totalAmount: 100,
+      invoiceDate: DateTime.now(),
+      deliveryDate: DateTime.now(),
+    ),
+  );
+
+  test(
+    'full invoice keeps prefix, zero padding, and literal financial year',
+    () {
+      final series = InvoiceSeriesConfig.continueAfter(' M262707334 ');
+      expect(series.preview(DateTime(2026, 12)), 'M262707335');
+      expect(series.preview(DateTime(2027, 4)), 'M262707335');
+      expect(
+        InvoiceSeriesConfig.fromJson(series.toJson()).preview(),
+        'M262707335',
+      );
+      expect(InvoiceSeriesConfig.continueAfter('P000099').preview(), 'P000100');
+      expect(InvoiceSeriesConfig.continueAfter('M999').preview(), 'M1000');
+      for (final value in ['', 'MANAS', 'M 123', 'M1234567890123']) {
+        expect(
+          () => InvoiceSeriesConfig.continueAfter(value),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
+  test('period parsing excludes date digits and unrelated prefixes', () {
+    const monthly = InvoiceSeriesConfig(prefix: 'PE', separator: '');
+    expect(monthly.numberFrom('PE2612007', date: DateTime(2026, 12)), 7);
+    expect(monthly.numberFrom('PE2611007', date: DateTime(2026, 12)), isNull);
+    expect(monthly.numberFrom('MS2612007'), isNull);
+    expect(monthly.numberFrom('PE2611007'), 7);
+  });
+
+  test(
+    'firms count separately and imported pending invoices are skipped',
+    () async {
+      await configure();
+      await pending('Purva Enterprises', 'P262799999');
+      await pending('Manas Sales', 'M262707335');
+      await pending('Manas Sales', 'OLD-9999999999');
+      expect(
+        provider.generateNextSalesInvoiceNumber('Manas Sales'),
+        'M262707336',
+      );
+      expect(
+        provider.generateNextSalesInvoiceNumber('Manas Sales', offset: 1),
+        'M262707337',
+      );
+      expect(
+        provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+        'P262800000',
+      );
+      await provider.advanceSalesInvoiceSeries('Manas Sales', 'OLD-9999999999');
+      expect(
+        provider.erpSettings.seriesFor('Manas Sales').preview(),
+        'M262707335',
+      );
+    },
+  );
+
+  test(
+    'saving advances once, survives reload, and does not advance other firm',
+    () async {
+      await configure();
+      final bill = SalesBillModel(
+        id: 'numbering-bill',
+        billNumber: 'M262707335',
+        firm: 'Manas Sales',
+        routeId: 'r',
+        routeName: 'Route',
+        shopId: 's',
+        shopName: 'Shop',
+        billDate: DateTime.now(),
+        items: const [],
+        subtotal: 0,
+        totalGst: 0,
+        grandTotal: 0,
+        pendingBillId: 'numbering-pending',
+      );
+      await provider.createSalesBill(bill, deductStock: false);
+      await provider.createSalesBill(bill, deductStock: false);
+      expect(provider.salesBills.length, 1);
+      expect(
+        provider.generateNextSalesInvoiceNumber('Manas Sales'),
+        'M262707336',
+      );
+      expect(
+        provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+        'P262700124',
+      );
+      final restored = CollectionProvider(autoInitialize: false);
+      await restored.initialize();
+      expect(
+        restored.generateNextSalesInvoiceNumber('Manas Sales'),
+        'M262707336',
+      );
+      restored.dispose();
+    },
+  );
+
+  testWidgets(
+    'open sales draft refreshes numbering and preserves manual numbers',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final auth = TestReceiptAuth();
+      addTearDown(auth.dispose);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: provider),
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: ErpSalesInvoiceBuilder()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await configure();
+      await tester.pumpAndSettle();
+      final billField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Bill No',
+      );
+      expect(
+        tester.widget<TextField>(billField).controller!.text,
+        'P262700124',
+      );
+      await tester.enterText(billField, 'CUSTOM-42');
+      await provider.advanceSalesInvoiceSeries(
+        'Purva Enterprises',
+        'P262700150',
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(billField).controller!.text, 'CUSTOM-42');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('both firms can continue full invoices and save from settings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: provider,
+        child: const MaterialApp(home: ErpSettingsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INVOICE SERIES'));
+    await tester.pumpAndSettle();
+    for (final entry in [
+      (0, 'P262700123', 'P262700124'),
+      (1, 'M262707334', 'M262707335'),
+    ]) {
+      final button = find.text('Continue from last invoice').at(entry.$1);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('last_issued_invoice')),
+        entry.$2,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Next invoice: ${entry.$3}'), findsOneWidget);
+      await tester.tap(find.text('Use this series'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const ValueKey('erp_settings_save_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+      'P262700124',
+    );
+    expect(
+      provider.generateNextSalesInvoiceNumber('Manas Sales'),
+      'M262707335',
+    );
+    expect(tester.takeException(), isNull);
+  });
+}

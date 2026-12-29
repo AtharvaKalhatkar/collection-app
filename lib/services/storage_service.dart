@@ -512,13 +512,12 @@ class StorageService {
   }
 
   Future<void> saveErpSettings(ErpSettings settings) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyErpSettings, jsonEncode(settings.toJson()));
-      _afterLocalWrite();
-    } catch (e) {
-      debugPrint('LocalStorage ERP settings save notice: $e');
+    final prefs = await SharedPreferences.getInstance();
+    final saved = await prefs.setString(_keyErpSettings, jsonEncode(settings.toJson()));
+    if (!saved) {
+      throw StateError('Invoice settings could not be stored on this device.');
     }
+    _afterLocalWrite();
   }
 
   Future<Map<String, String>> loadEnglishNameAliases() async {

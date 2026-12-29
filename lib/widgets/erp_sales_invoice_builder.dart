@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/erp_billing_models.dart';
+import '../models/erp_settings_model.dart';
 import '../models/order_model.dart';
 import '../models/shop_model.dart';
 import '../providers/auth_provider.dart';
@@ -81,6 +82,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   bool _acceptDialogOpen = false;
   bool _autoPrintPdf = false;
   bool _billNoManuallyEdited = false;
+  InvoiceSeriesConfig? _observedInvoiceSeries;
   bool _rateIncludesGst = false;
   bool _onlyShowIncludedInGrid = true;
   bool _externalFocusHandled = false;
@@ -1500,6 +1502,17 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   Widget build(BuildContext context) {
     super.build(context);
     final provider = context.watch<CollectionProvider>();
+    final invoiceSeries = provider.erpSettings.seriesFor(_firm);
+    if (!identical(_observedInvoiceSeries, invoiceSeries)) {
+      _observedInvoiceSeries = invoiceSeries;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _saving || _billNoManuallyEdited ||
+            widget.existingBill != null) {
+          return;
+        }
+        _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+      });
+    }
     final routes = provider.allRoutes;
     final allCustomers = provider.allBillingCustomers;
     final routeShops = allCustomers.where((s) {
