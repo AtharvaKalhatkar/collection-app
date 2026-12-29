@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/services/tally_ledger_mapping_service.dart';
+import 'package:daily_collection_app/services/tally_transfer_status_service.dart';
 import 'package:daily_collection_app/widgets/tally_ledger_match_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -381,6 +382,14 @@ void main() {
     () async {
       final fake = FakeTally();
       final service = TallyLedgerMappingService(transport: fake.call);
+      await service.saveMappings(firm, company, {});
+      Future<TallyTransferState> marker() async =>
+          (await TallyTransferStatusService.snapshot()).lookup(
+            receipt: false,
+            firm: firm,
+            id: '1',
+            fingerprint: TallyTransferStatusService.salesFingerprint(bill('1')),
+          );
       Future<List<TallyBillSendOutcome>> send() => service.sendReviewed(
         bills: [bill('1')],
         firm: firm,
@@ -388,9 +397,15 @@ void main() {
         ledgerByBill: {'1': 'OM SAI STORES'},
       );
       expect((await send()).single.status, 'sent');
+      expect((await marker()).confirmed, isTrue);
       fake.accepted.clear();
       expect((await send()).single.status, 'sent');
-      expect((await send()).single.status, 'existing');
+      final duplicate = (await send()).single;
+      expect(duplicate.status, 'existing');
+      expect((await marker()).status, 'existing');
+      expect(duplicate.detail, contains('Duplicate entry — not sent'));
+      expect(duplicate.detail, contains(company));
+      expect(duplicate.detail, contains('PE-1'));
       expect(fake.sent, ['PE-1', 'PE-1']);
     },
   );
@@ -452,6 +467,30 @@ void main() {
       fake.manualVoucher = voucher.toXmlString();
       expect((await send()).single.status, 'existing');
       expect(fake.sent, ['PE-1']);
+    },
+  );
+
+  test(
+    'duplicate lookup includes derived sales types using Tally sales filter',
+    () async {
+      final request = TallyLedgerMappingService.collectionRequest(
+        type: 'Voucher',
+        fields: 'VoucherNumber',
+        company: company,
+      );
+      expect(request, contains(r'$$IsSales:$VoucherTypeName'));
+      final fake = FakeTally()
+        ..manualVoucher =
+            '<VOUCHER><DATE>20261226</DATE><VOUCHERNUMBER>PE-1</VOUCHERNUMBER><VOUCHERTYPENAME>GST Sales</VOUCHERTYPENAME></VOUCHER>';
+      final result = await TallyLedgerMappingService(transport: fake.call)
+          .sendReviewed(
+            bills: [bill('1')],
+            firm: firm,
+            company: company,
+            ledgerByBill: {'1': 'OM SAI STORES'},
+          );
+      expect(result.single.status, 'existing');
+      expect(fake.sent, isEmpty);
     },
   );
 

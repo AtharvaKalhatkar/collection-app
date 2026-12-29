@@ -19,6 +19,7 @@ class TallyReceiptSyncDialog extends StatefulWidget {
   final String initialFirm;
   final TallyReceiptSyncService? service;
   final bool autoConnect;
+  final Set<String> initialSelectedReceiptIds;
   // Re-read the authoritative collection before a transfer; a date/amount may
   // have changed on another screen/device while this review was open.
   final CollectionModel? Function(String)? currentReceipt;
@@ -29,6 +30,7 @@ class TallyReceiptSyncDialog extends StatefulWidget {
     required this.initialFirm,
     this.service,
     this.autoConnect = true,
+    this.initialSelectedReceiptIds = const {},
     this.currentReceipt,
     this.canSend,
   });
@@ -39,6 +41,7 @@ class TallyReceiptSyncDialog extends StatefulWidget {
     required String firm,
     required CollectionModel? Function(String) currentReceipt,
     required bool Function() canSend,
+    Set<String> initialSelectedReceiptIds = const {},
   }) => showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -47,6 +50,7 @@ class TallyReceiptSyncDialog extends StatefulWidget {
       initialFirm: firm,
       currentReceipt: currentReceipt,
       canSend: canSend,
+      initialSelectedReceiptIds: initialSelectedReceiptIds,
     ),
   );
 
@@ -99,6 +103,11 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
             '${receipt.shopName} • ${receipt.billNumber}: $e';
       }
     }
+    _selected.addAll(
+      widget.initialSelectedReceiptIds.intersection(
+        widget.receipts.map((receipt) => receipt.id).toSet(),
+      ),
+    );
     _initialize();
   }
 
@@ -141,7 +150,9 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
     _billChoices = await _service.billMappings(_firm, _target);
     _choices = {
       for (final entry in saved.entries)
-        if (entry.key.startsWith('bankType:')) entry.key: entry.value,
+        if (entry.key.startsWith('bankType:') ||
+            entry.key.startsWith('chequeBank:'))
+          entry.key: entry.value,
     };
     for (final draft in _drafts) {
       for (final entry in draft.voucher.entries) {
@@ -152,6 +163,14 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
           savedName: saved[key],
         );
         if (match.selected != null) _choices[key] = match.selected!.name;
+      }
+      if (draft.receipt.paymentMode == PaymentMode.cheque ||
+          draft.bankTransactionType(_choices) == 'Cheque/DD') {
+        final bank = TallyReceiptSyncService.matchChequeBankName(
+          draft.chequeBankName(_choices),
+          TallyReceiptSyncService.chequeBankNames(_ledgers),
+        );
+        if (bank != null) _choices[draft.chequeBankKey] = bank;
       }
     }
     _results.clear();
@@ -278,9 +297,13 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
         if (mounted) setState(() => _results[r.id] = r);
       },
     );
-    final done = outcomes.where((r) => r.accepted).length;
+    final sent = outcomes
+        .where((r) => r.status == 'sent' || r.status == 'updated')
+        .length;
+    final duplicates = outcomes.where((r) => r.status == 'existing').length;
+    final issues = outcomes.where((r) => !r.accepted).length;
     _message =
-        '$done confirmed in $_target • ${outcomes.length - done} need attention • ${drafts.length - outcomes.length} not attempted.';
+        '$sent sent • $duplicates duplicates skipped (already in Tally) • $issues need attention • ${drafts.length - outcomes.length} not attempted. Company: $_target.';
     _issuesOnly = outcomes.any((r) => !r.accepted);
   });
 
@@ -293,6 +316,7 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
           '${draft.receipt.shopName}\n${draft.voucher.number}\nCompany: $_target\n'
           'ERP date: ${DateFormat('dd MMM yyyy').format(draft.voucher.date)}\n'
           'Mode: ${draft.receipt.paymentMode.displayName}\nReference: ${draft.receipt.referenceNumber ?? draft.receipt.chequeNumber ?? "—"}\n\n'
+          '${draft.bankTransactionType(_choices) == 'Cheque/DD' ? 'Cheque bank: ${draft.chequeBankName(_choices)}\n\n' : ''}'
           'Update the date and payment details on the linked voucher. Amounts and bill allocations must still match.',
         ),
         actions: [
@@ -425,9 +449,10 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
         'ready': 'Ready',
         'sent': 'Sent',
         'updated': 'Updated',
-        'existing': 'Already sent',
+        'existing': 'Duplicate entry — skipped',
         'unmatched': 'Ledger missing',
         'bill_missing': 'Bill reference missing',
+        'bank_missing': 'Cheque bank missing',
         'failed': 'Tally rejected',
         'verification_failed': 'Verification failed',
         'uncertain': 'Result unknown',
@@ -708,6 +733,66 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
     ),
   );
 
+  Widget _chequeBankField(TallyReceiptDraft draft) {
+    final selected = draft.chequeBankName(_choices);
+    final names = <String>{
+      ...TallyReceiptSyncService.chequeBankNames(_ledgers),
+      for (final receipt in widget.receipts)
+        if (receipt.paymentMode == PaymentMode.cheque &&
+            (receipt.bankName?.trim().isNotEmpty ?? false))
+          receipt.bankName!.trim(),
+      for (final choice in _choices.entries)
+        if (choice.key.startsWith('chequeBank:') &&
+            choice.value.trim().isNotEmpty)
+          choice.value.trim(),
+    }.toList()..sort();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Autocomplete<String>(
+        key: ValueKey('receipt_cheque_bank_${draft.id}'),
+        initialValue: TextEditingValue(text: selected),
+        optionsBuilder: (value) {
+          final query = value.text.trim().toLowerCase();
+          return names.where(
+            (name) =>
+                query.isEmpty ||
+                query == selected.toLowerCase() ||
+                name.toLowerCase().contains(query),
+          );
+        },
+        onSelected: (name) => setState(() {
+          _choices[draft.chequeBankKey] = name;
+          for (final related in _all.where(
+            (d) => d.receipt.id == draft.receipt.id,
+          )) {
+            _results.remove(related.id);
+          }
+        }),
+        fieldViewBuilder: (context, controller, focus, submit) => TextField(
+          controller: controller,
+          focusNode: focus,
+          enabled: !_busy,
+          decoration: const InputDecoration(
+            labelText: 'Cheque issuing bank',
+            helperText:
+                'Search Tally banks or type the bank printed on the cheque.',
+            helperMaxLines: 2,
+            border: OutlineInputBorder(),
+            suffixIcon: Icon(Icons.arrow_drop_down),
+          ),
+          onChanged: (name) => setState(() {
+            _choices[draft.chequeBankKey] = name.trim();
+            for (final related in _all.where(
+              (d) => d.receipt.id == draft.receipt.id,
+            )) {
+              _results.remove(related.id);
+            }
+          }),
+        ),
+      ),
+    );
+  }
+
   Widget _receiptCard(String id, List<TallyReceiptDraft> drafts) {
     final receipt = drafts.first.receipt;
     final relatedFirms = _all
@@ -777,12 +862,11 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
                   ),
                 ),
               ExpansionTile(
-                key: ValueKey(
-                  'receipt_allocations_${draft.id}_${_results[draft.id]?.status}',
-                ),
+                key: ValueKey('receipt_allocations_${draft.id}'),
                 tilePadding: EdgeInsets.zero,
                 title: const Text('Ledgers & bill allocations'),
                 initiallyExpanded:
+                    receipt.paymentMode == PaymentMode.cheque ||
                     _results[draft.id]?.status == 'unmatched' ||
                     _results[draft.id]?.status == 'bill_missing',
                 children: [
@@ -839,6 +923,10 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
                                       },
                               ),
                             ),
+                          if (draft.hasBankAllocation(entry) &&
+                              draft.bankTransactionType(_choices) ==
+                                  'Cheque/DD')
+                            _chequeBankField(draft),
                           for (final ref in entry.references)
                             if (ref.type == 'Agst Ref')
                               TextButton(

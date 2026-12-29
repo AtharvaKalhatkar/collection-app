@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/services/receipt_accounting_service.dart';
 import 'package:daily_collection_app/services/tally_receipt_sync_service.dart';
+import 'package:daily_collection_app/services/tally_ledger_mapping_service.dart';
+import 'package:daily_collection_app/services/tally_transfer_status_service.dart';
 import 'package:daily_collection_app/widgets/tally_receipt_sync_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -276,7 +278,11 @@ void main() {
       final service = TallyReceiptSyncService(transport: fake.call);
       final ds = TallyReceiptSyncService.drafts(receipt('override'));
       for (final type in TallyReceiptDraft.bankTransactionTypes) {
-        final map = {...choices(ds), ds.single.bankTypeKey: type};
+        final map = {
+          ...choices(ds),
+          ds.single.bankTypeKey: type,
+          if (type == 'Cheque/DD') ds.single.chequeBankKey: 'HDFC Bank',
+        };
         await service.saveMappings(purva, company, map, {});
         final saved = await service.mappings(purva, company);
         final xml = XmlDocument.parse(
@@ -313,6 +319,16 @@ void main() {
         receipt('deleted', amount: 5000),
       );
       expect((await send(fake, ds)).single.status, 'sent');
+      Future<TallyTransferState> marker() async =>
+          (await TallyTransferStatusService.snapshot()).lookup(
+            receipt: true,
+            firm: purva,
+            id: ds.single.id,
+            fingerprint: TallyTransferStatusService.receiptFingerprint(
+              ds.single.receipt,
+            ),
+          );
+      expect((await marker()).confirmed, isTrue);
       fake.remote[company]!.clear();
       final service = TallyReceiptSyncService(transport: fake.call);
       final result = await service.review(
@@ -323,8 +339,14 @@ void main() {
       );
       expect(result.single.status, 'ready');
       expect(result.single.detail, contains('no longer in this Tally company'));
+      expect((await marker()).status, 'missing');
       expect((await send(fake, ds)).single.status, 'sent');
-      expect((await send(fake, ds)).single.status, 'existing');
+      expect((await marker()).confirmed, isTrue);
+      final duplicate = (await send(fake, ds)).single;
+      expect(duplicate.status, 'existing');
+      expect(duplicate.detail, contains('Duplicate entry — not sent'));
+      expect(duplicate.detail, contains(company));
+      expect(duplicate.detail, contains(ds.single.voucher.number));
       expect(fake.remote[company]!.length, 1);
       expect(fake.writes.length, 2);
     },
@@ -883,8 +905,227 @@ void main() {
         xml.findAllElements('INSTRUMENTNUMBER').single.innerText,
         '456789',
       );
+      expect(xml.findAllElements('BANKNAME').single.innerText, 'Union Bank');
     },
   );
+
+  test(
+    'cheque issuing bank is separate, escaped and saved for this company',
+    () async {
+      final fake = FakeReceiptTally();
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'issuer',
+          mode: PaymentMode.cheque,
+          status: 'cleared',
+          cleared: day,
+        ),
+      );
+      final draft = ds.last;
+      final map = {...choices(ds), draft.chequeBankKey: 'HDFC & Co Bank'};
+      await service.saveMappings(purva, company, map, {});
+      final saved = await service.mappings(purva, company);
+      final xml = XmlDocument.parse(
+        TallyReceiptSyncService.xmlFor(draft, company, saved, {}),
+      );
+      expect(
+        xml.findAllElements('BANKNAME').single.innerText,
+        'HDFC & Co Bank',
+      );
+      expect(
+        xml.findAllElements('LEDGERNAME').map((e) => e.innerText),
+        contains('Union Bank'),
+      );
+      expect(
+        (await service.mappings(manas, 'Manas Books'))[draft.chequeBankKey],
+        isNull,
+      );
+      expect(
+        () => TallyReceiptSyncService.xmlFor(draft, company, {
+          ...map,
+          draft.chequeBankKey: '',
+        }, {}),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'existing cheque missing its bank can be updated without a second receipt',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'old-cheque',
+          mode: PaymentMode.cheque,
+          status: 'cleared',
+          cleared: day,
+        ),
+      );
+      final result = await send(fake, ds);
+      expect(result.every((r) => r.accepted), isTrue);
+      final clearance = ds.last;
+      final remote = fake.remote[company]![clearance.id]!;
+      for (final bank in remote.findAllElements('BANKALLOCATIONS.LIST')) {
+        bank.children.removeWhere(
+          (e) => e is XmlElement && e.name.local == 'BANKNAME',
+        );
+      }
+      // Reproduce a receipt sent by the earlier version which omitted BANKNAME.
+      final prefs = await SharedPreferences.getInstance();
+      final historyKey =
+          'app_tally_receipt_history_v1:${TallyLedgerMappingService.scope(purva, company)}';
+      final history =
+          jsonDecode(prefs.getString(historyKey)!) as Map<String, dynamic>;
+      (history[clearance.id] as Map)['signature'] =
+          TallyReceiptSyncService.signature(remote, includeChequeBank: false);
+      await prefs.setString(historyKey, jsonEncode(history));
+      final changed = await send(fake, ds);
+      expect(changed.last.status, 'changed');
+      final updated = await send(fake, ds, update: {clearance.id});
+      expect(updated.last.status, 'updated');
+      expect(fake.remote[company]!.length, ds.length);
+      expect(
+        fake.remote[company]![clearance.id]!
+            .findAllElements('BANKNAME')
+            .single
+            .innerText,
+        'Union Bank',
+      );
+    },
+  );
+
+  test('bank names are loaded from actual Tally ledger bank metadata', () {
+    final list = TallyLedgerMappingService.parseLedgers(
+      '<ENVELOPE><COLLECTION>'
+      '<LEDGER NAME="Office Account 0004"><PARENT>Bank Accounts</PARENT>'
+      '<BANKINGBANKNAME>Union Bank of India</BANKINGBANKNAME></LEDGER>'
+      '</COLLECTION></ENVELOPE>',
+    );
+    expect(list.single.name, 'Office Account 0004');
+    expect(list.single.bankName, 'Union Bank of India');
+  });
+
+  test(
+    'collection bank abbreviations match unique actual Tally bank names',
+    () {
+      const banks = [
+        'HDFC BANK',
+        'ICICI Bank Limited',
+        'State Bank of India',
+        'Union Bank of India',
+      ];
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('hdfc', banks),
+        'HDFC BANK',
+      );
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('ICICI', banks),
+        'ICICI Bank Limited',
+      );
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('SBI', banks),
+        'State Bank of India',
+      );
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('Union Bank', banks),
+        'Union Bank of India',
+      );
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('Unknown', banks),
+        isNull,
+      );
+      expect(
+        TallyReceiptSyncService.matchChequeBankName('HDFC', [
+          'HDFC BANK',
+          'HDFC Bank Limited',
+        ]),
+        isNull,
+      );
+      expect(TallyReceiptSyncService.matchChequeBankName('', banks), isNull);
+      final ds = TallyReceiptSyncService.drafts(
+        receipt(
+          'hdfc',
+          mode: PaymentMode.cheque,
+          status: 'cleared',
+          cleared: day,
+        ).copyWith(bankName: 'hdfc'),
+      );
+      final matched =
+          TallyReceiptSyncService.resolveChequeBanks(ds, choices(ds), [
+            const TallyRemoteLedger(
+              name: 'HDFC Account 1234',
+              group: 'Bank Accounts',
+              bankName: 'HDFC BANK',
+            ),
+          ]);
+      expect(matched[ds.last.chequeBankKey], 'HDFC BANK');
+      final xml = XmlDocument.parse(
+        TallyReceiptSyncService.xmlFor(ds.last, company, matched, {}),
+      );
+      expect(xml.findAllElements('BANKNAME').single.innerText, 'HDFC BANK');
+      expect(ds.last.receipt.bankName, 'hdfc');
+    },
+  );
+
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('cheque bank text remains editable at width $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fake = FakeReceiptTally();
+      final service = TallyReceiptSyncService(transport: fake.call);
+      final c = receipt(
+        'bank-ui',
+        mode: PaymentMode.cheque,
+        status: 'cleared',
+        cleared: day,
+      );
+      final drafts = TallyReceiptSyncService.drafts(c);
+      final draft = drafts.last;
+      await service.saveMappings(purva, company, choices(drafts), {});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TallyReceiptSyncDialog(
+            receipts: [c],
+            initialFirm: purva,
+            initialSelectedReceiptIds: {c.id},
+            service: service,
+            autoConnect: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_connect')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(SimpleDialogOption, company));
+      await tester.pumpAndSettle();
+      final bank = find.byKey(ValueKey('receipt_cheque_bank_${draft.id}'));
+      await tester.scrollUntilVisible(
+        bank,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      final input = find.descendant(of: bank, matching: find.byType(TextField));
+      await tester.enterText(input, 'HDFC Bank');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, 'HDFC Bank');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.tap(find.byKey(const ValueKey('receipt_tally_verify')));
+      await tester.pumpAndSettle();
+      expect(
+        (await service.mappings(purva, company))[draft.chequeBankKey],
+        'HDFC Bank',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final width in [390.0, 1200.0]) {
     testWidgets('receipt review and clear error results fit width $width', (
@@ -907,6 +1148,7 @@ void main() {
         MaterialApp(
           home: TallyReceiptSyncDialog(
             receipts: [c],
+            initialSelectedReceiptIds: {'ui'},
             initialFirm: purva,
             service: service,
             autoConnect: false,
@@ -925,7 +1167,14 @@ void main() {
         180,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byKey(const ValueKey('receipt_select_ui')));
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('receipt_select_ui')),
+            )
+            .value,
+        isTrue,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('receipt_tally_verify')));
       await tester.pumpAndSettle();

@@ -21,6 +21,8 @@ import 'split_payment_sheet.dart';
 import 'tally_voucher_widgets.dart';
 import 'erp_accounting_panel.dart';
 import 'tally_receipt_sync_dialog.dart';
+import 'erp_receipt_register.dart';
+import 'tally_transfer_badge.dart';
 
 /// Dedicated ERP F6 Receipt Collection workspace in Billing ERP:
 /// Select any Pending / Partial bill on the left -> record single or mixed split
@@ -51,7 +53,9 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
   bool _allDatesReceipts = false;
   String? _selectedPendingBillId;
   bool _saving = false;
-  bool _registerOnly = false;
+  bool _registerOnly = true;
+  bool _showReceiptFilters = false;
+  Set<String> _selectedReceiptIds = {};
   String? _lastConsumedTrigger;
 
   @override
@@ -68,7 +72,10 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
   void _onExternalFirmChanged() {
     if (!mounted) return;
-    setState(() => _selectedPendingBillId = null);
+    setState(() {
+      _selectedPendingBillId = null;
+      _selectedReceiptIds.clear();
+    });
   }
 
   @override
@@ -126,25 +133,35 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     );
   }
 
-  Future<void> _openTallyReceipts() async {
+  Future<void> _openTallyReceipts(List<CollectionModel> visibleReceipts) async {
     final provider = context.read<CollectionProvider>();
     final auth = context.read<AuthProvider>();
-    if (auth.currentUser?.canAccessTally != true) return;
-    final search = MarathiSearchHelper.prepareQuery(_searchQuery);
-    // Keep original receipts: projecting to a firm would lose the paired
-    // journals and can incorrectly duplicate a cross-firm bank receipt.
-    final source = provider.collections.where((c) {
-      if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate) &&
-          !c.interFirmJournals.any((j) => _isSameDay(j.date, _receiptDate)) &&
-          !(c.chequeClearedAt != null && _isSameDay(c.chequeClearedAt!, _receiptDate))) return false;
-      if (_routeFilter != 'ALL' && c.routeId != _routeFilter) return false;
-      return search.matchesFields([c.shopName, c.billNumber, c.routeName,
-        provider.englishNameOverrideFor(c.shopName), c.referenceNumber ?? '', c.bankName ?? '']);
-    }).toList()..sort((a, b) => a.collectedAt.compareTo(b.collectedAt));
-    await TallyReceiptSyncDialog.show(context, receipts: source,
-      firm: widget.firmNotifier?.value ?? (_firmFilter == 'ALL' ? OrderCatalogService.purva : _firmFilter),
-      currentReceipt: (id) => provider.collections.where((c) => c.id == id).firstOrNull,
-      canSend: () => auth.currentUser?.canAccessTally == true && !provider.restorePaused);
+    if (auth.currentUser?.canAccessTally != true ||
+        _saving ||
+        provider.restorePaused) {
+      return;
+    }
+    final ids = _selectedReceiptIds.intersection(
+      visibleReceipts.map((r) => r.id).toSet(),
+    );
+    if (ids.isEmpty) return;
+    // Resolve full originals, never firm projections: keep linked journals intact.
+    final source = provider.collections
+        .where((c) => ids.contains(c.id))
+        .toList();
+    if (source.isEmpty) return;
+    await TallyReceiptSyncDialog.show(
+      context,
+      receipts: source,
+      initialSelectedReceiptIds: ids,
+      firm:
+          widget.firmNotifier?.value ??
+          (_firmFilter == 'ALL' ? OrderCatalogService.purva : _firmFilter),
+      currentReceipt: (id) =>
+          provider.collections.where((c) => c.id == id).firstOrNull,
+      canSend: () =>
+          auth.currentUser?.canAccessTally == true && !provider.restorePaused,
+    );
   }
 
   Future<void> _openKeyboardReceiptWizard([
@@ -272,8 +289,14 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         return false;
       }
       if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
-      if (!search.matchesFields([b.shopName, b.billNumber, b.routeName,
-          provider.englishNameOverrideFor(b.shopName)])) return false;
+      if (!search.matchesFields([
+        b.shopName,
+        b.billNumber,
+        b.routeName,
+        provider.englishNameOverrideFor(b.shopName),
+      ])) {
+        return false;
+      }
       return true;
     }).toList()..sort((a, b) => b.invoiceDate.compareTo(a.invoiceDate));
 
@@ -295,26 +318,35 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
     // Receipts for selected date / all dates (respecting firm + route filters)
     final shopRouteMap = {for (final s in provider.allShops) s.id: s.routeId};
-    final receipts = provider.collections.forBusiness(activeFirm ?? _firmFilter).where((c) {
-      if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
-        return false;
-      }
-      if (activeFirm != null) {
-        if (c.businessName != activeFirm) return false;
-      } else if (_firmFilter != 'ALL' && c.businessName != _firmFilter) {
-        return false;
-      }
-      if (_routeFilter != 'ALL') {
-        final effectiveRoute = c.routeId.isNotEmpty
-            ? c.routeId
-            : (shopRouteMap[c.shopId] ?? '');
-        if (effectiveRoute != _routeFilter) return false;
-      }
-      if (!search.matchesFields([c.shopName, c.billNumber, c.routeName,
-          provider.englishNameOverrideFor(c.shopName),
-          c.referenceNumber ?? '', c.chequeNumber ?? '', c.bankName ?? ''])) return false;
-      return true;
-    }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+    final receipts =
+        provider.collections.forBusiness(activeFirm ?? _firmFilter).where((c) {
+          if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
+            return false;
+          }
+          if (activeFirm != null) {
+            if (c.businessName != activeFirm) return false;
+          } else if (_firmFilter != 'ALL' && c.businessName != _firmFilter) {
+            return false;
+          }
+          if (_routeFilter != 'ALL') {
+            final effectiveRoute = c.routeId.isNotEmpty
+                ? c.routeId
+                : (shopRouteMap[c.shopId] ?? '');
+            if (effectiveRoute != _routeFilter) return false;
+          }
+          if (!search.matchesFields([
+            c.shopName,
+            c.billNumber,
+            c.routeName,
+            provider.englishNameOverrideFor(c.shopName),
+            c.referenceNumber ?? '',
+            c.chequeNumber ?? '',
+            c.bankName ?? '',
+          ])) {
+            return false;
+          }
+          return true;
+        }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
 
     final totalPendingDue = pendingQueue.fold<double>(
       0.0,
@@ -334,367 +366,383 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         .where((c) => c.paymentMode == PaymentMode.cheque)
         .fold<double>(0.0, (s, c) => s + c.collectedAmount);
 
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Top Filter & KPI Strip
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+    return LayoutBuilder(
+      builder: (context, bounds) => Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: bounds.maxHeight * .48),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      width: 230,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        decoration: const InputDecoration(
-                          hintText: 'Search party / bill #...',
-                          prefixIcon: Icon(Icons.search, size: 18),
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (v) => setState(() => _searchQuery = v),
-                      ),
-                    ),
-                    if (widget.firmNotifier == null)
-                      Wrap(
-                        spacing: 6,
-                        children:
-                            [
-                                  ('ALL', 'All Firms'),
-                                  ('Purva Enterprises', 'Purva'),
-                                  ('Manas Sales', 'Manas'),
-                                ]
-                                .map(
-                                  (f) => ChoiceChip(
-                                    label: Text(
-                                      f.$2,
-                                      style: const TextStyle(fontSize: 11.5),
-                                    ),
-                                    selected: _firmFilter == f.$1,
-                                    visualDensity: VisualDensity.compact,
-                                    onSelected: (_) =>
-                                        setState(() => _firmFilter = f.$1),
-                                  ),
-                                )
-                                .toList(),
-                      ),
-                    SizedBox(
-                      width: 170,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('rc_route_$_routeFilter'),
-                        initialValue:
-                            _routeFilter == 'ALL' ||
-                                provider.allRoutes.any(
-                                  (r) => r.id == _routeFilter,
-                                )
-                            ? _routeFilter
-                            : 'ALL',
-                        isExpanded: true,
-                        isDense: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Route',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: [
-                          const DropdownMenuItem(
-                            value: 'ALL',
-                            child: Text('All Routes'),
-                          ),
-                          ...provider.allRoutes.map(
-                            (r) => DropdownMenuItem(
-                              value: r.id,
-                              child: Text(
-                                provider.formatBillingDisplay(r.name),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _routeFilter = v ?? 'ALL'),
-                      ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: 18,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.chevron_left, size: 19),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => setState(() {
-                            _allDatesReceipts = false;
-                            _receiptDate = _receiptDate.subtract(
-                              const Duration(days: 1),
-                            );
-                          }),
+                        const Text(
+                          'Receipt collection',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF233D60),
+                          ),
                         ),
-                        InkWell(
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _receiptDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2035),
-                            );
-                            if (picked != null) {
-                              setState(() {
-                                _allDatesReceipts = false;
-                                _receiptDate = picked;
-                              });
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
+                        FilledButton.icon(
+                          key: const ValueKey('erp_receipt_new_btn'),
+                          onPressed: _saving
+                              ? null
+                              : () {
+                                  setState(() => _registerOnly = false);
+                                  _openKeyboardReceiptWizard(selectedBill);
+                                },
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('New receipt'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F766E),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('erp_multi_bill_payment'),
+                          onPressed: _saving
+                              ? null
+                              : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => MultiBillPaymentScreen(
+                                      initialBusiness:
+                                          widget.firmNotifier?.value ??
+                                          (_firmFilter == 'ALL'
+                                              ? null
+                                              : _firmFilter),
+                                      initialBillId: selectedBill?.id,
+                                    ),
+                                  ),
+                                ),
+                          icon: const Icon(Icons.playlist_add_check, size: 18),
+                          label: const Text('Collect multiple bills'),
+                        ),
+                        if (bounds.maxWidth < 800)
+                          OutlinedButton.icon(
+                            key: const ValueKey('erp_receipt_filters'),
+                            onPressed: () => setState(
+                              () => _showReceiptFilters = !_showReceiptFilters,
                             ),
-                            decoration: BoxDecoration(
-                              color: _allDatesReceipts
-                                  ? const Color(0xFFF1F5F9)
-                                  : const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: const Color(0xFFBFDBFE),
-                              ),
+                            icon: Icon(
+                              _showReceiptFilters
+                                  ? Icons.expand_less
+                                  : Icons.tune,
+                              size: 17,
                             ),
-                            child: Text(
+                            label: Text(
                               _allDatesReceipts
-                                  ? 'All Receipts'
-                                  : 'Receipt Date: ${DateFormat("dd MMM").format(_receiptDate)}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
+                                  ? 'All dates · Filters'
+                                  : '${DateFormat('dd MMM').format(_receiptDate)} · Filters',
                             ),
                           ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        _metricBadge(
+                          'Pending bills · ${pendingQueue.length}',
+                          CurrencyFormatter.format(totalPendingDue),
+                          const Color(0xFFB45309),
+                          const Color(0xFFFFFBEB),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.chevron_right, size: 19),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => setState(() {
-                            _allDatesReceipts = false;
-                            _receiptDate = _receiptDate.add(
-                              const Duration(days: 1),
-                            );
-                          }),
+                        _metricBadge(
+                          'Cash received',
+                          CurrencyFormatter.format(cashTotal),
+                          const Color(0xFF0F766E),
+                          const Color(0xFFF0FDFA),
                         ),
-                        FilterChip(
-                          label: const Text(
-                            'All',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          selected: _allDatesReceipts,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (v) =>
-                              setState(() => _allDatesReceipts = v),
+                        _metricBadge(
+                          'Online / UPI',
+                          CurrencyFormatter.format(onlineTotal),
+                          const Color(0xFF1D4ED8),
+                          const Color(0xFFEFF6FF),
+                        ),
+                        _metricBadge(
+                          'Cheque received',
+                          CurrencyFormatter.format(chequeTotal),
+                          const Color(0xFF6D28D9),
+                          const Color(0xFFF5F3FF),
                         ),
                       ],
                     ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.icon(
-                      key: const ValueKey('erp_multi_bill_payment'),
-                      onPressed: _saving
-                          ? null
-                          : () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => MultiBillPaymentScreen(
-                                  initialBusiness:
-                                      widget.firmNotifier?.value ??
-                                      (_firmFilter == 'ALL'
-                                          ? null
-                                          : _firmFilter),
-                                  initialBillId: selectedBill?.id,
+                    const SizedBox(height: 12),
+                    if (bounds.maxWidth >= 800 || _showReceiptFilters)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 230,
+                              child: TextField(
+                                controller: _searchCtrl,
+                                decoration: const InputDecoration(
+                                  hintText: 'Search party / bill #...',
+                                  prefixIcon: Icon(Icons.search, size: 18),
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
                                 ),
+                                onChanged: (v) =>
+                                    setState(() => _searchQuery = v),
                               ),
                             ),
-                      icon: const Icon(Icons.playlist_add_check, size: 18),
-                      label: const Text('Multiple bills'),
-                    ),
-                    FilledButton.icon(
-                      key: const ValueKey('erp_receipt_new_btn'),
-                      onPressed: () {
-                        setState(() => _registerOnly = false);
-                        _openKeyboardReceiptWizard(selectedBill);
-                      },
-                      icon: const Icon(Icons.payments_outlined, size: 14),
-                      label: const Text(
-                        'New Receipt',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
+                            if (widget.firmNotifier == null)
+                              Wrap(
+                                spacing: 6,
+                                children:
+                                    [
+                                          ('ALL', 'All Firms'),
+                                          ('Purva Enterprises', 'Purva'),
+                                          ('Manas Sales', 'Manas'),
+                                        ]
+                                        .map(
+                                          (f) => ChoiceChip(
+                                            label: Text(
+                                              f.$2,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                              ),
+                                            ),
+                                            selected: _firmFilter == f.$1,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onSelected: (_) => setState(
+                                              () => _firmFilter = f.$1,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                              ),
+                            SizedBox(
+                              width: 170,
+                              child: DropdownButtonFormField<String>(
+                                key: ValueKey('rc_route_$_routeFilter'),
+                                initialValue:
+                                    _routeFilter == 'ALL' ||
+                                        provider.allRoutes.any(
+                                          (r) => r.id == _routeFilter,
+                                        )
+                                    ? _routeFilter
+                                    : 'ALL',
+                                isExpanded: true,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Route',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'ALL',
+                                    child: Text('All Routes'),
+                                  ),
+                                  ...provider.allRoutes.map(
+                                    (r) => DropdownMenuItem(
+                                      value: r.id,
+                                      child: Text(
+                                        provider.formatBillingDisplay(r.name),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _routeFilter = v ?? 'ALL'),
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.chevron_left,
+                                    size: 19,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() {
+                                    _allDatesReceipts = false;
+                                    _receiptDate = _receiptDate.subtract(
+                                      const Duration(days: 1),
+                                    );
+                                  }),
+                                ),
+                                InkWell(
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _receiptDate,
+                                      firstDate: DateTime(2020),
+                                      lastDate: DateTime(2035),
+                                    );
+                                    if (picked != null) {
+                                      setState(() {
+                                        _allDatesReceipts = false;
+                                        _receiptDate = picked;
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _allDatesReceipts
+                                          ? const Color(0xFFF1F5F9)
+                                          : const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: const Color(0xFFBFDBFE),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _allDatesReceipts
+                                          ? 'All Receipts'
+                                          : DateFormat(
+                                              'dd MMM yyyy',
+                                            ).format(_receiptDate),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.chevron_right,
+                                    size: 19,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() {
+                                    _allDatesReceipts = false;
+                                    _receiptDate = _receiptDate.add(
+                                      const Duration(days: 1),
+                                    );
+                                  }),
+                                ),
+                                FilterChip(
+                                  label: const Text(
+                                    'All',
+                                    style: TextStyle(fontSize: 11.5),
+                                  ),
+                                  selected: _allDatesReceipts,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (v) =>
+                                      setState(() => _allDatesReceipts = v),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F766E),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 7,
-                        ),
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('erp_accounting_btn'),
-                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => Scaffold(appBar: AppBar(title: const Text('Accounting & Reports')),
-                          body: ErpAccountingPanel(firmNotifier: widget.firmNotifier)))),
-                      icon: const Icon(Icons.menu_book, size: 16),
-                      label: const Text('Accounting & Reports'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('erp_receipt_register_toggle_btn'),
-                      onPressed: () =>
-                          setState(() => _registerOnly = !_registerOnly),
-                      icon: const Icon(Icons.list_alt_rounded, size: 14),
-                      label: Text(
-                        _registerOnly
-                            ? 'Split Entry View'
-                            : 'Register (${receipts.length})',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: _registerOnly
-                            ? const Color(0xFFEFF6FF)
-                            : Colors.white,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('erp_receipt_statement_btn'),
-                      onPressed: _openStatementDialog,
-                      icon: const Icon(
-                        Icons.summarize_outlined,
-                        size: 14,
-                        color: Color(0xFFB45309),
-                      ),
-                      label: const Text(
-                        'Statement',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFB45309),
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: const Color(0xFFFFFBEB),
-                        side: const BorderSide(color: Color(0xFFF59E0B)),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                      ),
-                    ),
-                    if (auth.currentUser?.canAccessTally == true)
-                      OutlinedButton.icon(
-                        key: const ValueKey('erp_send_receipts_tally'),
-                        onPressed: _saving || provider.restorePaused ? null : _openTallyReceipts,
-                        icon: const Icon(Icons.sync_alt, size: 16),
-                        label: const Text('Send Receipts to Tally'),
-                      ),
+                    const SizedBox(height: 8),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    _metricBadge(
-                      'Pending Queue (${pendingQueue.length})',
-                      CurrencyFormatter.format(totalPendingDue),
-                      const Color(0xFFD97706),
-                      const Color(0xFFFEF3C7),
-                    ),
-                    _metricBadge(
-                      'Cash Recv',
-                      CurrencyFormatter.format(cashTotal),
-                      const Color(0xFF15803D),
-                      const Color(0xFFDCFCE7),
-                    ),
-                    _metricBadge(
-                      'Online / UPI',
-                      CurrencyFormatter.format(onlineTotal),
-                      const Color(0xFF0369A1),
-                      const Color(0xFFE0F2FE),
-                    ),
-                    _metricBadge(
-                      'Cheque Recv',
-                      CurrencyFormatter.format(chequeTotal),
-                      const Color(0xFF7C3AED),
-                      const Color(0xFFF3E8FF),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          // Split Master-Detail Body (or Register-only full list)
-          Expanded(
-            child: _registerOnly
-                ? _buildRegisterOnlyPane(provider, receipts)
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isWide = constraints.maxWidth >= 860;
-                      final pendingPane = _buildPendingBillsPane(
-                        provider,
-                        pendingQueue,
-                        selectedBill,
-                      );
-                      final entryAndRegisterPane = _buildEntryAndRegisterPane(
-                        context,
-                        provider,
-                        auth,
-                        selectedBill,
-                        receipts,
-                      );
-                      if (isWide) {
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('erp_receipt_register_toggle_btn'),
+                    label: Text('Recorded receipts (${receipts.length})'),
+                    selected: _registerOnly,
+                    onSelected: (_) => setState(() => _registerOnly = true),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('erp_receipt_pending_tab'),
+                    label: Text('Pending bills (${pendingQueue.length})'),
+                    selected: !_registerOnly,
+                    onSelected: (_) => setState(() => _registerOnly = false),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('erp_receipt_statement_btn'),
+                    onPressed: _openStatementDialog,
+                    icon: const Icon(Icons.summarize_outlined, size: 16),
+                    label: const Text('Statement'),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('erp_accounting_btn'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(
+                            title: const Text('Accounting & Reports'),
+                          ),
+                          body: ErpAccountingPanel(
+                            firmNotifier: widget.firmNotifier,
+                          ),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.menu_book_outlined, size: 16),
+                    label: const Text('Accounting & reports'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _registerOnly
+                  ? _buildRegisterOnlyPane(provider, receipts)
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isWide = constraints.maxWidth >= 860;
+                        final pendingPane = _buildPendingBillsPane(
+                          provider,
+                          pendingQueue,
+                          selectedBill,
+                        );
+                        final entryAndRegisterPane = _buildEntryAndRegisterPane(
+                          context,
+                          provider,
+                          auth,
+                          selectedBill,
+                          receipts,
+                        );
+                        if (isWide) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(flex: 5, child: pendingPane),
+                              const SizedBox(width: 12),
+                              Expanded(flex: 6, child: entryAndRegisterPane),
+                            ],
+                          );
+                        }
+                        return Column(
                           children: [
-                            Expanded(flex: 5, child: pendingPane),
-                            const SizedBox(width: 12),
-                            Expanded(flex: 6, child: entryAndRegisterPane),
+                            Expanded(child: pendingPane),
+                            const SizedBox(height: 10),
+                            Expanded(child: entryAndRegisterPane),
                           ],
                         );
-                      }
-                      return Column(
-                        children: [
-                          Expanded(child: pendingPane),
-                          const SizedBox(height: 10),
-                          Expanded(child: entryAndRegisterPane),
-                        ],
-                      );
-                    },
-                  ),
-          ),
-        ],
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -909,180 +957,42 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     CollectionProvider provider,
     List<CollectionModel> receipts,
   ) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
+    return ErpReceiptRegister(
+      receipts: receipts,
+      receiptOriginals: {
+        for (final receipt in provider.collections) receipt.id: receipt,
+      },
+      selectedIds: _selectedReceiptIds,
+      canSelect:
+          context.watch<AuthProvider>().currentUser?.canAccessTally == true,
+      busy: _saving || provider.restorePaused,
+      displayName: provider.formatBillingDisplay,
+      onSelectionChanged: (ids) => setState(() => _selectedReceiptIds = ids),
+      onSend: () => _openTallyReceipts(receipts),
+      onAllDates: () => setState(() => _allDatesReceipts = true),
+      onOpen: (c) => showDialog(
+        context: context,
+        builder: (_) => CollectionDetailsDialog(collection: c),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: const BoxDecoration(
-              color: Color(0xFF1E3A8A),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.list_alt_rounded,
-                  color: Color(0xFFFACC15),
-                  size: 16,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Receipt Register (${receipts.length})',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => setState(() => _registerOnly = false),
-                  icon: const Icon(
-                    Icons.add_rounded,
-                    size: 15,
-                    color: Colors.white,
-                  ),
-                  label: const Text(
-                    'New Receipt',
-                    style: TextStyle(color: Colors.white, fontSize: 11.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: receipts.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No receipts recorded for this filter.',
-                      style: TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: receipts.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 6),
-                    itemBuilder: (_, idx) {
-                      final c = receipts[idx];
-                      final notesSummary = c.paymentMode == PaymentMode.cash
-                          ? formatCashDenominationsSummary(
-                              c.cashDenominations,
-                              returnedDenominations:
-                                  c.cashReturnedDenominations,
-                            )
-                          : '';
-                      return InkWell(
-                        onTap: () {
-                          showDialog(
-                            context: context,
-                            builder: (_) =>
-                                CollectionDetailsDialog(collection: c),
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${provider.formatBillingDisplay(c.shopName)} • #${c.billNumber}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 12.5,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${c.paymentMode.label}${c.chequeNumber != null ? " • Chq ${c.chequeNumber}" : ""}${c.chequeDate != null ? " • ${DateFormat("dd MMM yyyy").format(c.chequeDate!)}" : ""} • By ${c.salesmanName} • ${DateFormat("dd MMM hh:mm a").format(c.collectedAt)}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF64748B),
-                                      ),
-                                    ),
-                                    if (notesSummary.isNotEmpty)
-                                      Text(
-                                        notesSummary,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF15803D),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              Text(
-                                CurrencyFormatter.format(c.collectedAmount),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 13.5,
-                                  color: Color(0xFF15803D),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Print / Share Receipt',
-                                icon: const Icon(
-                                  Icons.print_outlined,
-                                  size: 17,
-                                  color: Color(0xFF0F766E),
-                                ),
-                                onPressed: () {
-                                  final shop = provider.getShopById(c.shopId);
-                                  final summary = provider.getBillSummary(
-                                    c.shopId,
-                                    c.billNumber,
-                                  );
-                                  PaymentReceiptDialog.show(
-                                    context,
-                                    customerName: provider.formatBillingDisplay(
-                                      c.shopName,
-                                    ),
-                                    customerMobile: shop?.mobileNumber ?? '',
-                                    firmName: c.businessName,
-                                    billNo: c.billNumber,
-                                    billAllocations: c.billAllocations,
-                                    receiptStatus: c.receiptStatus,
-                                    billTotal: c.billAmount,
-                                    amountCollected: c.collectedAmount,
-                                    balanceRemaining:
-                                        summary?.balanceDue ??
-                                        (c.balanceRemaining ?? 0.0),
-                                    paymentMode: c.paymentMode,
-                                    salesmanName: c.salesmanName,
-                                    collectionDate: c.collectedAt,
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
+      onPrint: (c) {
+        final shop = provider.getShopById(c.shopId);
+        final summary = provider.getBillSummary(c.shopId, c.billNumber);
+        PaymentReceiptDialog.show(
+          context,
+          customerName: provider.formatBillingDisplay(c.shopName),
+          customerMobile: shop?.mobileNumber ?? '',
+          firmName: c.businessName,
+          billNo: c.billNumber,
+          billAllocations: c.billAllocations,
+          receiptStatus: c.receiptStatus,
+          billTotal: c.billAmount,
+          amountCollected: c.collectedAmount,
+          balanceRemaining: summary?.balanceDue ?? c.balanceRemaining ?? 0,
+          paymentMode: c.paymentMode,
+          salesmanName: c.salesmanName,
+          collectionDate: c.collectedAt,
+        );
+      },
     );
   }
 
@@ -1166,11 +1076,12 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                       billTotal: selectedBill.totalAmount,
                       balanceDue: selectedBill.balanceDue,
                       firmName: selectedBill.businessName,
-                      availableOutletAdvance: provider.getAvailableAdvanceForShop(
-                        selectedBill.shopId,
-                        firm: selectedBill.businessName,
-                        billingType: selectedBill.billingType,
-                      ),
+                      availableOutletAdvance: provider
+                          .getAvailableAdvanceForShop(
+                            selectedBill.shopId,
+                            firm: selectedBill.businessName,
+                            billingType: selectedBill.billingType,
+                          ),
                       allowZeroCredit: false,
                       prefillFullCash: false,
                       showCashCounterOnCash: true,
@@ -1305,6 +1216,12 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                             color: Color(0xFF15803D),
                                           ),
                                         ),
+                                      TallyTransferBadge.receipt(
+                                        provider.collections
+                                                .where((original) => original.id == c.id)
+                                                .firstOrNull ??
+                                            c,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -1546,8 +1463,14 @@ class _TallyReceiptVoucherDialogState
     final search = MarathiSearchHelper.prepareQuery(query);
     if (search.isEmpty) return widget.pendingBills.take(40).toList();
     return widget.pendingBills
-        .where((b) => search.matchesFields([b.billNumber, b.shopName, b.routeName,
-            widget.provider.englishNameOverrideFor(b.shopName)]))
+        .where(
+          (b) => search.matchesFields([
+            b.billNumber,
+            b.shopName,
+            b.routeName,
+            widget.provider.englishNameOverrideFor(b.shopName),
+          ]),
+        )
         .take(40)
         .toList();
   }

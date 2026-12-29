@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../models/fuel_entry.dart';
 import '../widgets/in_app_bill_camera_screen.dart';
 import 'fuel_service.dart';
+import 'fuel_map_service.dart';
 
 class FuelCapture {
   final Uint8List bytes;
@@ -263,112 +265,188 @@ Future<FuelCapture?> captureFuelPhoto(
   );
 }
 
-Future<Uint8List> stampFuelPhoto(FuelCapture capture, FuelEntry entry) async {
+Future<Uint8List> stampFuelPhoto(
+  FuelCapture capture,
+  FuelEntry entry, {
+  FuelMapContext? mapContext,
+}) async {
   await (_stampFont ??= _loadStampFont());
   final bytes = await compute(_preparePhoto, capture.bytes);
   final codec = await ui.instantiateImageCodec(bytes);
   final photo = (await codec.getNextFrame()).image;
   codec.dispose();
+  ui.Image? map;
+  if (mapContext?.mapPng != null) {
+    try {
+      final mapCodec = await ui.instantiateImageCodec(mapContext!.mapPng!);
+      map = (await mapCodec.getNextFrame()).image;
+      mapCodec.dispose();
+    } catch (_) {}
+  }
   final width = photo.width.toDouble();
   final scale = width / 720;
-  final inset = 28 * scale;
-  final textWidth = width - inset * 2;
+  final inset = 16 * scale, mapSize = 164 * scale;
+  final textX = inset * 2 + mapSize;
+  final textWidth = width - textX - inset * 2;
   final texts = <TextPainter>[];
   TextPainter text(
     String value,
     double size,
     Color color, {
     bool bold = false,
+    double? maxWidth,
   }) {
     final painter = TextPainter(
       text: TextSpan(
         text: value,
         style: TextStyle(
           fontSize: size * scale,
-          height: 1.3,
+          height: 1.25,
           fontFamily: 'FuelDevanagari',
           color: color,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
         ),
       ),
       textDirection: ui.TextDirection.ltr,
-    )..layout(maxWidth: textWidth);
+    )..layout(maxWidth: maxWidth ?? textWidth);
     texts.add(painter);
     return painter;
   }
 
-  // Measure every line, including wrapped/unicode names. A fixed bitmap-font
-  // line height previously let wrapped vehicle/fuel text overlap the amount.
-  final heading = text(
-    'GPS CAMERA  •  FUEL RECEIPT',
-    17,
-    const Color(0xFF5EEAD4),
-    bold: true,
-  );
-  final vehicle = text(entry.vehicleNumber, 30, Colors.white, bold: true);
-  final amount = text(
-    '${entry.fuelType}  •  ₹${entry.amount.toStringAsFixed(2)}',
-    26,
-    Colors.white,
-    bold: true,
-  );
-  final driver = text(
-    'Driver: ${entry.driverName}',
-    20,
-    const Color(0xFFE2E8F0),
-  );
-  final date = text(
-    '${DateFormat('dd MMM yyyy  •  hh:mm:ss a').format(entry.indiaCapturedAt)} IST',
-    20,
-    const Color(0xFFE2E8F0),
-  );
-  final gps = text(
-    '${entry.latitude.toStringAsFixed(6)}, ${entry.longitude.toStringAsFixed(6)}',
-    21,
-    Colors.white,
-  );
-  final accuracy = text(
-    'GPS accuracy: +/- ${entry.accuracy.round()} m',
-    17,
-    const Color(0xFF94A3B8),
-  );
-  final address = entry.address.trim().isEmpty
-      ? null
-      : text(entry.address.trim(), 19, const Color(0xFFE2E8F0));
+  final place = mapContext?.title.trim() ?? '';
+  final address = entry.address.trim();
   final rows = [
-    heading,
-    vehicle,
-    amount,
-    driver,
-    date,
-    gps,
-    accuracy,
-    ?address,
+    text(place.isEmpty ? 'GPS location' : place, 22, Colors.white, bold: true),
+    text(
+      address.isEmpty
+          ? 'Address unavailable • GPS coordinates recorded'
+          : address,
+      16,
+      const Color(0xFFE5E7EB),
+    ),
+    text(
+      'Lat ${entry.latitude.toStringAsFixed(6)}°  Long ${entry.longitude.toStringAsFixed(6)}°',
+      16,
+      Colors.white,
+    ),
+    text(
+      '${DateFormat('EEEE, dd/MM/yyyy  hh:mm a').format(entry.indiaCapturedAt)}\nGMT +05:30  •  Accuracy +/- ${entry.accuracy.round()} m',
+      15,
+      const Color(0xFFE5E7EB),
+    ),
+    text(
+      '${entry.vehicleNumber}  •  ${entry.fuelType}  •  ₹${entry.amount.toStringAsFixed(2)}',
+      18,
+      Colors.white,
+      bold: true,
+    ),
+    text('Driver: ${entry.driverName}', 16, const Color(0xFFE5E7EB)),
   ];
-  final gap = 10 * scale;
-  final footerHeight =
-      inset * 2 +
+  final gap = 5 * scale;
+  final rowsHeight =
       rows.fold<double>(0, (sum, p) => sum + p.height) +
-      gap * (rows.length - 1) +
-      12 * scale;
+      gap * (rows.length - 1);
+  final brand = text(
+    'PURVA  •  GPS CAMERA',
+    13,
+    Colors.white,
+    bold: true,
+    maxWidth: width - 2 * inset,
+  );
+  final credit = text(
+    '© OpenStreetMap contributors\nopenstreetmap.org/copyright',
+    10,
+    const Color(0xFFE5E7EB),
+    maxWidth: mapSize,
+  );
+  final top = photo.height.toDouble();
+  final cardTop = top + brand.height + inset;
+  final contentHeight = math.max(rowsHeight, mapSize + credit.height + gap);
+  final footerHeight = brand.height + contentHeight + inset * 3;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
-  // Keep the full meter/receipt visible. The GPS card is below the image.
   canvas.drawImage(photo, Offset.zero, Paint());
-  final top = photo.height.toDouble();
+  // A short photo-backed footer gives the GPS-camera look without hiding any
+  // part of the original pump display/receipt behind the location card.
+  canvas.drawImageRect(
+    photo,
+    Rect.fromLTWH(
+      0,
+      math.max(0, top - 24 * scale),
+      width,
+      math.min(top, 24 * scale),
+    ),
+    Rect.fromLTWH(0, top, width, footerHeight),
+    Paint(),
+  );
   canvas.drawRect(
     Rect.fromLTWH(0, top, width, footerHeight),
-    Paint()..color = const Color(0xFF0F172A),
+    Paint()..color = const Color(0xA6000000),
   );
-  canvas.drawRect(
-    Rect.fromLTWH(0, top, width, 5 * scale),
-    Paint()..color = const Color(0xFF14B8A6),
+  brand.paint(canvas, Offset(width - inset - brand.width, top + 6 * scale));
+  final card = RRect.fromRectAndRadius(
+    Rect.fromLTWH(inset, cardTop, width - inset * 2, contentHeight + inset),
+    Radius.circular(10 * scale),
   );
-  var y = top + inset;
+  canvas.drawRRect(card, Paint()..color = const Color(0xC724282D));
+  final mapRect = Rect.fromLTWH(
+    inset + 8 * scale,
+    cardTop + 8 * scale,
+    mapSize,
+    mapSize,
+  );
+  canvas.save();
+  canvas.clipRRect(
+    RRect.fromRectAndRadius(mapRect, Radius.circular(8 * scale)),
+  );
+  if (map != null) {
+    canvas.drawImageRect(
+      map,
+      Rect.fromLTWH(0, 0, map.width.toDouble(), map.height.toDouble()),
+      mapRect,
+      Paint(),
+    );
+  } else {
+    canvas.drawRect(mapRect, Paint()..color = const Color(0xFF3D4853));
+    final center = mapRect.center;
+    canvas.drawCircle(
+      center.translate(0, -12 * scale),
+      17 * scale,
+      Paint()..color = const Color(0xFFEF4444),
+    );
+    final pin = Path()
+      ..moveTo(center.dx - 12 * scale, center.dy - 4 * scale)
+      ..lineTo(center.dx + 12 * scale, center.dy - 4 * scale)
+      ..lineTo(center.dx, center.dy + 16 * scale)
+      ..close();
+    canvas.drawPath(pin, Paint()..color = const Color(0xFFEF4444));
+    canvas.drawCircle(
+      center.translate(0, -12 * scale),
+      6 * scale,
+      Paint()..color = Colors.white,
+    );
+    final missing = text(
+      'Map unavailable',
+      13,
+      Colors.white,
+      maxWidth: mapSize - 16 * scale,
+    );
+    missing.paint(
+      canvas,
+      Offset(
+        mapRect.left + 8 * scale,
+        mapRect.bottom - missing.height - 12 * scale,
+      ),
+    );
+  }
+  canvas.restore();
+  if (map != null || address.isNotEmpty) {
+    credit.paint(canvas, Offset(mapRect.left, mapRect.bottom + gap));
+  }
+  var y = cardTop + 8 * scale;
   for (final row in rows) {
-    row.paint(canvas, Offset(inset, y));
+    row.paint(canvas, Offset(textX + 8 * scale, y));
     y += row.height + gap;
-    if (identical(row, heading)) y += 12 * scale;
   }
   final picture = recorder.endRecording();
   final output = await picture.toImage(
@@ -378,6 +456,7 @@ Future<Uint8List> stampFuelPhoto(FuelCapture capture, FuelEntry entry) async {
   final png = await output.toByteData(format: ui.ImageByteFormat.png);
   picture.dispose();
   photo.dispose();
+  map?.dispose();
   output.dispose();
   for (final painter in texts) {
     painter.dispose();

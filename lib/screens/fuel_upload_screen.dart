@@ -9,6 +9,7 @@ import '../models/fuel_entry.dart';
 import '../providers/auth_provider.dart';
 import '../services/fuel_service.dart';
 import '../services/fuel_photo_service.dart';
+import '../services/fuel_map_service.dart';
 import '../services/fuel_amount_service.dart';
 import '../utils/theme.dart';
 
@@ -17,12 +18,14 @@ class FuelUploadScreen extends StatefulWidget {
   final Future<FuelCapture?> Function(BuildContext)? capture;
   final Future<int?> Function(Uint8List)? extractAmount;
   final Future<Position> Function()? locate;
+  final FuelMapService? mapService;
   const FuelUploadScreen({
     super.key,
     this.service,
     this.capture,
     this.extractAmount,
     this.locate,
+    this.mapService,
   });
   @override
   State<FuelUploadScreen> createState() => _FuelUploadScreenState();
@@ -42,6 +45,9 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
   FuelCapture? _capture;
   FuelEntry? _submission;
   Uint8List? _stamped;
+  FuelMapContext? _mapContext;
+  Future<FuelMapContext>? _mapRequest;
+  bool _loadingMap = false;
   bool _readingAmount = false;
   int _amountOperation = 0, _amountRevision = 0;
   int? _suggestedAmount;
@@ -108,6 +114,9 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
       _status = 'Opening camera…';
       _error = null;
       _capture = null;
+      _mapContext = null;
+      _mapRequest = null;
+      _loadingMap = false;
       _locationError = null;
       _locating = false;
     });
@@ -131,6 +140,7 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
           unawaited(_attachLocation(result, _requestLocation()));
         } else {
           _stopLocation();
+          _loadMap(result);
         }
       } else if (operation == _captureOperation) {
         _stopLocation();
@@ -219,8 +229,36 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
             'This photo is over two minutes old. Retake it at the pump to attach an accurate capture location.';
       } else {
         _capture = photo.withPosition(position);
+        _loadMap(_capture!);
       }
     });
+  }
+
+  void _loadMap(FuelCapture photo) {
+    final operation = _captureOperation;
+    _loadingMap = true;
+    final request = (widget.mapService ?? FuelMapService())
+        .load(photo.latitude!, photo.longitude!)
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => const FuelMapContext(),
+        )
+        .catchError((_) => const FuelMapContext());
+    _mapRequest = request;
+    unawaited(
+      request.then((value) {
+        if (!mounted ||
+            operation != _captureOperation ||
+            !identical(_mapRequest, request) ||
+            _submitted) {
+          return;
+        }
+        setState(() {
+          _loadingMap = false;
+          if (_submission == null) _mapContext = value;
+        });
+      }),
+    );
   }
 
   void _retryLocation() {
@@ -321,6 +359,13 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
     });
     try {
       final c = _capture!;
+      if (_submission == null && _mapRequest != null) {
+        _status = 'Adding location stamp…';
+        _mapContext = await _mapRequest!.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => _mapContext ?? const FuelMapContext(),
+        );
+      }
       _submission ??= FuelEntry(
         id: const Uuid().v4(),
         date: FuelEntry.dateKey(c.capturedAt),
@@ -329,7 +374,9 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
         vehicleNumber: _vehicle!,
         fuelType: _fuel,
         pumpName: '',
-        address: c.address,
+        address: _mapContext?.address.isNotEmpty == true
+            ? _mapContext!.address
+            : c.address,
         amountPaise: (double.parse(_amount.text) * 100).round(),
         capturedAt: c.capturedAt,
         locationCapturedAt: c.locationCapturedAt!,
@@ -337,7 +384,11 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
         longitude: c.longitude!,
         accuracy: c.accuracy!,
       );
-      _stamped ??= await stampFuelPhoto(c, _submission!);
+      _stamped ??= await stampFuelPhoto(
+        c,
+        _submission!,
+        mapContext: _mapContext,
+      );
       if (mounted) setState(() => _status = 'Uploading fuel entry…');
       await _service.upload(user!, _submission!, _stamped!);
       if (mounted) {
@@ -575,6 +626,74 @@ class _FuelUploadScreenState extends State<FuelUploadScreen> {
                                     child: const Text('App permissions'),
                                   ),
                                 ],
+                              ),
+                          ],
+                          if (_capture?.hasLocation == true &&
+                              _submission == null) ...[
+                            if (_loadingMap)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: Text(
+                                  'Loading map and address…',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            if (_mapContext != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (_mapContext!.mapPng != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 10,
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: Image.memory(
+                                            _mapContext!.mapPng!,
+                                            width: 100,
+                                            height: 100,
+                                            semanticLabel:
+                                                'Map of captured GPS location',
+                                          ),
+                                        ),
+                                      ),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _mapContext!.title.isEmpty
+                                                ? 'GPS location recorded'
+                                                : _mapContext!.title,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            _mapContext!.address.isEmpty
+                                                ? 'Map/address unavailable. GPS coordinates will appear on the photo.'
+                                                : _mapContext!.address,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                          if (_mapContext!.mapPng != null ||
+                                              _mapContext!.address.isNotEmpty)
+                                            const Text(
+                                              '© OpenStreetMap contributors\nopenstreetmap.org/copyright',
+                                              style: TextStyle(fontSize: 10),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                           ],
                           const SizedBox(height: 16),

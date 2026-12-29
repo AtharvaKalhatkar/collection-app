@@ -10,6 +10,7 @@ import 'package:daily_collection_app/screens/home_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/fuel_register_screen.dart';
 import 'package:daily_collection_app/screens/fuel_upload_screen.dart';
 import 'package:daily_collection_app/services/fuel_photo_service.dart';
+import 'package:daily_collection_app/services/fuel_map_service.dart';
 import 'package:daily_collection_app/services/fuel_service.dart';
 import 'package:daily_collection_app/services/fuel_amount_service.dart';
 import 'package:daily_collection_app/utils/theme.dart';
@@ -84,6 +85,18 @@ class FakeFuel extends FuelService {
   }
 }
 
+class FakeFuelMap extends FuelMapService {
+  @override
+  Future<FuelMapContext> load(double latitude, double longitude) async =>
+      FuelMapContext(
+        title: 'Chakan, Maharashtra, India',
+        address: 'Chakan, Pune, Maharashtra, India',
+        mapPng: Uint8List.fromList(
+          img.encodePng(img.Image(width: 256, height: 256)),
+        ),
+      );
+}
+
 class FuelHomeCollections extends CollectionProvider {
   FuelHomeCollections() : super(autoInitialize: false);
   @override
@@ -96,38 +109,66 @@ Widget app(UserRole role, Widget screen) =>
       child: MaterialApp(theme: AppTheme.lightTheme, home: screen),
     );
 void main() {
-  testWidgets('long camera session does not consume GPS deadline and amount can be retried', (tester) async {
-    tester.view.physicalSize = const Size(800, 1500);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final camera = Completer<FuelCapture?>();
-    var locations = 0, reads = 0;
-    await tester.pumpWidget(app(UserRole.driver, FuelUploadScreen(
-      service: FakeFuel(), capture: (_) => camera.future,
-      extractAmount: (_) async => ++reads == 1 ? null : 200376,
-      locate: () async {
-        locations++;
-        return Position(latitude: 18.83, longitude: 73.80, timestamp: DateTime.now(),
-          accuracy: 8, altitude: 0, altitudeAccuracy: 0, heading: 0, headingAccuracy: 0,
-          speed: 0, speedAccuracy: 0);
-      },
-    )));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('fuel_camera')));
-    await tester.pump(const Duration(seconds: 45));
-    expect(locations, 0);
-    camera.complete(FuelCapture(
-      bytes: Uint8List.fromList(img.encodeJpg(img.Image(width: 20, height: 20))),
-      capturedAt: DateTime.now(),
-    ));
-    await tester.pumpAndSettle();
-    expect(locations, 1);
-    expect(find.textContaining('GPS attached'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('fuel_retry_amount')));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextFormField>(find.byKey(const ValueKey('fuel_amount'))).controller!.text, '2003.76');
-  });
+  testWidgets(
+    'long camera session does not consume GPS deadline and amount can be retried',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final camera = Completer<FuelCapture?>();
+      var locations = 0, reads = 0;
+      await tester.pumpWidget(
+        app(
+          UserRole.driver,
+          FuelUploadScreen(
+            service: FakeFuel(),
+            capture: (_) => camera.future,
+            extractAmount: (_) async => ++reads == 1 ? null : 200376,
+            locate: () async {
+              locations++;
+              return Position(
+                latitude: 18.83,
+                longitude: 73.80,
+                timestamp: DateTime.now(),
+                accuracy: 8,
+                altitude: 0,
+                altitudeAccuracy: 0,
+                heading: 0,
+                headingAccuracy: 0,
+                speed: 0,
+                speedAccuracy: 0,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('fuel_camera')));
+      await tester.pump(const Duration(seconds: 45));
+      expect(locations, 0);
+      camera.complete(
+        FuelCapture(
+          bytes: Uint8List.fromList(
+            img.encodeJpg(img.Image(width: 20, height: 20)),
+          ),
+          capturedAt: DateTime.now(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(locations, 1);
+      expect(find.textContaining('GPS attached'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('fuel_retry_amount')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextFormField>(find.byKey(const ValueKey('fuel_amount')))
+            .controller!
+            .text,
+        '2003.76',
+      );
+    },
+  );
   testWidgets('fuel records shortcut is on Super Admin home only', (
     tester,
   ) async {
@@ -235,7 +276,7 @@ void main() {
         expect(rendered.width, 720);
         expect(rendered.height, greaterThan(img.decodeJpg(normal)!.height));
         expect(rendered.getPixel(10, 10).r, closeTo(220, 8));
-        expect(rendered.getPixel(10, rendered.height - 8).r, lessThan(30));
+        expect(rendered.getPixel(10, rendered.height - 8).r, lessThan(120));
         expect(long.length, lessThan(4 * 1024 * 1024));
         const preview = String.fromEnvironment('FUEL_STAMP_PREVIEW');
         if (preview.isNotEmpty) File(preview).writeAsBytesSync(long);
@@ -435,6 +476,7 @@ void main() {
         UserRole.driver,
         FuelUploadScreen(
           service: service,
+          mapService: FakeFuelMap(),
           capture: (_) async => capture,
           extractAmount: (_) async => 99900,
         ),
@@ -450,7 +492,8 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('fuel_camera')));
     await tester.tap(find.byKey(const ValueKey('fuel_camera')));
     await tester.pumpAndSettle();
-    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(Image), findsNWidgets(2));
+    expect(find.text('Chakan, Maharashtra, India'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('fuel_upload')));
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const ValueKey('fuel_upload')));
@@ -461,6 +504,7 @@ void main() {
     expect(service.saved!.amountPaise, 120050);
     expect(service.saved!.driverName, 'Driver One');
     expect(service.saved!.pumpName, isEmpty);
+    expect(service.saved!.address, 'Chakan, Pune, Maharashtra, India');
     expect(find.text('Fuel entry uploaded'), findsOneWidget);
     expect(find.byType(Image), findsNothing);
     expect(find.byKey(const ValueKey('fuel_upload')), findsNothing);

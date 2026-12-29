@@ -994,6 +994,7 @@ class TallyIntegrationService {
     required double grandTotal,
     required String narration,
     String? voucherGuid,
+    Map<String, String> stockNameOverrides = const {},
   }) {
     final vchType = isSales ? 'Sales' : 'Purchase';
     final tallyDate = formatTallyDate(billDate);
@@ -1105,7 +1106,7 @@ class TallyIntegrationService {
       final itemLedger = xmlEscape(isSales ? 'SALES' : 'PURCHASE');
       // Free quantities use the same stock master; "(FREE)" is a bill label,
       // not part of the product's name in Tally.
-      final stockName = xmlEscape(item.tallyBillDisplayName);
+      final stockName = xmlEscape(stockNameOverrides[item.tallyBillDisplayName] ?? item.tallyBillDisplayName);
       final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
       final taxableStr = signedAcctAmount(item.taxableAmount);
 
@@ -1144,6 +1145,7 @@ class TallyIntegrationService {
     required List<SalesBillModel> bills,
     required String companyName,
     Map<String, String> partyNameOverridesByBillId = const {},
+    Map<String, String> stockNameOverrides = const {},
   }) {
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
@@ -1190,6 +1192,7 @@ class TallyIntegrationService {
         grandTotal: bill.grandTotal,
         narration: narrationParts.join(' | '),
         voucherGuid: salesVoucherGuid(bill),
+        stockNameOverrides: stockNameOverrides,
       );
     }
 
@@ -1204,11 +1207,13 @@ class TallyIntegrationService {
     required List<SalesBillModel> bills,
     required String companyName,
     Map<String, String> partyNameOverridesByBillId = const {},
+    Map<String, String> stockNameOverrides = const {},
   }) async {
     final xmlContent = generateSalesBillsXml(
       bills: bills,
       companyName: companyName,
       partyNameOverridesByBillId: partyNameOverridesByBillId,
+      stockNameOverrides: stockNameOverrides,
     );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());

@@ -3,13 +3,20 @@ import 'package:flutter/material.dart';
 
 import '../models/erp_billing_models.dart';
 import '../services/tally_integration_service.dart';
+import '../services/tally_master_sync_service.dart';
+import '../services/order_catalog_service.dart';
+import 'tally_master_review_dialog.dart';
 import '../services/tally_ledger_mapping_service.dart';
 import '../utils/marathi_search_helper.dart';
 
-Future<TallyRemoteLedger?> showTallyLedgerPicker(BuildContext context, {
-  required List<TallyRemoteLedger> ledgers, required String label,
-}) => showDialog<TallyRemoteLedger>(context: context,
-  builder: (_) => _TallyLedgerPicker(ledgers: ledgers, outlet: label));
+Future<TallyRemoteLedger?> showTallyLedgerPicker(
+  BuildContext context, {
+  required List<TallyRemoteLedger> ledgers,
+  required String label,
+}) => showDialog<TallyRemoteLedger>(
+  context: context,
+  builder: (_) => _TallyLedgerPicker(ledgers: ledgers, outlet: label),
+);
 
 class TallyLedgerMatchDialog extends StatefulWidget {
   final List<SalesBillModel> bills;
@@ -57,6 +64,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   Map<String, TallyLedgerMatch> _matches = {};
   List<TallyRemoteLedger> _ledgers = [];
   final Map<String, TallyBillSendOutcome> _results = {};
+  Map<String, String> _stockNames = {};
   bool _busy = true;
   bool _sending = false;
   String? _message;
@@ -186,6 +194,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _service.cacheLedgers(widget.firm, selected, ledgers);
       _source = 'Loaded from Tally • ${ledgers.length} ledgers';
       _results.clear();
+      _stockNames = {};
       await _match();
     } catch (e) {
       _error = '$e';
@@ -241,6 +250,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _service.cacheLedgers(widget.firm, _target, ledgers);
       _source = '${files.first.name} • ${ledgers.length} ledgers';
       _results.clear();
+      _stockNames = {};
       await _match();
     } catch (e) {
       _error = '$e';
@@ -277,8 +287,105 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       if (entry.value.selected != null) entry.key: entry.value.selected!.name,
   });
 
+  Future<bool> _prepareMasters({required bool alwaysReview}) async {
+    final masterService = TallyMasterSyncService(transport: _service.transport);
+    final live = TallyIntegrationService.canConnectToLocalTally;
+    TallyMasterSnapshot snapshot;
+    if (live) {
+      snapshot = await masterService.load(_target);
+    } else {
+      // A complete master export permits a reviewed XML workflow on HTTPS PWA.
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xml'],
+      );
+      if (files.isEmpty || !mounted) return false;
+      final body = TallyLedgerMappingService.decodeXmlFile(
+        await files.first.xFile.readAsBytes(),
+      );
+      final doc = TallyMasterSyncService.document(body);
+      snapshot = TallyMasterSyncService.parseSnapshot([doc]);
+      if (snapshot.ledgers.isEmpty) {
+        throw StateError(
+          'Choose the All Masters XML exported from Tally, including ledgers, stock items, stock groups and units.',
+        );
+      }
+      if (!mounted) return false;
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirm All Masters export'),
+          content: Text(
+            '${files.first.name}\n${snapshot.ledgers.length} ledgers • ${snapshot.items.length} items • ${snapshot.units.length} units\n\n'
+            'Was this file exported as All Masters from "$_target"? A partial or older file may omit existing items. Use a fresh complete export.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Use this company export'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true) return false;
+    }
+    final plan = await masterService.plan(
+      bills: widget.bills,
+      firm: widget.firm,
+      company: _target,
+      snapshot: snapshot,
+      ledgerByBill: _byBill,
+      proposedNames: widget.proposedNames,
+      products: OrderCatalogService.allProducts,
+    );
+    if (!mounted) return false;
+    TallyMasterPlan? accepted;
+    if (!alwaysReview && live && plan.missingCount == 0) {
+      await masterService.createAndVerify(plan);
+      accepted = plan;
+    } else {
+      accepted = await showDialog<TallyMasterPlan>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => TallyMasterReviewDialog(
+          plan: plan,
+          service: masterService,
+          live: live,
+        ),
+      );
+    }
+    if (accepted == null || !mounted) return false;
+    _stockNames = accepted.stockNames;
+    _ledgers = [...snapshot.ledgers];
+    for (final party in accepted.parties) {
+      final name = party.selected ?? party.draft.name.trim();
+      final ledger =
+          _ledgers.where((l) => l.name == name).firstOrNull ??
+          TallyRemoteLedger(name: name);
+      if (!_ledgers.any((l) => l.name == name)) _ledgers.add(ledger);
+      _matches[party.key] = TallyLedgerMatch(
+        ledger,
+        live ? 'Verified in Tally' : 'XML choice — import masters first',
+        const [],
+      );
+    }
+    await _save();
+    _message = live
+        ? 'Item and customer masters verified in $_target.'
+        : 'Master XML prepared. Import it in $_target first, then use Export matched XML for the bills. Nothing has been sent to Tally.';
+    return true;
+  }
+
   Future<void> _run(String action) async {
-    if (!_ready) return;
+    if (action == 'send' || action == 'masters') {
+      if (_busy || _target.isEmpty || widget.bills.isEmpty) return;
+    } else if (!_ready) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -286,15 +393,23 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _sending = action == 'send';
     });
     try {
+      if (action == 'send' || action == 'masters') {
+        if (!await _prepareMasters(alwaysReview: action == 'masters')) return;
+        if (action == 'masters') return;
+      }
       await _save();
       if (action == 'save') {
         _message =
             'Ledger choices saved on this device for ${widget.firm} → $_target.';
       } else if (action == 'xml') {
+        _stockNames = await TallyMasterSyncService(
+          transport: _service.transport,
+        ).itemMappings(widget.firm, _target);
         await TallyIntegrationService.exportSalesBillsToTallyXml(
           bills: widget.bills,
           companyName: _target,
           partyNameOverridesByBillId: _byBill,
+          stockNameOverrides: _stockNames,
         );
         _message =
             'XML downloaded with the chosen ledger names. Import it once in $_target. This download is not a Tally acceptance.';
@@ -305,6 +420,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
           firm: widget.firm,
           company: _target,
           ledgerByBill: _byBill,
+          stockNameOverrides: _stockNames,
           onResult: (result) {
             if (mounted) setState(() => _results[result.billId] = result);
           },
@@ -314,7 +430,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
         final review = results.where((r) => !r.accepted).length;
         final remaining = widget.bills.length - results.length;
         _message =
-            '$sent sent • $skipped already in Tally • $review need review • $remaining not attempted.';
+            '$sent sent • $skipped duplicates skipped (already in Tally) • $review need review • $remaining not attempted.';
       }
     } catch (e) {
       _error = '$e';
@@ -398,6 +514,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                         _matches = {};
                         _results.clear();
                         _source = '';
+                        _stockNames = {};
                         _message = null;
                       }),
                     ),
@@ -418,12 +535,20 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                           icon: const Icon(Icons.upload_file),
                           label: const Text('Import ledger XML'),
                         ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('review_tally_masters'),
+                          onPressed: _busy || _target.isEmpty
+                              ? null
+                              : () => _run('masters'),
+                          icon: const Icon(Icons.inventory_2_outlined),
+                          label: const Text('Items & new ledgers'),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     if (!TallyIntegrationService.canConnectToLocalTally)
                       const Text(
-                        'On this PWA, import the ledger XML exported from Tally. Direct connection uses the desktop app or http://localhost:5050.',
+                        'On this PWA, Items & new ledgers uses a fresh All Masters XML from Tally and exports missing masters. Direct creation and sending use the Tally-connected desktop / localhost app.',
                         style: TextStyle(color: Color(0xFF52627A)),
                       ),
                     if (_ledgers.isEmpty)
@@ -533,7 +658,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          'Choose $_missing ledger(s) to continue. No unmatched bills will be sent.',
+                          '$_missing ledger(s) need matching or creation. Use Items & new ledgers, or review them when sending.',
                         ),
                       ),
                     Wrap(
@@ -561,7 +686,9 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                           FilledButton.icon(
                             key: const ValueKey('send_matched_tally_bills'),
                             onPressed:
-                                _ready &&
+                                !_busy &&
+                                    _target.isNotEmpty &&
+                                    widget.bills.isNotEmpty &&
                                     TallyIntegrationService
                                         .canConnectToLocalTally
                                 ? () => _run('send')

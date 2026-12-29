@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 import '../models/erp_billing_models.dart';
 import '../utils/marathi_search_helper.dart';
 import 'tally_integration_service.dart';
+import 'tally_transfer_status_service.dart';
 
 typedef TallyXmlTransport = Future<String> Function(String body, bool readOnly);
 
@@ -16,6 +17,7 @@ class TallyRemoteLedger {
   final String gstin;
   final String phone;
   final String guid;
+  final String bankName;
 
   const TallyRemoteLedger({
     required this.name,
@@ -23,6 +25,7 @@ class TallyRemoteLedger {
     this.gstin = '',
     this.phone = '',
     this.guid = '',
+    this.bankName = '',
   });
 
   String get searchText => '$name $group $gstin $phone';
@@ -101,6 +104,7 @@ class TallyLedgerMappingService {
       );
     }
     await prefs.setString('app_tally_company_v1:${_key(firm)}', company.trim());
+    TallyTransferStatusService.invalidate();
   }
 
   List<TallyRemoteLedger> cachedLedgers(String firm, String company) =>
@@ -174,7 +178,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
     await transport(
       collectionRequest(
         type: 'Ledger',
-        fields: 'Name,Parent,PartyGSTIN,LedgerMobile,GUID',
+        fields: 'Name,Parent,PartyGSTIN,LedgerMobile,GUID,BankingBankName',
         company: company,
       ),
       true,
@@ -197,6 +201,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
         gstin: _field(e, 'PARTYGSTIN'),
         phone: _field(e, 'LEDGERMOBILE'),
         guid: _field(e, 'GUID'),
+        bankName: _field(e, 'BANKINGBANKNAME'),
       );
     }
     if (found.isEmpty) {
@@ -280,11 +285,15 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final history = await _history(firm, company);
+    final previous = history[bill.id];
     history[bill.id] = {
       'status': status,
       'bill': bill.billNumber,
       'ledger': ledger,
       'at': DateTime.now().toIso8601String(),
+      'sourceFingerprint': status == 'existing'
+          ? (previous is Map ? previous['sourceFingerprint'] : null)
+          : TallyTransferStatusService.salesFingerprint(bill),
     };
     if (!await prefs.setString(
       _preferenceKey('sales_send', firm, company),
@@ -294,6 +303,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
         'Could not save the Tally send log. Stop and check this bill in Tally before retrying.',
       );
     }
+    TallyTransferStatusService.invalidate();
   }
 
   /// Each bill has its own response. An ambiguous network result stops the
@@ -303,6 +313,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
     required String firm,
     required String company,
     required Map<String, String> ledgerByBill,
+    Map<String, String> stockNameOverrides = const {},
     void Function(TallyBillSendOutcome)? onResult,
   }) async {
     if (bills.isEmpty) return [];
@@ -373,10 +384,17 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
         final ref =
             '${TallyIntegrationService.formatTallyDate(bill.billDate)}|${_key(bill.billNumber)}';
         if (guids.contains(guid) || references.contains(ref)) {
+          await _record(
+            firm,
+            company,
+            bill,
+            'existing',
+            ledgerByBill[bill.id]!,
+          );
           result(
             bill,
             'existing',
-            'Already in Tally — skipped. Check Tally for any later ERP edits.',
+            'Duplicate entry — not sent. Sales voucher ${bill.billNumber} already exists in $company. No second invoice was created. Review the existing voucher in Tally if its details need changing.',
           );
           continue;
         }
@@ -398,6 +416,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
               bills: [bill],
               companyName: company,
               partyNameOverridesByBillId: {bill.id: ledger},
+              stockNameOverrides: stockNameOverrides,
             ),
             false,
           );

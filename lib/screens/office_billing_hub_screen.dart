@@ -44,6 +44,7 @@ import '../widgets/tally_cancel_sales_bill_dialog.dart';
 import '../widgets/tally_day_book_panel.dart';
 import '../widgets/tally_ledger_browser_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
+import '../widgets/tally_transfer_badge.dart';
 import 'erp_settings_screen.dart';
 import '../widgets/tally_voucher_widgets.dart';
 
@@ -89,6 +90,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }
     setState(() {
       _activeFirmNotifier.value = nextFirm;
+      _selectedOrderSalesmanKey = null;
       _selectedOrderIds.clear();
       _selectedSalesRegIds.clear();
       _salesRegCursorIdx = 0;
@@ -100,6 +102,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   DateTime _orderDate = DateTime.now();
   bool _ordersAllDates = true;
   String _ordersStatus = 'Booked';
+  String? _selectedOrderSalesmanKey;
+  final TextEditingController _orderSearchCtrl = TextEditingController();
+  String _orderSearch = '';
   final Set<String> _selectedOrderIds = {};
 
   // Sales Register filter
@@ -274,6 +279,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _purchaseModeNotifier.dispose();
     _receiptModeNotifier.dispose();
     _noteTypeNotifier.dispose();
+    _orderSearchCtrl.dispose();
     _salesRegSearchCtrl.dispose();
     _salesRegSearchFocus.dispose();
     _salesRegFocusNode.dispose();
@@ -1444,15 +1450,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     },
                   ),
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  DateFormat('EEE, d MMM yyyy').format(DateTime.now()),
-                  style: const TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    color: TallyPalette.focusGold,
+                if (MediaQuery.sizeOf(context).width >= 480) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    DateFormat('EEE, d MMM yyyy').format(DateTime.now()),
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.focusGold,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -1852,9 +1860,45 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Widget _buildOrdersToBillingTab(CollectionProvider provider) {
-    final orders = provider.salesOrders.where((o) {
-      if (o.isNoOrder) return false;
-      if (o.firm != _activeFirm) return false;
+    final now = DateTime.now();
+    final firmOrders = provider.salesOrders
+        .where((o) => !o.isNoOrder && o.firm == _activeFirm)
+        .toList();
+
+    // Populate Salesman dropdown from salesmen who took orders today
+    // (or on the picked date when filtering a specific day).
+    final salesmanRefDate = _ordersAllDates ? now : _orderDate;
+    final salesmanMap = <String, ({String label, int count})>{};
+    var salesmanOrderTotal = 0;
+    for (final o in firmOrders) {
+      if (!_isSameDay(o.orderDate, salesmanRefDate)) continue;
+      if (_ordersStatus != 'Cancelled' &&
+          _ordersStatus != 'ALL' &&
+          o.isCancelled) {
+        continue;
+      }
+      final rawName = provider.formatBillingDisplay(o.salesmanName).trim();
+      final label = rawName.isEmpty ? 'Salesman' : rawName;
+      final key = label.toLowerCase();
+      salesmanOrderTotal++;
+      final prev = salesmanMap[key];
+      salesmanMap[key] = prev == null
+          ? (label: label, count: 1)
+          : (label: prev.label, count: prev.count + 1);
+    }
+    final salesmanEntries = salesmanMap.entries.toList()
+      ..sort(
+        (a, b) =>
+            a.value.label.toLowerCase().compareTo(b.value.label.toLowerCase()),
+      );
+    final activeSalesmanKey =
+        (_selectedOrderSalesmanKey != null &&
+            salesmanMap.containsKey(_selectedOrderSalesmanKey))
+        ? _selectedOrderSalesmanKey
+        : null;
+
+    final orderQuery = MarathiSearchHelper.prepareQuery(_orderSearch);
+    final orders = firmOrders.where((o) {
       if (!_ordersAllDates && !_isSameDay(o.orderDate, _orderDate)) {
         return false;
       }
@@ -1862,6 +1906,22 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         if (!o.isCancelled) return false;
       } else if (_ordersStatus != 'ALL' && o.status != _ordersStatus) {
         return false;
+      }
+      if (activeSalesmanKey != null) {
+        final rawName = provider.formatBillingDisplay(o.salesmanName).trim();
+        final nameKey = (rawName.isEmpty ? 'Salesman' : rawName).toLowerCase();
+        if (nameKey != activeSalesmanKey) return false;
+      }
+      if (_orderSearch.trim().isNotEmpty) {
+        return orderQuery.matchesFields([
+          o.shopName,
+          provider.formatBillingDisplay(o.shopName),
+          o.orderNumber,
+          o.routeName,
+          provider.formatBillingDisplay(o.routeName),
+          o.salesmanName,
+          provider.formatBillingDisplay(o.salesmanName),
+        ]);
       }
       return true;
     }).toList();
@@ -2098,326 +2158,518 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       });
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: TallyPalette.paperBg,
-        borderRadius: BorderRadius.circular(2),
-        border: Border.all(color: TallyPalette.navyHeader, width: 0.9),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: TallyPalette.subHeaderIce,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            child: Row(
-              children: [
-                const Text(
-                  'List of Orders to Bill',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    color: TallyPalette.textDark,
+    Future<void> convertSingleOrder(SalesOrderModel ord) async {
+      final messenger = ScaffoldMessenger.of(context);
+      final sb = await ErpSalesInvoiceEditorDialog.show(
+        context,
+        sourceOrder: ord,
+      );
+      if (sb != null && mounted) {
+        setState(() => _selectedOrderIds.clear());
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
+            ),
+            backgroundColor: const Color(0xFF15803D),
+          ),
+        );
+      }
+    }
+
+    final bookedInView = orders.where((o) => o.status == 'Booked').toList();
+    final totalVisibleCases = orders.fold<int>(0, (s, o) => s + o.totalCases);
+    final totalVisibleUnits = orders.fold<int>(
+      0,
+      (s, o) => s + o.totalLooseUnits,
+    );
+    final totalVisibleAmount = orders.fold<double>(
+      0.0,
+      (s, o) => s + o.totalAmount,
+    );
+    final selectedCases = selectedOrders.fold<int>(
+      0,
+      (s, o) => s + o.totalCases,
+    );
+    final selectedUnits = selectedOrders.fold<int>(
+      0,
+      (s, o) => s + o.totalLooseUnits,
+    );
+    final selectedAmount = selectedOrders.fold<double>(
+      0.0,
+      (s, o) => s + o.totalAmount,
+    );
+
+    return LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final isWide = outerConstraints.maxWidth >= 980;
+        final isTabular = outerConstraints.maxWidth >= 700;
+        final isCompactScroll =
+            outerConstraints.maxHeight < 480 || outerConstraints.maxWidth < 680;
+
+        final headerBanner = Container(
+          color: TallyPalette.subHeaderIce,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'List of Orders to Bill',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: TallyPalette.textDark,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 1,
+                  _OrderMetricBadge(
+                    label: '${orders.length} Orders',
+                    tone: _TallyTagTone.info,
                   ),
-                  decoration: BoxDecoration(
-                    color: TallyPalette.navyHeader,
-                    borderRadius: BorderRadius.circular(2),
+                  _OrderMetricBadge(
+                    label: '${totalVisibleCases}C ${totalVisibleUnits}U',
+                    tone: _TallyTagTone.neutral,
                   ),
-                  child: Text(
-                    _activeFirm.toUpperCase(),
+                  _OrderMetricBadge(
+                    label: CurrencyFormatter.format(totalVisibleAmount),
+                    tone: _TallyTagTone.success,
+                  ),
+                  if (shortageSkuCount > 0)
+                    _OrderMetricBadge(
+                      label: '$shortageSkuCount Shortage SKU',
+                      tone: _TallyTagTone.warning,
+                    ),
+                ],
+              ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: TallyPalette.navyHeader,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      _activeFirm.toUpperCase(),
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _ordersAllDates
+                        ? 'Period: All Dates'
+                        : 'Period: ${DateFormat('dd MMM yyyy').format(_orderDate)}',
                     style: const TextStyle(
-                      fontSize: 9.5,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.navyHeader,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final filterToolbar = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(
+              bottom: BorderSide(color: TallyPalette.borderSlate),
+            ),
+          ),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _TallyFilterButton(
+                icon: Icons.calendar_month_rounded,
+                label: 'All Dates',
+                isSelected: _ordersAllDates,
+                onTap: () {
+                  setState(() {
+                    _ordersAllDates = !_ordersAllDates;
+                    _selectedOrderIds.clear();
+                  });
+                },
+              ),
+              _TallyFilterButton(
+                icon: Icons.today_rounded,
+                label: _ordersAllDates
+                    ? 'Pick Date'
+                    : DateFormat('dd MMM yyyy').format(_orderDate),
+                isSelected: !_ordersAllDates,
+                onTap: pickOrderDate,
+              ),
+              Container(
+                width: 1,
+                height: 22,
+                color: TallyPalette.borderSlate,
+              ),
+              SizedBox(
+                width: 220,
+                child: InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: 'Salesman',
+                    labelStyle: const TextStyle(
+                      fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      letterSpacing: 0.4,
+                      color: TallyPalette.navyHeader,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.person_outline_rounded,
+                      size: 16,
+                      color: TallyPalette.navyHeader,
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    isDense: true,
+                    filled: true,
+                    fillColor: activeSalesmanKey != null
+                        ? const Color(0xFFEFF6FF)
+                        : const Color(0xFFF8FAFC),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: TallyPalette.borderSlate,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: BorderSide(
+                        color: activeSalesmanKey != null
+                            ? TallyPalette.navyHeader
+                            : TallyPalette.borderSlate,
+                      ),
+                    ),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String?>(
+                      key: const ValueKey('order_to_bill_salesman_dropdown'),
+                      value: activeSalesmanKey,
+                      isDense: true,
+                      isExpanded: true,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: TallyPalette.textDark,
+                      ),
+                      items: [
+                        DropdownMenuItem<String?>(
+                          value: null,
+                          child: Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'All',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (salesmanOrderTotal > 0)
+                                Text(
+                                  '($salesmanOrderTotal)',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: TallyPalette.textMuted,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        for (final e in salesmanEntries)
+                          DropdownMenuItem<String?>(
+                            value: e.key,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    e.value.label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Text(
+                                  '(${e.value.count})',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: TallyPalette.navyHeader,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      onChanged: (nextKey) {
+                        setState(() {
+                          _selectedOrderSalesmanKey = nextKey;
+                          _selectedOrderIds.clear();
+                        });
+                      },
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Text(
-                  _ordersAllDates
-                      ? 'Period: All Dates'
-                      : 'Period: ${DateFormat('dd MMM yyyy').format(_orderDate)}',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: TallyPalette.navyHeader,
-                  ),
+              ),
+              Container(
+                width: 1,
+                height: 22,
+                color: TallyPalette.borderSlate,
+              ),
+              for (final st in ['Booked', 'Billed', 'Cancelled', 'ALL'])
+                _TallyFilterButton(
+                  label: st,
+                  isSelected: _ordersStatus == st,
+                  onTap: () => setState(() => _ordersStatus = st),
                 ),
-              ],
+              SizedBox(
+                width: 230,
+                height: 32,
+                child: TextField(
+                  key: const ValueKey('order_to_bill_search_field'),
+                  controller: _orderSearchCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: 'Search party, #order, route...',
+                    hintStyle: const TextStyle(
+                      fontSize: 11.5,
+                      color: TallyPalette.textMuted,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 16,
+                      color: TallyPalette.textMuted,
+                    ),
+                    suffixIcon: _orderSearch.isNotEmpty
+                        ? IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            icon: const Icon(Icons.close_rounded, size: 15),
+                            onPressed: () {
+                              _orderSearchCtrl.clear();
+                              setState(() => _orderSearch = '');
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: TallyPalette.borderSlate,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(
+                        color: TallyPalette.borderSlate,
+                      ),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _orderSearch = v),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        final allSelected =
+            bookedInView.isNotEmpty &&
+            bookedInView.every((o) => _selectedOrderIds.contains(o.id));
+        void toggleSelectAll(bool selectAll) {
+          setState(() {
+            if (selectAll) {
+              _selectedOrderIds.addAll(bookedInView.map((o) => o.id));
+            } else {
+              _selectedOrderIds.removeAll(bookedInView.map((o) => o.id));
+            }
+          });
+        }
+
+        // Dedicated Workflow & Bulk Selection Bar (separated from Filters)
+        final workflowActionBar = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: selectedOrders.isNotEmpty
+                ? TallyPalette.focusGoldSoft
+                : const Color(0xFFF1F5F9),
+            border: const Border(
+              bottom: BorderSide(color: TallyPalette.borderSlate),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                bottom: BorderSide(color: TallyPalette.borderSlate),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (bookedInView.isNotEmpty)
+                    InkWell(
+                      onTap: () => toggleSelectAll(!allSelected),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Checkbox(
+                            key: const ValueKey(
+                              'order_to_bill_select_all_checkbox',
+                            ),
+                            value: allSelected,
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            onChanged: (v) => toggleSelectAll(v == true),
+                          ),
+                          Text(
+                            'Select All (${selectedOrders.length}/${bookedInView.length})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                              color: TallyPalette.navyHeader,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (selectedOrders.isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(
+                          color: TallyPalette.navyHeader,
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Text(
+                        '${selectedOrders.length} Selected • ${selectedCases}C ${selectedUnits}U • ${CurrencyFormatter.format(selectedAmount)}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: TallyPalette.navyHeader,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        textStyle: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: () =>
+                          setState(() => _selectedOrderIds.clear()),
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ],
               ),
-            ),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _TallyFilterButton(
-                  icon: Icons.calendar_month_rounded,
-                  label: 'All Dates',
-                  isSelected: _ordersAllDates,
-                  onTap: () {
-                    if (_ordersAllDates) {
-                      setState(() => _ordersAllDates = false);
-                    } else {
-                      pickOrderDate();
-                    }
-                  },
-                ),
-                if (!_ordersAllDates)
-                  _TallyFilterButton(
-                    icon: Icons.edit_calendar_rounded,
-                    label: DateFormat('dd MMM yyyy').format(_orderDate),
-                    isSelected: true,
-                    onTap: pickOrderDate,
-                  ),
-                Container(
-                  width: 1,
-                  height: 20,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  color: TallyPalette.borderSlate,
-                ),
-                for (final st in ['Booked', 'Billed', 'Cancelled', 'ALL'])
-                  _TallyFilterButton(
-                    label: st,
-                    isSelected: _ordersStatus == st,
-                    onTap: () => setState(() => _ordersStatus = st),
-                  ),
-                const SizedBox(width: 4),
-                if (zeroLineCount > 0)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFB91C1C),
-                      foregroundColor: Colors.white,
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('order_to_bill_load_sheet_btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF92400E),
+                      backgroundColor: const Color(0xFFFEF3C7),
+                      side: BorderSide(
+                        color: (selectedOrders.isEmpty && bookedInView.isEmpty)
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFFD97706),
+                      ),
                       visualDensity: VisualDensity.compact,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(2),
+                        borderRadius: BorderRadius.circular(4),
                       ),
                       textStyle: const TextStyle(
-                        fontSize: 11,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    onPressed: () async {
-                      final ok = await confirmDeleteAction(
-                        context,
-                        title: 'Remove Zero-Stock Items?',
-                        message:
-                            'Remove $zeroLineCount zero-stock line(s) from the selected booked order(s)? Orders with no remaining items will be cancelled.',
-                        confirmLabel: 'Remove Zeros',
-                      );
-                      if (!ok || !mounted) return;
-                      final targetIds = selectedOrders.isNotEmpty
-                          ? selectedOrders.map((o) => o.id).toList()
-                          : orders
-                                .where((o) => o.status == 'Booked')
-                                .map((o) => o.id)
-                                .toList();
-                      final removed = await provider
-                          .removeZeroStockItemsFromOrders(targetIds);
-                      if (!mounted) return;
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Remove Zeros: removed $removed out-of-stock line(s).',
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.cleaning_services_rounded, size: 15),
-                    label: Text('Remove Zeros ($zeroLineCount)'),
-                  ),
-                if (staleRateOrderIds.isNotEmpty)
-                  Builder(
-                    builder: (context) {
-                      final staleSet = staleRateOrderIds.toSet();
-                      final selectedStaleIds = selectedOrders
-                          .map((o) => o.id)
-                          .where(staleSet.contains)
-                          .toList();
-                      final syncIds = selectedStaleIds.isNotEmpty
-                          ? selectedStaleIds
-                          : staleRateOrderIds;
-                      return OutlinedButton.icon(
-                        key: const ValueKey('order_to_bill_sync_rates_btn'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF0F766E),
-                          backgroundColor: const Color(0xFFF0FDFA),
-                          side: const BorderSide(color: Color(0xFF0D9488)),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        onPressed: () async {
-                          final updatedCount = await provider
-                              .syncBookedOrderRatesWithCatalog(
-                                orderIds: syncIds,
-                              );
-                          if (!mounted) return;
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  updatedCount == 0
-                                      ? 'Booked orders already match current catalog rates.'
-                                      : 'Updated $updatedCount booked order(s) to current catalog rates.',
-                                ),
-                              ),
+                    onPressed: (selectedOrders.isEmpty && bookedInView.isEmpty)
+                        ? null
+                        : () async {
+                            final targetOrders = selectedOrders.isNotEmpty
+                                ? selectedOrders
+                                : bookedInView;
+                            await _openSfaOrderWorkflow(
+                              targetOrders,
+                              initialStep: 0,
                             );
-                          }
-                        },
-                        icon: const Icon(Icons.sync_rounded, size: 15),
-                        label: Text('Sync Rates (${syncIds.length})'),
-                      );
-                    },
-                  ),
-                OutlinedButton.icon(
-                  key: const ValueKey('order_to_bill_load_sheet_btn'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF92400E),
-                    backgroundColor: const Color(0xFFFEF3C7),
-                    side: BorderSide(
-                      color: (selectedOrders.isEmpty &&
-                              orders.where((o) => o.status == 'Booked').isEmpty)
-                          ? const Color(0xFFCBD5E1)
-                          : const Color(0xFFD97706),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
+                          },
+                    icon: const Icon(Icons.assignment_outlined, size: 15),
+                    label: Text(
+                      selectedOrders.isEmpty
+                          ? 'Generate Load Sheet'
+                          : 'Load Sheet (${selectedOrders.length})',
                     ),
                   ),
-                  onPressed: (selectedOrders.isEmpty &&
-                          orders.where((o) => o.status == 'Booked').isEmpty)
-                      ? null
-                      : () async {
-                          final targetOrders = selectedOrders.isNotEmpty
-                              ? selectedOrders
-                              : orders
-                                    .where((o) => o.status == 'Booked')
-                                    .toList();
-                          await _openSfaOrderWorkflow(
-                            targetOrders,
-                            initialStep: 0,
-                          );
-                        },
-                  icon: const Icon(Icons.assignment_outlined, size: 16),
-                  label: Text(
-                    selectedOrders.isEmpty
-                        ? 'Generate Load Sheet'
-                        : 'Load Sheet (${selectedOrders.length})',
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('order_to_bill_stock_allocation_btn'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: TallyPalette.navyHeader,
-                    backgroundColor: Colors.white,
-                    side: BorderSide(
-                      color: selectedOrders.isEmpty
-                          ? const Color(0xFFCBD5E1)
-                          : TallyPalette.navyHeader,
+                  OutlinedButton.icon(
+                    key: const ValueKey('order_to_bill_stock_allocation_btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: TallyPalette.navyHeader,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: selectedOrders.isEmpty
+                            ? const Color(0xFFCBD5E1)
+                            : TallyPalette.navyHeader,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  onPressed: selectedOrders.isEmpty
-                      ? null
-                      : () async {
-                          await _openSfaOrderWorkflow(
-                            selectedOrders,
-                            initialStep: 1,
-                            stockAllocationMode: true,
-                            titleOverride:
-                                'SFA Stock Allocation & Batch Billing (${selectedOrders.length} Orders)  •  ${_activeFirm.toUpperCase()}',
-                          );
-                        },
-                  icon: const Icon(Icons.tune_rounded, size: 16),
-                  label: Text(
-                    selectedOrders.isEmpty
-                        ? 'Stock Allocation'
-                        : 'Stock Allocation (${selectedOrders.length})',
-                  ),
-                ),
-                ElevatedButton.icon(
-                  key: const ValueKey('order_to_bill_convert_selected_btn'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: selectedOrders.isEmpty
-                        ? const Color(0xFF94A3B8)
-                        : (shortageSkuCount > 0 && selectedOrders.length > 1
-                              ? const Color(0xFFD97706)
-                              : TallyPalette.navyHeader),
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: const Color(0xFFB8C6D9),
-                    disabledForegroundColor: Colors.white,
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  onPressed: selectedOrders.isEmpty
-                      ? null
-                      : () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          if (selectedOrders.length == 1) {
-                            final sb = await ErpSalesInvoiceEditorDialog.show(
-                              context,
-                              sourceOrder: selectedOrders.single,
-                            );
-                            if (sb != null && mounted) {
-                              setState(() => _selectedOrderIds.clear());
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
-                                  ),
-                                  backgroundColor: const Color(0xFF15803D),
-                                ),
-                              );
-                            }
-                          } else {
+                    onPressed: selectedOrders.isEmpty
+                        ? null
+                        : () async {
                             await _openSfaOrderWorkflow(
                               selectedOrders,
                               initialStep: 1,
@@ -2425,340 +2677,391 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               titleOverride:
                                   'SFA Stock Allocation & Batch Billing (${selectedOrders.length} Orders)  •  ${_activeFirm.toUpperCase()}',
                             );
-                          }
+                          },
+                    icon: const Icon(Icons.tune_rounded, size: 15),
+                    label: Text(
+                      selectedOrders.isEmpty
+                          ? 'Stock Allocation'
+                          : 'Stock Allocation (${selectedOrders.length})',
+                    ),
+                  ),
+                  if (zeroLineCount > 0)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFB91C1C),
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: () async {
+                        final ok = await confirmDeleteAction(
+                          context,
+                          title: 'Remove Zero-Stock Items?',
+                          message:
+                              'Remove $zeroLineCount zero-stock line(s) from the selected booked order(s)? Orders with no remaining items will be cancelled.',
+                          confirmLabel: 'Remove Zeros',
+                        );
+                        if (!ok || !mounted) return;
+                        final targetIds = selectedOrders.isNotEmpty
+                            ? selectedOrders.map((o) => o.id).toList()
+                            : bookedInView.map((o) => o.id).toList();
+                        final removed = await provider
+                            .removeZeroStockItemsFromOrders(targetIds);
+                        if (!mounted) return;
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Remove Zeros: removed $removed out-of-stock line(s).',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 15),
+                      label: Text('Remove Zeros ($zeroLineCount)'),
+                    ),
+                  if (staleRateOrderIds.isNotEmpty)
+                    Builder(
+                      builder: (context) {
+                        final staleSet = staleRateOrderIds.toSet();
+                        final selectedStaleIds = selectedOrders
+                            .map((o) => o.id)
+                            .where(staleSet.contains)
+                            .toList();
+                        final syncIds = selectedStaleIds.isNotEmpty
+                            ? selectedStaleIds
+                            : staleRateOrderIds;
+                        return OutlinedButton.icon(
+                          key: const ValueKey('order_to_bill_sync_rates_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            backgroundColor: const Color(0xFFF0FDFA),
+                            side: const BorderSide(color: Color(0xFF0D9488)),
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          onPressed: () async {
+                            final updatedCount = await provider
+                                .syncBookedOrderRatesWithCatalog(
+                                  orderIds: syncIds,
+                                );
+                            if (!mounted) return;
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    updatedCount == 0
+                                        ? 'Booked orders already match current catalog rates.'
+                                        : 'Updated $updatedCount booked order(s) to current catalog rates.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.sync_rounded, size: 15),
+                          label: Text('Sync Rates (${syncIds.length})'),
+                        );
+                      },
+                    ),
+                  if (selectedOrders.isNotEmpty) ...[
+                    OutlinedButton.icon(
+                      key: const ValueKey('order_to_bill_cancel_selected_btn'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFB91C1C),
+                        backgroundColor: const Color(0xFFFEF2F2),
+                        side: const BorderSide(color: Color(0xFFDC2626)),
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: () => confirmAndCancelOrders(selectedOrders),
+                      icon: const Icon(Icons.cancel_outlined, size: 15),
+                      label: Text('Cancel (${selectedOrders.length})'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('order_to_bill_delete_selected_btn'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF991B1B),
+                        backgroundColor: const Color(0xFFFFF1F2),
+                        side: const BorderSide(color: Color(0xFF991B1B)),
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: () => confirmAndDeleteOrders(selectedOrders),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                      label: Text('Delete (${selectedOrders.length})'),
+                    ),
+                  ],
+                  ElevatedButton.icon(
+                    key: const ValueKey('order_to_bill_convert_selected_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: selectedOrders.isEmpty
+                          ? const Color(0xFF94A3B8)
+                          : (shortageSkuCount > 0 && selectedOrders.length > 1
+                                ? const Color(0xFFD97706)
+                                : TallyPalette.navyHeader),
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: const Color(0xFFB8C6D9),
+                      disabledForegroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    onPressed: selectedOrders.isEmpty
+                        ? null
+                        : () async {
+                            if (selectedOrders.length == 1) {
+                              await convertSingleOrder(selectedOrders.single);
+                            } else {
+                              await _openSfaOrderWorkflow(
+                                selectedOrders,
+                                initialStep: 1,
+                                stockAllocationMode: true,
+                                titleOverride:
+                                    'SFA Stock Allocation & Batch Billing (${selectedOrders.length} Orders)  •  ${_activeFirm.toUpperCase()}',
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.receipt_long_rounded, size: 15),
+                    label: Text(
+                      selectedOrders.isEmpty
+                          ? 'Convert to Bill (Select Orders)'
+                          : (selectedOrders.length == 1
+                                ? 'Convert Selected to Bill (1)'
+                                : (shortageSkuCount > 0
+                                      ? 'Allocate Shortages ($shortageSkuCount) & Convert (${selectedOrders.length})'
+                                      : 'Convert Selected to Bill (${selectedOrders.length})')),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        Widget buildOrderRowAt(int i) {
+          final ord = orders[i];
+          final isChecked = _selectedOrderIds.contains(ord.id);
+          var zeroItems = zeroItemsByOrderId[ord.id] ?? 0;
+          var shortItems = shortItemsByOrderId[ord.id] ?? 0;
+          if (ord.status != 'Booked' && !zeroItemsByOrderId.containsKey(ord.id)) {
+            for (final it in ord.items) {
+              final stk =
+                  stockMap[it.cartKey] ??
+                  (() {
+                    final target = OrderCatalogService.resolveOrderItemTarget(
+                      it,
+                      firm: ord.firm,
+                    );
+                    return target.hasCatalogTarget && target.product != null
+                        ? OrderCatalogService.getLiveStock(
+                            target.product!.id,
+                            variantLabel:
+                                target.variant?.label ?? it.variantLabel,
+                            includeOrderReservations: false,
+                          )
+                        : OrderCatalogService.getLegacyOrderStock(
+                            it.productId,
+                            variantLabel: it.variantLabel,
+                          );
+                  })();
+              if (stk <= 0.0001) {
+                zeroItems++;
+              } else if (it.totalUnits > stk) {
+                shortItems++;
+              }
+            }
+          }
+          void toggleRowSelection() {
+            setState(() {
+              if (isChecked) {
+                _selectedOrderIds.remove(ord.id);
+              } else {
+                _selectedOrderIds.add(ord.id);
+              }
+            });
+          }
+
+          return _buildOrderReportRow(
+            provider: provider,
+            ord: ord,
+            index: i,
+            isChecked: isChecked,
+            zeroItems: zeroItems,
+            shortItems: shortItems,
+            isWide: isWide,
+            isTabular: isTabular,
+            onToggle: toggleRowSelection,
+            onQuickBill: () => convertSingleOrder(ord),
+            onRemoveZeros: () async {
+              final ok = await confirmDeleteAction(
+                context,
+                title: 'Remove Zero-Stock Items?',
+                message:
+                    'Remove $zeroItems zero-stock item(s) from order #${ord.orderNumber}?',
+                confirmLabel: 'Remove Zeros',
+              );
+              if (!ok || !mounted) return;
+              await provider.removeZeroStockItemsFromOrder(ord.id);
+            },
+            onCancelOrder: () => confirmAndCancelOrders([ord]),
+            onDeleteOrder: () => confirmAndDeleteOrders([ord]),
+          );
+        }
+
+        final emptyState = Padding(
+          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.inbox_outlined,
+                  size: 38,
+                  color: TallyPalette.textMuted,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  activeSalesmanKey != null
+                      ? 'No $_ordersStatus orders for ${salesmanMap[activeSalesmanKey]?.label ?? 'selected salesman'}.'
+                      : 'No $_ordersStatus orders in this filter.',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: TallyPalette.textDark,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (activeSalesmanKey != null || _orderSearch.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          _orderSearchCtrl.clear();
+                          setState(() {
+                            _selectedOrderSalesmanKey = null;
+                            _orderSearch = '';
+                          });
                         },
-                  icon: const Icon(Icons.receipt_long_rounded, size: 16),
-                  label: Text(
-                    selectedOrders.isEmpty
-                        ? 'Convert to Bill (Select Orders)'
-                        : (selectedOrders.length == 1
-                              ? 'Convert Selected to Bill (1)'
-                              : (shortageSkuCount > 0
-                                    ? 'Allocate Shortages ($shortageSkuCount) & Convert (${selectedOrders.length})'
-                                    : 'Convert Selected to Bill (${selectedOrders.length})')),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('order_to_bill_cancel_selected_btn'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFB91C1C),
-                    backgroundColor: const Color(0xFFFEF2F2),
-                    disabledForegroundColor: const Color(0xFF94A3B8),
-                    side: BorderSide(
-                      color: selectedOrders.isEmpty
-                          ? const Color(0xFFCBD5E1)
-                          : const Color(0xFFDC2626),
+                        icon: const Icon(
+                          Icons.filter_alt_off_outlined,
+                          size: 16,
+                        ),
+                        label: const Text('Show All Orders'),
+                      ),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: TallyPalette.navyHeader,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      onPressed: () => setState(
+                        () => _salesMode = _SalesSubMode.manualBill,
+                      ),
+                      icon: const Icon(Icons.edit_note_rounded, size: 17),
+                      label: const Text('Create Manual Sales Bill Instead'),
                     ),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  onPressed: selectedOrders.isEmpty
-                      ? null
-                      : () => confirmAndCancelOrders(selectedOrders),
-                  icon: const Icon(Icons.cancel_outlined, size: 16),
-                  label: Text(
-                    selectedOrders.isEmpty
-                        ? 'Cancel Order'
-                        : 'Cancel (${selectedOrders.length})',
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('order_to_bill_delete_selected_btn'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF991B1B),
-                    backgroundColor: const Color(0xFFFFF1F2),
-                    disabledForegroundColor: const Color(0xFF94A3B8),
-                    side: BorderSide(
-                      color: selectedOrders.isEmpty
-                          ? const Color(0xFFCBD5E1)
-                          : const Color(0xFF991B1B),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  onPressed: selectedOrders.isEmpty
-                      ? null
-                      : () => confirmAndDeleteOrders(selectedOrders),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                  label: Text(
-                    selectedOrders.isEmpty
-                        ? 'Delete'
-                        : 'Delete (${selectedOrders.length})',
-                  ),
+                  ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 4),
-          if (orders.where((o) => o.status == 'Booked').isNotEmpty)
-            Builder(
-              builder: (_) {
-                final bookedInView = orders
-                    .where((o) => o.status == 'Booked')
-                    .toList();
-                final allSelected = bookedInView.every(
-                  (o) => _selectedOrderIds.contains(o.id),
-                );
-                final selectedCases = selectedOrders.fold<int>(
-                  0,
-                  (s, o) => s + o.totalCases,
-                );
-                final selectedUnits = selectedOrders.fold<int>(
-                  0,
-                  (s, o) => s + o.totalLooseUnits,
-                );
-                void toggleSelectAll(bool selectAll) {
-                  setState(() {
-                    if (selectAll) {
-                      _selectedOrderIds.addAll(bookedInView.map((o) => o.id));
-                    } else {
-                      _selectedOrderIds.removeAll(
-                        bookedInView.map((o) => o.id),
-                      );
-                    }
-                  });
-                }
+        );
 
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: allSelected
-                        ? TallyPalette.focusGoldSoft
-                        : const Color(0xFFEDF3FA),
-                    border: const Border(
-                      bottom: BorderSide(color: TallyPalette.borderSlate),
-                    ),
-                  ),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+        return Container(
+          decoration: BoxDecoration(
+            color: TallyPalette.paperBg,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: TallyPalette.navyHeader, width: 0.9),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: isCompactScroll
+              ? SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      InkWell(
-                        onTap: () => toggleSelectAll(!allSelected),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Checkbox(
-                              key: const ValueKey(
-                                'order_to_bill_select_all_checkbox',
-                              ),
-                              value: allSelected,
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              onChanged: (v) => toggleSelectAll(v == true),
-                            ),
-                            Text(
-                              'Select All (${selectedOrders.length}/${bookedInView.length})',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                                color: TallyPalette.navyHeader,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (selectedOrders.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(2),
-                            border: Border.all(
-                              color: TallyPalette.navyHeader,
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Text(
-                            '${selectedOrders.length} Selected • ${selectedCases}C ${selectedUnits}U',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: TallyPalette.navyHeader,
-                            ),
-                          ),
+                      headerBanner,
+                      filterToolbar,
+                      workflowActionBar,
+                      _buildOrderReportHeader(isWide, isTabular),
+                      if (orders.isEmpty)
+                        emptyState
+                      else
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: orders.length,
+                          itemBuilder: (_, i) => buildOrderRowAt(i),
                         ),
                     ],
                   ),
-                );
-              },
-            ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 980;
-                final isTabular = constraints.maxWidth >= 700;
-                return Column(
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    headerBanner,
+                    filterToolbar,
+                    workflowActionBar,
                     _buildOrderReportHeader(isWide, isTabular),
                     Expanded(
                       child: orders.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.inbox_outlined,
-                                    size: 36,
-                                    color: TallyPalette.textMuted,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  const Text(
-                                    'No Booked Orders in this filter.',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13,
-                                      color: TallyPalette.textDark,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: TallyPalette.navyHeader,
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                    onPressed: () => setState(
-                                      () =>
-                                          _salesMode = _SalesSubMode.manualBill,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.edit_note_rounded,
-                                      size: 17,
-                                    ),
-                                    label: const Text(
-                                      'Create Manual Sales Bill Instead',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
+                          ? emptyState
                           : ListView.builder(
                               itemCount: orders.length,
-                              itemBuilder: (ctx, i) {
-                                final ord = orders[i];
-                                final isChecked = _selectedOrderIds.contains(
-                                  ord.id,
-                                );
-                                var zeroItems = zeroItemsByOrderId[ord.id] ?? 0;
-                                var shortItems = shortItemsByOrderId[ord.id] ?? 0;
-                                if (ord.status != 'Booked' &&
-                                    !zeroItemsByOrderId.containsKey(ord.id)) {
-                                  for (final it in ord.items) {
-                                    final stk = stockMap[it.cartKey] ??
-                                        (() {
-                                          final target = OrderCatalogService
-                                              .resolveOrderItemTarget(
-                                                it,
-                                                firm: ord.firm,
-                                              );
-                                          return target.hasCatalogTarget &&
-                                                  target.product != null
-                                              ? OrderCatalogService.getLiveStock(
-                                                  target.product!.id,
-                                                  variantLabel:
-                                                      target.variant?.label ??
-                                                      it.variantLabel,
-                                                  includeOrderReservations:
-                                                      false,
-                                                )
-                                              : OrderCatalogService
-                                                    .getLegacyOrderStock(
-                                                      it.productId,
-                                                      variantLabel:
-                                                          it.variantLabel,
-                                                    );
-                                        })();
-                                    if (stk <= 0.0001) {
-                                      zeroItems++;
-                                    } else if (it.totalUnits > stk) {
-                                      shortItems++;
-                                    }
-                                  }
-                                }
-
-                                void toggleRowSelection() {
-                                  setState(() {
-                                    if (isChecked) {
-                                      _selectedOrderIds.remove(ord.id);
-                                    } else {
-                                      _selectedOrderIds.add(ord.id);
-                                    }
-                                  });
-                                }
-
-                                return _buildOrderReportRow(
-                                  provider: provider,
-                                  ord: ord,
-                                  index: i,
-                                  isChecked: isChecked,
-                                  zeroItems: zeroItems,
-                                  shortItems: shortItems,
-                                  isWide: isWide,
-                                  isTabular: isTabular,
-                                  onToggle: toggleRowSelection,
-                                  onRemoveZeros: () async {
-                                    final ok = await confirmDeleteAction(
-                                      context,
-                                      title: 'Remove Zero-Stock Items?',
-                                      message:
-                                          'Remove $zeroItems zero-stock item(s) from order #${ord.orderNumber}?',
-                                      confirmLabel: 'Remove Zeros',
-                                    );
-                                    if (!ok || !mounted) return;
-                                    await provider
-                                        .removeZeroStockItemsFromOrder(ord.id);
-                                  },
-                                  onCancelOrder: () =>
-                                      confirmAndCancelOrders([ord]),
-                                  onDeleteOrder: () =>
-                                      confirmAndDeleteOrders([ord]),
-                                );
-                              },
+                              itemBuilder: (_, i) => buildOrderRowAt(i),
                             ),
                     ),
                   ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+                ),
+        );
+      },
     );
   }
 
   Widget _buildOrderReportHeader(bool isWide, bool isTabular) {
     const headerStyle = TextStyle(
-      fontSize: 10,
+      fontSize: 10.5,
       fontWeight: FontWeight.w800,
       color: TallyPalette.navyHeader,
       letterSpacing: 0.3,
     );
     return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: const BoxDecoration(
         color: Color(0xFFF1F5F9),
         border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
@@ -2773,23 +3076,27 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           if (isWide)
             const Expanded(
               flex: 4,
-              child: Text('Route / Salesman', style: headerStyle),
+              child: Text('Route & Salesman', style: headerStyle),
             ),
           if (isTabular)
-            const SizedBox(width: 130, child: Text('Qty', style: headerStyle)),
+            const SizedBox(
+              width: 135,
+              child: Text('Qty & Stock', style: headerStyle),
+            ),
           if (isWide)
             const SizedBox(
-              width: 104,
+              width: 112,
               child: Text(
                 'Amount',
                 textAlign: TextAlign.right,
                 style: headerStyle,
               ),
             ),
+          if (isWide && isTabular) const SizedBox(width: 14),
           if (isTabular)
             const SizedBox(
-              width: 190,
-              child: Text('Status', style: headerStyle),
+              width: 245,
+              child: Text('Status & Actions', style: headerStyle),
             ),
         ],
       ),
@@ -2806,6 +3113,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     required bool isWide,
     required bool isTabular,
     required VoidCallback onToggle,
+    required VoidCallback onQuickBill,
     required VoidCallback onRemoveZeros,
     required VoidCallback onCancelOrder,
     required VoidCallback onDeleteOrder,
@@ -2814,7 +3122,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ? const Color(0xFFFEF3C7)
         : (ord.isCancelled
               ? const Color(0xFFFFF5F5)
-              : (index.isEven ? Colors.white : const Color(0xFFF7FAFD)));
+              : (index.isEven ? Colors.white : const Color(0xFFF8FBFF)));
     final qtyTags = <Widget>[
       _TallyTag(
         text:
@@ -2832,6 +3140,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final statusTags = <Widget>[
       if (ord.status == 'Booked') ...[
         const _TallyTag(text: 'Booked', tone: _TallyTagTone.info),
+        _TallyTag(
+          key: ValueKey('order_to_bill_quick_bill_${ord.id}'),
+          text: 'Make Bill',
+          tone: _TallyTagTone.success,
+          onTap: onQuickBill,
+        ),
         _TallyTag(
           key: ValueKey('order_to_bill_cancel_${ord.id}'),
           text: 'Cancel Order',
@@ -2859,13 +3173,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           decoration: BoxDecoration(
             border: Border(
               left: BorderSide(
-                color: isChecked ? TallyPalette.focusGold : Colors.transparent,
+                color: isChecked
+                    ? TallyPalette.focusGold
+                    : (ord.isCancelled
+                          ? const Color(0xFFDC2626)
+                          : (ord.status == 'Billed'
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFF2563EB))),
                 width: 3,
               ),
               bottom: const BorderSide(color: Color(0xFFE2E8F0), width: 0.7),
             ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -2883,7 +3203,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         ord.isCancelled
                             ? Icons.cancel_outlined
                             : Icons.check_circle_outline_rounded,
-                        size: 15,
+                        size: 16,
                         color: ord.isCancelled
                             ? const Color(0xFFB91C1C)
                             : const Color(0xFF15803D),
@@ -2919,10 +3239,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     if (!isTabular)
                       Padding(
-                        padding: const EdgeInsets.only(top: 3),
+                        padding: const EdgeInsets.only(top: 4),
                         child: Wrap(
                           spacing: 4,
-                          runSpacing: 3,
+                          runSpacing: 4,
                           children: [...qtyTags, ...statusTags],
                         ),
                       ),
@@ -2941,17 +3261,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
                           color: TallyPalette.textDark,
                         ),
                       ),
+                      const SizedBox(height: 1),
                       Text(
-                        'By ${provider.formatBillingDisplay(ord.salesmanName)} • ${DateFormat('dd MMM').format(ord.orderDate)}',
+                        'By ${provider.formatBillingDisplay(ord.salesmanName)} • ${DateFormat('dd MMM yyyy').format(ord.orderDate)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 10,
+                          fontSize: 10.5,
                           color: TallyPalette.textMuted,
                         ),
                       ),
@@ -2960,8 +3281,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 ),
               if (isTabular)
                 SizedBox(
-                  width: 130,
-                  child: Wrap(spacing: 3, runSpacing: 3, children: qtyTags),
+                  width: 135,
+                  child: Wrap(spacing: 4, runSpacing: 4, children: qtyTags),
                 ),
               if (isWide)
                 Builder(
@@ -3014,7 +3335,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     final displayAmt = cachedPreview.displayAmt;
                     final hasBackendScheme = cachedPreview.hasBackendScheme;
                     return SizedBox(
-                      width: 104,
+                      width: 112,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -3023,7 +3344,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             CurrencyFormatter.format(displayAmt),
                             textAlign: TextAlign.right,
                             style: TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: hasBackendScheme
                                   ? const Color(0xFF15803D)
@@ -3047,17 +3368,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     );
                   },
                 ),
+              if (isWide && isTabular) const SizedBox(width: 14),
               if (isTabular)
                 SizedBox(
-                  width: 190,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Wrap(
-                      spacing: 3,
-                      runSpacing: 3,
-                      children: statusTags,
-                    ),
-                  ),
+                  width: 245,
+                  child: Wrap(spacing: 4, runSpacing: 4, children: statusTags),
                 ),
             ],
           ),
@@ -4383,6 +4698,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                                                               : TallyPalette.textMuted),
                                                                   ),
                                                                 ),
+                                                                TallyTransferBadge.sales(sb),
                                                               ],
                                                             ),
                                                           ),
@@ -7076,6 +7392,61 @@ class _TallyModeButton extends StatelessWidget {
   }
 }
 
+(Color bg, Color border, Color fg) _tallyToneColors(
+  _TallyTagTone tone, {
+  Color? neutralBg,
+}) => switch (tone) {
+  _TallyTagTone.info => (
+    const Color(0xFFDBEAFE),
+    const Color(0xFF93C5FD),
+    const Color(0xFF1E3A8A),
+  ),
+  _TallyTagTone.success => (
+    const Color(0xFFDCFCE7),
+    const Color(0xFF86EFAC),
+    const Color(0xFF15803D),
+  ),
+  _TallyTagTone.warning => (
+    const Color(0xFFFEF3C7),
+    const Color(0xFFFCD34D),
+    const Color(0xFFB45309),
+  ),
+  _TallyTagTone.danger => (
+    const Color(0xFFFEE2E2),
+    const Color(0xFFFCA5A5),
+    const Color(0xFFB91C1C),
+  ),
+  _TallyTagTone.neutral => (
+    neutralBg ?? const Color(0xFFF1F5F9),
+    const Color(0xFFCBD5E1),
+    const Color(0xFF0F172A),
+  ),
+};
+
+class _OrderMetricBadge extends StatelessWidget {
+  final String label;
+  final _TallyTagTone tone;
+
+  const _OrderMetricBadge({required this.label, required this.tone});
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, border, fg) = _tallyToneColors(tone, neutralBg: Colors.white);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border.all(color: border, width: 0.8),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: fg),
+      ),
+    );
+  }
+}
+
 class _TallyFilterButton extends StatelessWidget {
   final String label;
   final bool isSelected;
@@ -7145,33 +7516,7 @@ class _TallyTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, border, fg) = switch (tone) {
-      _TallyTagTone.info => (
-        const Color(0xFFDBEAFE),
-        const Color(0xFF93C5FD),
-        const Color(0xFF1E3A8A),
-      ),
-      _TallyTagTone.success => (
-        const Color(0xFFDCFCE7),
-        const Color(0xFF86EFAC),
-        const Color(0xFF15803D),
-      ),
-      _TallyTagTone.warning => (
-        const Color(0xFFFEF3C7),
-        const Color(0xFFFCD34D),
-        const Color(0xFFB45309),
-      ),
-      _TallyTagTone.danger => (
-        const Color(0xFFFEE2E2),
-        const Color(0xFFFCA5A5),
-        const Color(0xFFB91C1C),
-      ),
-      _TallyTagTone.neutral => (
-        const Color(0xFFF1F5F9),
-        const Color(0xFFCBD5E1),
-        const Color(0xFF0F172A),
-      ),
-    };
+    final (bg, border, fg) = _tallyToneColors(tone);
     final content = Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(

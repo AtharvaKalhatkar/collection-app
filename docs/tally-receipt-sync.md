@@ -1,8 +1,11 @@
 # Receipt transfer to Tally
 
-Open **Billing ERP → Receipt Collection → Send Receipts to Tally**. The date,
-route and search filters determine which original receipts are offered. Use
-**All dates** to include older collections. Office and Super Admin logins have
+Open **Billing ERP → Receipt Collection → Recorded receipts**. Tick the receipts
+you want, then choose **Send selected to Tally**. Only those visible, selected
+receipts open in the review dialog, already selected. Date, route and search
+filters narrow the register; hidden receipts are never included. Use **All**
+or **View all dates** to include older collections. **Pending bills** opens
+the payment-entry workspace. Office and Super Admin logins have
 access; transferring is disabled while a restored backup is awaiting review.
 
 ## Sending
@@ -76,3 +79,30 @@ A real Tally installation is not available in this development environment.
 Before a production batch, use a copied Tally company and verify one cash, bank,
 partial, and cross-firm receipt against the Receipt Register and Bills Receivable.
 No live accounting vouchers were posted during development.
+
+## Duplicate and deleted-voucher results
+
+Both sales and receipt sends read the selected live Tally company before writing.
+An existing voucher displays **Duplicate entry — not sent**, with its number
+and company; the batch summary counts it as **duplicates skipped**, separately
+from sent and failed entries. If a previously confirmed voucher has been deleted
+from Tally, it can be created again after live verification. Receipts also require
+valid outstanding references. Failed reads or an unresolved prior transfer never
+count as proof of deletion. Nothing in this workflow deletes ERP or Tally data.
+
+## Transfer markers in the registers
+
+Sales rows and recorded receipts show a labelled green badge after confirmed
+acceptance, or “Already in Tally” after a duplicate lookup. Unsent entries are
+grey, failures red, and uncertain/changed or partly sent receipts amber. A
+mixed-firm receipt is green only when every required voucher is confirmed in
+each firm's selected Tally company. The full receipt is used even in a filtered
+firm view. Exporting XML alone never marks an entry as sent.
+
+Badges read the existing device-local transfer history and survive reopening
+the app; they do not claim live presence or sync status between devices. The
+tooltip shows the last recorded time and company. New confirmations retain a
+content fingerprint so subsequent ERP edits require review. Older historical
+confirmations without a fingerprint show the last recorded transfer. A fresh
+receipt review removes green when Tally reports the voucher missing or changed;
+the existing live checks and safe-resend rules still control all writes.

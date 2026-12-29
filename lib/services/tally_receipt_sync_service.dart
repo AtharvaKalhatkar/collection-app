@@ -10,6 +10,7 @@ import '../utils/marathi_search_helper.dart';
 import 'receipt_accounting_service.dart';
 import 'tally_integration_service.dart';
 import 'tally_ledger_mapping_service.dart';
+import 'tally_transfer_status_service.dart';
 
 /// A receipt can produce a bank receipt and paired journals, or independent
 /// cash receipts in two firms. Always build these from the original receipt,
@@ -56,6 +57,15 @@ class TallyReceiptDraft {
       jsonEncode([ledger, original]);
 
   String get bankTypeKey => 'bankType:$id';
+  String get chequeBankKey => 'chequeBank:${receipt.id}';
+
+  String chequeBankName(Map<String, String> choices) =>
+      (choices[chequeBankKey] ??
+              (receipt.paymentMode == PaymentMode.cheque
+                  ? receipt.bankName
+                  : null) ??
+              '')
+          .trim();
 
   bool hasBankAllocation(ReceiptLedgerEntry entry) =>
       (voucher.type == 'Receipt' || voucher.type == 'Contra') &&
@@ -120,6 +130,76 @@ class TallyReceiptSyncService {
             exportRequest: readOnly,
           )) {
     ledgers = TallyLedgerMappingService(transport: this.transport);
+  }
+
+  static List<String> chequeBankNames(List<TallyRemoteLedger> ledgers) => {
+    for (final ledger in ledgers)
+      if (ledger.bankName.trim().isNotEmpty)
+        ledger.bankName.trim()
+      else if ([
+        'bank accounts',
+        'bank od a/c',
+        'bank occ a/c',
+      ].contains(ledger.group.trim().toLowerCase()))
+        ledger.name.trim(),
+  }.where((name) => name.isNotEmpty).toList()..sort();
+
+  static String _bankNameKey(String name) {
+    final key = name
+        .toLowerCase()
+        .replaceAll(RegExp(r'\b(limited|ltd|pvt|private|bank)\b'), '')
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return const {
+          'sbi': 'stateofindia',
+          'pnb': 'punjabnational',
+          'bob': 'ofbaroda',
+          'boi': 'ofindia',
+          'bom': 'ofmaharashtra',
+          'ubi': 'unionofindia',
+          'union': 'unionofindia',
+        }[key] ??
+        key;
+  }
+
+  /// Return the actual Tally spelling only for an unambiguous name/alias match.
+  static String? matchChequeBankName(String name, Iterable<String> banks) {
+    final candidates = banks
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final exact = candidates
+        .where((s) => s.toLowerCase() == name.trim().toLowerCase())
+        .toList();
+    if (exact.length == 1) return exact.single;
+    final key = _bankNameKey(name);
+    if (key.isEmpty) return null;
+    final matches = candidates.where((s) => _bankNameKey(s) == key).toList();
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  static Map<String, String> resolveChequeBanks(
+    List<TallyReceiptDraft> drafts,
+    Map<String, String> choices,
+    List<TallyRemoteLedger> ledgers,
+  ) {
+    final resolved = {...choices};
+    final banks = chequeBankNames(ledgers);
+    for (final draft in drafts) {
+      if (!draft.voucher.entries.any(draft.hasBankAllocation) ||
+          draft.bankTransactionType(resolved) != 'Cheque/DD')
+        continue;
+      final raw = draft.chequeBankName(resolved);
+      final match = matchChequeBankName(raw, banks);
+      if (match != null) {
+        resolved[draft.chequeBankKey] = match;
+      } else if (raw.isNotEmpty &&
+          banks.where((b) => _bankNameKey(b) == _bankNameKey(raw)).length > 1) {
+        throw StateError(
+          'Cheque bank "$raw" matches multiple Tally banks. Select the exact issuing bank for receipt ${draft.receipt.id}.',
+        );
+      }
+    }
+    return resolved;
   }
 
   static List<TallyReceiptDraft> drafts(CollectionModel receipt) {
@@ -204,7 +284,9 @@ class TallyReceiptSyncService {
     await _write('accounts', firm, company, {
       ...await _read('accounts', firm, company),
       for (final e in choices.entries)
-        if (e.key.startsWith('account:') || e.key.startsWith('bankType:'))
+        if (e.key.startsWith('account:') ||
+            e.key.startsWith('bankType:') ||
+            e.key.startsWith('chequeBank:'))
           e.key: e.value,
     });
     await _write('bills', firm, company, {
@@ -355,7 +437,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
 
   /// Compare actual accounting content, not just the GUID or a narration marker.
   /// Sorting handles Tally reordering its nested XML on export.
-  static String signature(XmlElement voucher) {
+  static String signature(XmlElement voucher, {bool includeChequeBank = true}) {
     final entries = [
       for (final e in _entries(voucher))
         jsonEncode([
@@ -375,6 +457,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
                 _field(bank, 'TRANSACTIONTYPE'),
                 _field(bank, 'INSTRUMENTNUMBER'),
                 _field(bank, 'INSTRUMENTDATE'),
+                if (includeChequeBank &&
+                    _field(bank, 'TRANSACTIONTYPE') == 'Cheque/DD')
+                  _field(bank, 'BANKNAME'),
                 _money(_field(bank, 'AMOUNT')),
               ]),
           ]..sort()),
@@ -393,6 +478,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         )
         .toString();
   }
+
+  // Earlier app versions did not include the issuing bank in their transfer
+  // signature. Accept that exact legacy signature to review a metadata update.
+  static bool _matchesHistory(Map previous, XmlElement remote) =>
+      previous['signature'] == signature(remote) ||
+      previous['signature'] == signature(remote, includeChequeBank: false);
 
   static String xmlFor(
     TallyReceiptDraft draft,
@@ -445,9 +536,17 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         );
       }
       if (draft.hasBankAllocation(entry)) {
+        final bankType = draft.bankTransactionType(choices);
+        final chequeBank = draft.chequeBankName(choices);
+        if (bankType == 'Cheque/DD' && chequeBank.isEmpty) {
+          throw StateError(
+            'Choose the cheque issuing bank for receipt ${r.id} under Ledgers & bill allocations. This is the bank printed on the cheque.',
+          );
+        }
         b.write(
           '<BANKALLOCATIONS.LIST><DATE>$date</DATE><INSTRUMENTDATE>${r.paymentMode == PaymentMode.cheque && r.chequeDate != null ? TallyIntegrationService.formatTallyDate(r.chequeDate!) : date}</INSTRUMENTDATE>'
-          '<TRANSACTIONTYPE>${_escape(draft.bankTransactionType(choices))}</TRANSACTIONTYPE>'
+          '<TRANSACTIONTYPE>${_escape(bankType)}</TRANSACTIONTYPE>'
+          '${bankType == 'Cheque/DD' ? '<BANKNAME>${_escape(chequeBank)}</BANKNAME>' : ''}'
           '<INSTRUMENTNUMBER>${_escape(r.paymentMode == PaymentMode.cheque ? r.chequeNumber ?? '' : r.referenceNumber ?? '')}</INSTRUMENTNUMBER>'
           '<BANKPARTYNAME>${_escape(partyName ?? ledger)}</BANKPARTYNAME><AMOUNT>-${entry.amount.toStringAsFixed(2)}</AMOUNT></BANKALLOCATIONS.LIST>',
         );
@@ -477,6 +576,15 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           'Choose an existing Tally ledger for ${entry.ledger}.',
         );
       }
+    }
+    if (draft.voucher.entries.any(draft.hasBankAllocation) &&
+        draft.bankTransactionType(choices) == 'Cheque/DD' &&
+        draft.chequeBankName(choices).isEmpty) {
+      return TallyReceiptOutcome(
+        draft.id,
+        'bank_missing',
+        'Choose the cheque issuing bank under Ledgers & bill allocations. Use the bank name printed on the cheque.',
+      );
     }
     final desired = XmlDocument.parse(
       xmlFor(draft, company, choices, billChoices),
@@ -510,7 +618,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         return TallyReceiptOutcome(
           draft.id,
           'review',
-          'This voucher number already exists without the ERP link. Check it in Tally; no duplicate will be created.',
+          'Duplicate voucher number — not sent. ${draft.voucher.number} already exists in $company but is not linked to this ERP receipt. Check that voucher in Tally; no second entry was created.',
         );
       }
       final actual = signature(remote);
@@ -519,13 +627,13 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         return TallyReceiptOutcome(
           draft.id,
           'existing',
-          'Already in Tally. Accounting entries match.',
+          'Duplicate entry — not sent. ${draft.voucher.type} voucher ${draft.voucher.number} already exists in $company. The ledger, amount and bill allocations match; no second entry was created.',
         );
       }
       // Only a date/narration correction is safe here. Structural changes may
       // remove a whole journal, which cannot be fixed by altering one voucher.
       if (previous is Map &&
-          previous['signature'] == actual &&
+          _matchesHistory(previous, remote) &&
           _sameAccounting(remote, desired) &&
           _field(remote, 'MASTERID').isNotEmpty) {
         return TallyReceiptOutcome(
@@ -618,8 +726,34 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       'receiptId': draft.receipt.id,
       'number': draft.voucher.number,
       'at': DateTime.now().toIso8601String(),
+      'sourceFingerprint': TallyTransferStatusService.receiptFingerprint(
+        draft.receipt,
+      ),
     };
     await _write('history', draft.voucher.firm, company, history);
+    TallyTransferStatusService.invalidate();
+  }
+
+  // Keep the safety journal intact while displaying the latest verification.
+  // A missing/deleted remote voucher must not retain a green badge after review.
+  Future<void> _recordCheck(
+    TallyReceiptDraft draft,
+    String company,
+    TallyReceiptOutcome outcome,
+  ) async {
+    if (outcome.accepted) return; // _check already records confirmed matches.
+    final history = await _read('history', draft.voucher.firm, company);
+    final prior = history[draft.id];
+    history[draft.id] = {
+      if (prior is Map) ...Map<String, dynamic>.from(prior),
+      'displayStatus': outcome.status,
+      'displayDetail': outcome.detail,
+      'displayAt': DateTime.now().toIso8601String(),
+      'receiptId': draft.receipt.id,
+      'number': draft.voucher.number,
+    };
+    await _write('history', draft.voucher.firm, company, history);
+    TallyTransferStatusService.invalidate();
   }
 
   Future<List<TallyReceiptOutcome>> review({
@@ -634,7 +768,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     if (!(await ledgers.companies()).contains(company)) {
       throw StateError('Open "$company" in Tally.');
     }
-    final names = (await ledgers.ledgers(company)).map((e) => e.name).toSet();
+    final remoteLedgers = await ledgers.ledgers(company);
+    final names = remoteLedgers.map((e) => e.name).toSet();
+    choices = resolveChequeBanks(drafts, choices, remoteLedgers);
     final cache = <String, List<TallyOutstandingBill>>{};
     final result = <TallyReceiptOutcome>[];
     for (final draft in drafts) {
@@ -655,6 +791,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           'Could not verify ${draft.voucher.number}: $e. No entry was sent. Reload from Tally and retry verification.',
         );
       }
+      await _recordCheck(draft, company, outcome);
       result.add(outcome);
       onResult?.call(outcome);
     }
@@ -696,7 +833,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       if (!(await ledgers.companies()).contains(company)) {
         throw StateError('Open "$company" in Tally.');
       }
-      final names = (await ledgers.ledgers(company)).map((e) => e.name).toSet();
+      final remoteLedgers = await ledgers.ledgers(company);
+      final names = remoteLedgers.map((e) => e.name).toSet();
+      choices = resolveChequeBanks(drafts, choices, remoteLedgers);
       await saveMappings(firm, company, choices, billChoices);
       final results = <TallyReceiptOutcome>[];
       final blockedReceipts = <String>{};
@@ -721,6 +860,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         final TallyReceiptOutcome check;
         try {
           check = await _check(draft, company, choices, billChoices, names);
+          await _recordCheck(draft, company, check);
         } catch (e) {
           emit(
             TallyReceiptOutcome(
@@ -746,7 +886,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           final history = (await _read('history', firm, company))[draft.id];
           if (current.length != 1 ||
               history is! Map ||
-              history['signature'] != signature(current.single)) {
+              !_matchesHistory(history, current.single)) {
             emit(
               TallyReceiptOutcome(
                 draft.id,
