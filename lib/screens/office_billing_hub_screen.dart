@@ -525,6 +525,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.f1, includeRepeats: false): _showTallyShortcutHelp,
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+          if (_tabController.index == 0 && _salesMode != _SalesSubMode.menu) {
+            setState(() => _salesMode = _SalesSubMode.menu);
+          } else if (_tabController.index != 0) {
+            _tabController.animateTo(0);
+            setState(() => _salesMode = _SalesSubMode.menu);
+          } else {
+            Navigator.of(context).maybePop();
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.f8): _openManualSalesKeyboard,
         const SingleActivator(LogicalKeyboardKey.f9): _openPurchaseKeyboard,
         const SingleActivator(LogicalKeyboardKey.f4): () {
@@ -1052,7 +1063,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         firmNotifier: _activeFirmNotifier,
                       ),
                     ),
-                  ],
+                  ].indexed.map((entry) => TickerMode(
+                    enabled: entry.$1 == _tabController.index,
+                    child: ExcludeFocus(
+                      excluding: entry.$1 != _tabController.index,
+                      child: entry.$2,
+                    ),
+                  )).toList(),
                 ),
               ),
             ],
@@ -1119,7 +1136,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           ),
           _TallyTopMenuItem(
             keyCode: 'F1',
-            label: 'Help',
+            label: 'Help · Ctrl+K Actions',
             textStyle: menuStyle,
             onTap: _showTallyShortcutHelp,
           ),
@@ -1167,11 +1184,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   ],
                 ),
               ),
-              Container(
+              Flexible(child: SingleChildScrollView(child: Container(
                 color: TallyPalette.paperBg,
                 padding: const EdgeInsets.all(12),
                 child: const Column(
                   children: [
+                    _TallyShortcutRow('Ctrl+K', 'Find an action / field on this screen'),
+                    _TallyShortcutRow('Ctrl+F', 'Search / choose a search field'),
+                    _TallyShortcutRow('Ctrl+S', 'Save / Accept current entry'),
+                    _TallyShortcutRow('Ctrl+P / P', 'Print / Preview (P outside typing)'),
+                    _TallyShortcutRow('Ctrl+N', 'New / Add entry'),
+                    _TallyShortcutRow('Ctrl+E', 'Export / choose export format'),
+                    _TallyShortcutRow('Tab / Shift+Tab', 'Next / previous control'),
+                    _TallyShortcutRow('Enter / Space', 'Activate focused control'),
                     _TallyShortcutRow(
                       'F8',
                       'Sales Billing / Manual Sales Bill',
@@ -1194,7 +1219,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     _TallyShortcutRow('Esc', 'Close dialog / Go back'),
                   ],
                 ),
-              ),
+              ))),
             ],
           ),
         ),
@@ -1582,6 +1607,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 ),
                 _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
                 _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
+                  onClose: () => setState(() => _salesMode = _SalesSubMode.menu),
                   firmNotifier: _activeFirmNotifier,
                   focusTriggerNotifier: _salesFocusNotifier,
                   isExpandedBilling: _focusBillingMode,
@@ -3860,6 +3886,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             bills.isNotEmpty) {
           toggleSelectAll(!allSelected);
           return KeyEventResult.handled;
+        }
+        // Letter actions are unmodified keys. Let the shared Ctrl shortcuts
+        // handle search/export and preserve copy/cut/select-all semantics.
+        if (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed ||
+            HardwareKeyboard.instance.isAltPressed) {
+          final printShortcut = k == LogicalKeyboardKey.keyP &&
+              !HardwareKeyboard.instance.isAltPressed &&
+              (HardwareKeyboard.instance.isControlPressed ||
+                  HardwareKeyboard.instance.isMetaPressed);
+          if (!printShortcut) return KeyEventResult.ignored;
         }
         if (bills.isEmpty) {
           if (k == LogicalKeyboardKey.keyA) {

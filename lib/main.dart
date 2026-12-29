@@ -6,6 +6,7 @@ import 'services/erp_display_scale_service.dart';
 import 'services/location_tracking_service.dart';
 import 'services/supabase_service.dart';
 import 'widgets/auto_dismiss_scaffold_messenger.dart';
+import 'widgets/desktop_keyboard_workspace.dart';
 import 'providers/collection_provider.dart';
 import 'providers/auth_provider.dart';
 import 'screens/main_navigation_shell.dart';
@@ -117,7 +118,9 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
             child: ValueListenableBuilder<double>(
               valueListenable: ErpDisplayScaleService().scaleNotifier,
               builder: (context, uiScale, _) {
-                final screen = child ?? const SizedBox.shrink();
+                final screen = DesktopKeyboardWorkspace(
+                  child: child ?? const SizedBox.shrink(),
+                );
                 if ((uiScale - 1.0).abs() <= 0.005) {
                   return MediaQuery(
                     data: windowMediaQuery.copyWith(textScaler: clampedScaler),

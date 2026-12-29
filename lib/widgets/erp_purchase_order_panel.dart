@@ -1426,6 +1426,10 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
     final openPoByKey = _openPoUnitsByKey();
     return CallbackShortcuts(
       bindings: {
+        if (_mode != _PoMode.register)
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+            if (!_saving) _changeMode(_PoMode.register);
+          },
         const SingleActivator(LogicalKeyboardKey.f2): () =>
             _dateFocus.requestFocus(),
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {

@@ -23,6 +23,7 @@ import 'erp_accounting_panel.dart';
 import 'tally_receipt_sync_dialog.dart';
 import 'erp_receipt_register.dart';
 import 'tally_transfer_badge.dart';
+import 'desktop_keyboard_workspace.dart';
 
 /// Dedicated ERP F6 Receipt Collection workspace in Billing ERP:
 /// Select any Pending / Partial bill on the left -> record single or mixed split
@@ -1424,6 +1425,23 @@ class _TallyReceiptVoucherDialogState
   PaymentMode _mode = PaymentMode.cash;
   String? _errorText;
   bool _handledAmtEnter = false;
+  bool _submitting = false;
+  bool _closing = false;
+  late String _initialDraft;
+
+  String get _draftSignature => '${_selectedBill.id}|${_dateCtrl.text}|'
+      '${_amtCtrl.text}|${_discountCtrl.text}|${_mode.name}|$_excessAsAdvance';
+
+  Future<void> _requestClose() async {
+    if (_submitting || _closing) return;
+    _closing = true;
+    try {
+      if (_draftSignature != _initialDraft && !await confirmKeyboardDiscard(context)) return;
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      _closing = false;
+    }
+  }
 
   @override
   void initState() {
@@ -1436,6 +1454,7 @@ class _TallyReceiptVoucherDialogState
           '#${_selectedBill.billNumber} • ${widget.provider.formatBillingDisplay(_selectedBill.shopName)}';
     }
     _amtCtrl.text = _formatEditableAmount(_selectedBill.balanceDue);
+    _initialDraft = _draftSignature;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _billSearchFocus.requestFocus();
     });
@@ -1512,6 +1531,16 @@ class _TallyReceiptVoucherDialogState
   }
 
   Future<void> _submitAccept() async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      await _submitAcceptOnce();
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _submitAcceptOnce() async {
     var amt = double.tryParse(_amtCtrl.text.trim()) ?? 0.0;
     final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
     final adj = computePaymentAdjustments(
@@ -1592,7 +1621,12 @@ class _TallyReceiptVoucherDialogState
       PaymentMode.cheque,
     ];
 
-    return Dialog(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _requestClose,
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true, includeRepeats: false): _submitAccept,
+      },
+      child: Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
@@ -1635,7 +1669,7 @@ class _TallyReceiptVoucherDialogState
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 18),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _requestClose,
                   ),
                 ],
               ),
@@ -1831,7 +1865,7 @@ class _TallyReceiptVoucherDialogState
                 alignment: WrapAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _requestClose,
                     child: const Text('Cancel (Esc)'),
                   ),
                   FilledButton.icon(
@@ -1848,6 +1882,7 @@ class _TallyReceiptVoucherDialogState
             ],
           ),
         ),
+      ),
       ),
     );
   }

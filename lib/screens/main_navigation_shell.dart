@@ -324,7 +324,13 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
         SystemNavigator.pop();
       },
-      child: Scaffold(
+      child: CallbackShortcuts(
+        bindings: {
+          if (_currentIndex != 0)
+            const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+                () => _navigateToTab(0),
+        },
+        child: Scaffold(
         body: useNavRail
             ? Row(
                 children: [
@@ -372,6 +378,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                   ),
                 ),
               ),
+        ),
       ),
     );
   }

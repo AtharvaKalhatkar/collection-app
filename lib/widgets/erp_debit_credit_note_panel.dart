@@ -817,7 +817,10 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
         borderRadius: BorderRadius.circular(2),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Row(
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           SegmentedButton<_NoteMode>(
             style: ButtonStyle(
@@ -857,7 +860,6 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
             !_isDebit,
             () => _setVoucherType(false),
           ),
-          const Spacer(),
           Text(
             'Type of Ref: With Ref links the Original Invoice • Without Ref stands alone',
             style: TextStyle(
@@ -2088,6 +2090,10 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     context.watch<CollectionProvider>();
     return CallbackShortcuts(
       bindings: {
+        if (_mode != _NoteMode.register)
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+            if (!_saving) setState(() => _mode = _NoteMode.register);
+          },
         const SingleActivator(LogicalKeyboardKey.f2): () =>
             _dateFocus.requestFocus(),
         const SingleActivator(LogicalKeyboardKey.f4): () {

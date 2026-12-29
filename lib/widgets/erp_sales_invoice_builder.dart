@@ -22,6 +22,7 @@ import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'tally_creation_chrome.dart';
 import 'tally_voucher_widgets.dart';
+import 'desktop_keyboard_workspace.dart';
 
 /// Shared professional Sales Invoice builder used both in full-screen Manual Sales
 /// tab and in Order-to-Bill modal conversion.
@@ -76,6 +77,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   String? _selectedRouteId;
   ShopModel? _selectedShop;
   bool _saving = false;
+  bool _closing = false;
   bool _acceptDialogOpen = false;
   bool _autoPrintPdf = false;
   bool _billNoManuallyEdited = false;
@@ -1455,7 +1457,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         }
         if (widget.sourceOrder == null &&
             widget.existingBill == null &&
-            widget.onClose == null) {
+            widget.onBillSaved == null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.success,
@@ -1478,6 +1480,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _requestClose() async {
+    if (_saving || _closing || widget.onClose == null) return;
+    _closing = true;
+    try {
+      final hasDraft = _rows.isNotEmpty || _notesCtrl.text.trim().isNotEmpty ||
+          _billNoManuallyEdited;
+      if (hasDraft && !await confirmKeyboardDiscard(context)) return;
+      if (mounted) widget.onClose?.call();
+    } finally {
+      _closing = false;
     }
   }
 
@@ -1514,6 +1529,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
     return CallbackShortcuts(
       bindings: {
+        if (widget.onClose != null)
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _requestClose,
         const SingleActivator(LogicalKeyboardKey.keyS, alt: true):
             _openAltSStockListDialog,
         if (widget.sourceOrder == null)
@@ -1854,7 +1871,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               size: 18,
                               color: Colors.white,
                             ),
-                            onPressed: widget.onClose,
+                            onPressed: _saving ? null : _requestClose,
                             constraints: const BoxConstraints(
                               minWidth: 32,
                               minHeight: 32,

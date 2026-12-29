@@ -949,6 +949,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
     return CallbackShortcuts(
       bindings: {
+        if (_mode != _PurchaseMode.register)
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+            if (!_saving && !_isParsingExcel && !_isPostingExcel) {
+              // Returning to the register retains the draft in this State.
+              setState(() => _mode = _PurchaseMode.register);
+            }
+          },
         const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () {
           setState(() => _mode = _PurchaseMode.manual);
           _onFocusTriggered();

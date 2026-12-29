@@ -775,6 +775,9 @@ class _ErpInterFirmJournalDialogState extends State<ErpInterFirmJournalDialog> {
         },
         const SingleActivator(LogicalKeyboardKey.f2): _pickDate,
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true, includeRepeats: false): () {
+          if (!_saving && _tab != 2) _save();
+        },
       },
       child: Focus(
         autofocus: true,

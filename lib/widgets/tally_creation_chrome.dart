@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'desktop_keyboard_workspace.dart';
 
 import '../utils/marathi_search_helper.dart';
 
@@ -131,6 +132,18 @@ class TallyPrimeCreationShell extends StatefulWidget {
 }
 
 class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
+  bool _confirmingQuit = false;
+  Future<void> _requestQuit() async {
+    if (widget.isSaving || _confirmingQuit) return;
+    _confirmingQuit = true;
+    try {
+      if (await confirmKeyboardDiscard(context) && mounted && !widget.isSaving) {
+        widget.onQuit();
+      }
+    } finally {
+      _confirmingQuit = false;
+    }
+  }
   Widget _buildTopMenuBar(bool isWide) {
     final topMenus = isWide
         ? const ['K: Company', 'Y: Data', 'Z: Exchange']
@@ -293,7 +306,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
             ),
           ),
           InkWell(
-            onTap: widget.isSaving ? null : widget.onQuit,
+            onTap: widget.isSaving ? null : _requestQuit,
             child: const Padding(
               padding: EdgeInsets.all(2),
               child: Icon(Icons.close_rounded, size: 17, color: TallyPalette.textDark),
@@ -323,7 +336,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               InkWell(
-                onTap: widget.isSaving ? null : widget.onQuit,
+                onTap: widget.isSaving ? null : _requestQuit,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
@@ -449,12 +462,8 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (!widget.isSaving) widget.onQuit();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyQ, alt: true): () {
-          if (!widget.isSaving) widget.onQuit();
-        },
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _requestQuit,
+        const SingleActivator(LogicalKeyboardKey.keyQ, alt: true, includeRepeats: false): _requestQuit,
         if (widget.onDelete != null)
           const SingleActivator(LogicalKeyboardKey.keyD, alt: true): () {
             if (!widget.isSaving) widget.onDelete!();
