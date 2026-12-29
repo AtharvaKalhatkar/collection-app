@@ -59,13 +59,21 @@ class TallyReceiptDraft {
   String get bankTypeKey => 'bankType:$id';
   String get chequeBankKey => 'chequeBank:${receipt.id}';
 
-  String chequeBankName(Map<String, String> choices) =>
-      (choices[chequeBankKey] ??
-              (receipt.paymentMode == PaymentMode.cheque
-                  ? receipt.bankName
-                  : null) ??
-              '')
-          .trim();
+  String chequeBankName(Map<String, String> choices) {
+    final fromRemarks = RegExp(
+      r'cheque issuing bank\s*:\s*(.+?)(?:\s*\|\s*|$)',
+      caseSensitive: false,
+    ).firstMatch(receipt.remarks ?? '')?.group(1)?.trim();
+    return (choices[chequeBankKey] ??
+            fromRemarks ??
+            // Backward compatibility for old receipts where bankName held
+            // the cheque issuer instead of the receiving bank.
+            (receipt.paymentMode == PaymentMode.cheque
+                ? receipt.bankName
+                : null) ??
+            '')
+        .trim();
+  }
 
   bool hasBankAllocation(ReceiptLedgerEntry entry) =>
       (voucher.type == 'Receipt' || voucher.type == 'Contra') &&

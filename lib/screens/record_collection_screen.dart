@@ -19,6 +19,7 @@ import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/cash_counter_card.dart';
 import '../utils/firm_details.dart';
+import '../utils/payment_bank_options.dart';
 import '../services/cheque_ocr_service.dart';
 
 class RecordCollectionScreen extends StatefulWidget {
@@ -54,6 +55,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
   final _billAmountController = TextEditingController();
   final _collectedAmountController = TextEditingController();
   PaymentMode _selectedMode = PaymentMode.cash;
+  String? _selectedReceivingBank;
 
   // Custom Bill Date & Collection Date (Default to Today)
   DateTime _billDate = DateTime.now();
@@ -72,6 +74,19 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
   late final Map<int, TextEditingController> _cashCountCtrls;
   late final Map<int, TextEditingController> _cashReturnCtrls;
   bool _updatingCashFromCounter = false;
+
+  List<String> _receivingBanks() =>
+      paymentBanksForFirm(_selectedBusiness, _selectedMode);
+
+  void _syncReceivingBank() {
+    final banks = _receivingBanks();
+    if (banks.isEmpty) {
+      _selectedReceivingBank = null;
+    } else if (_selectedReceivingBank == null ||
+        !banks.contains(_selectedReceivingBank)) {
+      _selectedReceivingBank = banks.first;
+    }
+  }
 
   void _clearCashCounterCounts() {
     for (final controller in _cashCountCtrls.values) {
@@ -120,6 +135,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
     if (widget.initialBusiness != null) {
       _selectedBusiness = widget.initialBusiness!;
     }
+    _syncReceivingBank();
     if (widget.initialBillNumber != null) {
       _billNoController.text = widget.initialBillNumber!;
     }
@@ -531,9 +547,9 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
         requireNonEmpty: true,
       );
       if (err != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(err)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(err)));
         return;
       }
     }
@@ -570,15 +586,28 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
         chequeNumber: _selectedMode == PaymentMode.cheque
             ? _chequeNoController.text.trim()
             : null,
-        bankName: _selectedMode == PaymentMode.cheque
-            ? _bankNameController.text.trim()
-            : null,
+        bankName: _selectedMode == PaymentMode.cash
+            ? null
+            : _selectedReceivingBank,
         referenceNumber:
             (_selectedMode == PaymentMode.upi ||
                 _selectedMode == PaymentMode.netBanking)
             ? _refNoController.text.trim()
             : null,
-        remarks: collectionRemarks.isEmpty ? null : collectionRemarks,
+        remarks:
+            [
+              if (collectionRemarks.isNotEmpty) collectionRemarks,
+              if (_selectedMode == PaymentMode.cheque &&
+                  _bankNameController.text.trim().isNotEmpty)
+                'Cheque issuing bank: ${_bankNameController.text.trim()}',
+            ].join(' | ').trim().isEmpty
+            ? null
+            : [
+                if (collectionRemarks.isNotEmpty) collectionRemarks,
+                if (_selectedMode == PaymentMode.cheque &&
+                    _bankNameController.text.trim().isNotEmpty)
+                  'Cheque issuing bank: ${_bankNameController.text.trim()}',
+              ].join(' | '),
         cashDenominations: _selectedMode == PaymentMode.cash
             ? Map.unmodifiable(cashCounts)
             : null,
@@ -736,9 +765,10 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                           Expanded(
                             child: InkWell(
                               onTap: () {
-                                setState(
-                                  () => _selectedBusiness = 'Purva Enterprises',
-                                );
+                                setState(() {
+                                  _selectedBusiness = 'Purva Enterprises';
+                                  _syncReceivingBank();
+                                });
                               },
                               borderRadius: BorderRadius.circular(10),
                               child: AnimatedContainer(
@@ -844,9 +874,10 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                           Expanded(
                             child: InkWell(
                               onTap: () {
-                                setState(
-                                  () => _selectedBusiness = 'Manas Sales',
-                                );
+                                setState(() {
+                                  _selectedBusiness = 'Manas Sales';
+                                  _syncReceivingBank();
+                                });
                               },
                               borderRadius: BorderRadius.circular(10),
                               child: AnimatedContainer(
@@ -1887,6 +1918,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                     _clearCashCounterCounts();
                                   }
                                   _selectedMode = mode;
+                                  _syncReceivingBank();
                                 });
                               }
                             },
@@ -1908,8 +1940,39 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                           controllers: _cashCountCtrls,
                           returnedControllers: _cashReturnCtrls,
                           cashAmount: _collectedAmount,
-                          targetBillAmount: _billAmount > 0 ? _billAmount : null,
+                          targetBillAmount: _billAmount > 0
+                              ? _billAmount
+                              : null,
                           onChanged: _updateAmountFromCashCounts,
+                        ),
+                      ],
+
+                      // Receiving bank is used for the debit ledger in Tally.
+                      // Keep it separate from the issuing bank printed on a
+                      // cheque; the latter is stored in remarks below.
+                      if (_selectedMode != PaymentMode.cash) ...[
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<String>(
+                          value: _selectedReceivingBank,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Receiving bank',
+                            prefixIcon: Icon(Icons.account_balance_outlined),
+                            border: OutlineInputBorder(),
+                          ),
+                          items: _receivingBanks()
+                              .map(
+                                (bank) => DropdownMenuItem(
+                                  value: bank,
+                                  child: Text(bank),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (bank) =>
+                              setState(() => _selectedReceivingBank = bank),
+                          validator: (value) => value == null || value.isEmpty
+                              ? 'Select the receiving bank'
+                              : null,
                         ),
                       ],
 
