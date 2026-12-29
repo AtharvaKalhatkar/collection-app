@@ -14,7 +14,14 @@ class TallyStockMaster {
   final String name, unit, alternateUnit;
   const TallyStockMaster(this.name, this.unit, this.alternateUnit);
   bool acceptsUnit(String value) =>
-      value == unit || (alternateUnit.isNotEmpty && value == alternateUnit);
+      _unitKey(value) == _unitKey(unit) ||
+      (alternateUnit.isNotEmpty && _unitKey(value) == _unitKey(alternateUnit));
+
+  // Tally commonly returns UOMs in upper case (for example PCS), while the
+  // ERP catalogue may store the same unit as Pcs. UOM matching is semantic,
+  // so casing and surrounding whitespace must not make an existing master
+  // appear missing or incompatible.
+  static String _unitKey(String value) => value.trim().toUpperCase();
 }
 
 class TallyMasterSnapshot {

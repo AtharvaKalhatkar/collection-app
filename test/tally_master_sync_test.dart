@@ -303,6 +303,12 @@ void main() {
     expect(fake.writes, isEmpty);
   });
 
+  test('existing item matches Tally PCS and ERP Pcs units case-insensitively', () {
+    const item = TallyStockMaster('B WASH SANDAL 125ML Rs.50 CL96', 'PCS', '');
+    expect(item.acceptsUnit('Pcs'), isTrue);
+    expect(item.acceptsUnit(' pcs '), isTrue);
+  });
+
   test(
     'existing item mapping persists only within firm and Tally company',
     () async {
