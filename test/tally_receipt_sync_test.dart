@@ -304,7 +304,7 @@ void main() {
   );
 
   test(
-    'receipt 5353 with Tally GUID and legacy narration recovers then sends only journals',
+    'receipt 5353 with Tally GUID and legacy narration recovers then sends only destination journal',
     () async {
       final fake = FakeReceiptTally()
         ..tallyIdentifiers = true
@@ -326,12 +326,9 @@ void main() {
         company: company,
         choices: choices(source),
       );
-      expect(reviewed.map((r) => r.status), ['existing', 'ready']);
+      expect(reviewed.map((r) => r.status), ['existing']);
       expect(reviewed.first.detail, contains('5353'));
-      expect((await send(fake, source)).map((r) => r.status), [
-        'existing',
-        'sent',
-      ]);
+      expect((await send(fake, source)).map((r) => r.status), ['existing']);
       final target = all.where((d) => d.voucher.firm == manas).toList();
       expect(
         (await send(
@@ -342,8 +339,8 @@ void main() {
         )).single.status,
         'sent',
       );
-      expect(fake.writes.length, 3);
-      expect(fake.remote[company]!.length, 2);
+      expect(fake.writes.length, 2);
+      expect(fake.remote[company]!.length, 1);
       expect(fake.remote['Manas Books']!.length, 1);
       expect(
         fake.reads.any(
@@ -351,6 +348,197 @@ void main() {
         ),
         isTrue,
       );
+    },
+  );
+
+  List<TallyReceiptDraft> legacyCrossDrafts() {
+    final c = crossDrafts().first.receipt;
+    return ReceiptAccountingService.vouchers(
+      c,
+      legacyInterFirmLayout: true,
+    ).map((v) => TallyReceiptDraft(c, v)).toList();
+  }
+
+  Future<void> seedLegacy(FakeReceiptTally fake, {bool journal = false}) async {
+    final old = legacyCrossDrafts()
+        .where((d) => d.voucher.firm == purva)
+        .toList();
+    for (final d in journal ? old : [old.first]) {
+      await fake.call(
+        TallyReceiptSyncService.xmlFor(d, company, choices(old), {}),
+        false,
+      );
+    }
+  }
+
+  test(
+    '320 receipt credits customer 160 and Manas 160 without customer advance',
+    () {
+      final all = crossDrafts();
+      expect(all.length, 2);
+      final v = all.first.voucher;
+      expect(v.entries.map((e) => e.amount), [320, 160, 160]);
+      expect(v.entries.map((e) => e.isDebit), [true, false, false]);
+      expect(
+        v.entries.last.ledger,
+        ReceiptAccountingService.interFirmLedger(manas),
+      );
+      expect(v.entries[1].references.single.type, 'Agst Ref');
+      expect(v.entries.last.references.single.type, 'New Ref');
+      expect(
+        v.entries
+            .expand((e) => e.references)
+            .any((r) => r.type == 'On Account'),
+        isFalse,
+      );
+      expect(all.every((d) => d.voucher.isBalanced), isTrue);
+      expect(all.last.voucher.firm, manas);
+      expect(
+        all.last.voucher.entries.first.ledger,
+        ReceiptAccountingService.interFirmLedger(purva),
+      );
+      expect(all.last.voucher.entries.last.references.single.name, 'M1');
+    },
+  );
+
+  test(
+    'legacy 5353 is explicitly altered once, preserving number and bill allocations',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..legacyNarration = true
+        ..renameOnAccount = true;
+      await seedLegacy(fake);
+      final source = crossDrafts()
+          .where((d) => d.voucher.firm == purva)
+          .toList();
+      expect((await send(fake, source)).single.status, 'changed');
+      expect(fake.writes.length, 1);
+      final result = await send(fake, source, update: {source.single.id});
+      expect(result.single.status, 'updated');
+      expect(fake.remote[company]!.length, 1);
+      final v = fake.remote[company]!.values.single;
+      expect(field(v, 'VOUCHERNUMBER'), '5353');
+      expect(field(v, 'MASTERID'), '1');
+      expect(v.toXmlString(), isNot(contains('On Account')));
+      expect(
+        v.toXmlString(),
+        contains(ReceiptAccountingService.interFirmLedger(manas)),
+      );
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(fake.writes.length, 2);
+      final target = crossDrafts()
+          .where((d) => d.voucher.firm == manas)
+          .toList();
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+    },
+  );
+
+  test(
+    'existing legacy source journal blocks conversion and destination posting',
+    () async {
+      final fake = FakeReceiptTally();
+      await seedLegacy(fake, journal: true);
+      final source = crossDrafts()
+          .where((d) => d.voucher.firm == purva)
+          .toList();
+      final result = await send(fake, source, update: {source.single.id});
+      expect(result.single.status, 'review');
+      expect(result.single.detail, contains('count that transfer twice'));
+      final target = crossDrafts()
+          .where((d) => d.voucher.firm == manas)
+          .toList();
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'blocked',
+      );
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'deleting legacy receipt but leaving source journal cannot create a new receipt',
+    () async {
+      final fake = FakeReceiptTally();
+      await seedLegacy(fake, journal: true);
+      final source = crossDrafts()
+          .where((d) => d.voucher.firm == purva)
+          .toList();
+      fake.remote[company]!.remove(source.single.id);
+      expect((await send(fake, source)).single.status, 'review');
+      expect(fake.writes.length, 2);
+    },
+  );
+
+  test(
+    'manual edits to an old receipt block automatic format conversion',
+    () async {
+      final fake = FakeReceiptTally();
+      await seedLegacy(fake);
+      fake.remote[company]!.values.single
+              .findAllElements('BILLALLOCATIONS.LIST')
+              .first
+              .getElement('NAME')!
+              .innerText =
+          'P2';
+      final source = crossDrafts()
+          .where((d) => d.voucher.firm == purva)
+          .toList();
+      expect(
+        (await send(fake, source, update: {source.single.id})).single.status,
+        'review',
+      );
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'deleted confirmed receipts and destination journal can be recreated once',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = crossDrafts();
+      final source = ds.where((d) => d.voucher.firm == purva).toList();
+      final target = ds.where((d) => d.voucher.firm == manas).toList();
+      await send(fake, source);
+      await send(fake, target, firm: manas, target: 'Manas Books');
+      fake.remote[company]!.clear();
+      fake.remote['Manas Books']!.clear();
+      expect((await send(fake, source)).single.status, 'sent');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'existing',
+      );
+      expect(fake.writes.length, 4);
+      expect(fake.remote[company]!.length, 1);
+      expect(fake.remote['Manas Books']!.length, 1);
     },
   );
 
@@ -469,39 +657,26 @@ void main() {
     },
   );
 
-  test(
-    'selecting only a source journal cannot bypass a missing source receipt',
-    () async {
-      final fake = FakeReceiptTally();
-      final ds = crossDrafts();
-      final source = ds.where((d) => d.voucher.firm == purva).toList();
-      final result = await send(fake, [source.last], map: choices(source));
-      expect(result.single.status, 'blocked');
-      expect(result.single.detail, contains('First confirm Receipt'));
-      expect(fake.writes, isEmpty);
-    },
-  );
+  test('target journal cannot bypass a missing source receipt', () async {
+    final fake = FakeReceiptTally();
+    final ds = crossDrafts();
+    final target = ds.where((d) => d.voucher.firm == manas).toList();
+    final result = await send(fake, target, firm: manas, target: 'Manas Books');
+    expect(result.single.status, 'blocked');
+    expect(result.single.detail, contains('Receipt'));
+    expect(fake.writes, isEmpty);
+  });
 
   test(
-    'target journal requires live source company receipt and journal',
+    'target journal requires live source receipt, not an extra source journal',
     () async {
       final fake = FakeReceiptTally();
       final ds = crossDrafts();
       final source = ds.where((d) => d.voucher.firm == purva).toList();
       final target = ds.where((d) => d.voucher.firm == manas).toList();
-      await send(fake, [source.first], map: choices(source));
-      expect(
-        (await send(
-          fake,
-          target,
-          firm: manas,
-          target: 'Manas Books',
-        )).single.status,
-        'blocked',
-      );
-      expect(fake.writes.length, 1);
+      expect(source.length, 1);
       await send(fake, source);
-      fake.remote[company]!.remove(source.first.id);
+      fake.remote[company]!.remove(source.single.id);
       expect(
         (await send(
           fake,
@@ -512,24 +687,46 @@ void main() {
         'blocked',
       );
       expect(fake.remote['Manas Books'], isNull);
+      expect((await send(fake, source)).single.status, 'sent');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect(fake.remote[company]!.length, 1);
     },
   );
 
-  test(
-    'verification shows linked journal blocked when receipt outcome remains unknown',
-    () async {
-      final fake = FakeReceiptTally()
-        ..loseResponse = true
-        ..hideVouchers = true;
-      final ds = crossDrafts().where((d) => d.voucher.firm == purva).toList();
-      await send(fake, ds);
-      final results = await TallyReceiptSyncService(
-        transport: fake.call,
-      ).review(drafts: ds, firm: purva, company: company, choices: choices(ds));
-      expect(results.map((r) => r.status), ['review', 'blocked']);
-      expect(fake.writes.length, 1);
-    },
-  );
+  test('uncertain source receipt blocks the destination journal', () async {
+    final fake = FakeReceiptTally()
+      ..loseResponse = true
+      ..hideVouchers = true;
+    final ds = crossDrafts();
+    final source = ds.where((d) => d.voucher.firm == purva).toList();
+    final target = ds.where((d) => d.voucher.firm == manas).toList();
+    await send(fake, source);
+    final results = await TallyReceiptSyncService(transport: fake.call).review(
+      drafts: source,
+      firm: purva,
+      company: company,
+      choices: choices(source),
+    );
+    expect(results.single.status, 'review');
+    expect(
+      (await send(
+        fake,
+        target,
+        firm: manas,
+        target: 'Manas Books',
+      )).single.status,
+      'blocked',
+    );
+    expect(fake.writes.length, 1);
+  });
 
   test(
     'date correction retains Tally automatic number, GUID and Master ID',

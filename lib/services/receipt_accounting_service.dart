@@ -50,9 +50,23 @@ class ReceiptAccountingService {
   static String interFirmLedger(String firm) =>
       '$firm - Inter-firm Current A/c';
 
+  /// Only allocations made with the original payment belong in its receipt.
+  /// Later/manual transfers retain their own date and paired journals.
+  static List<InterFirmJournal> directInterFirmJournals(CollectionModel c) => c
+      .interFirmJournals
+      .where(
+        (j) =>
+            j.number.startsWith('AUTO-') &&
+            j.date.year == c.collectedAt.year &&
+            j.date.month == c.collectedAt.month &&
+            j.date.day == c.collectedAt.day,
+      )
+      .toList();
+
   static List<ReceiptAccountingVoucher> vouchers(
     CollectionModel receipt, {
     String Function(String)? partyName,
+    bool legacyInterFirmLayout = false,
   }) {
     if (receipt.isBounced) return const [];
     if (receipt.isConsolidatedCash) {
@@ -79,6 +93,7 @@ class ReceiptAccountingService {
             ...vouchers(
               portion.copyWith(isConsolidatedCash: false),
               partyName: partyName,
+              legacyInterFirmLayout: legacyInterFirmLayout,
             ),
         ];
       }
@@ -105,9 +120,15 @@ class ReceiptAccountingService {
         ),
       );
     }
+    final direct = legacyInterFirmLayout
+        ? <InterFirmJournal>[]
+        : directInterFirmJournals(c);
+    final directIds = direct.map((j) => j.id).toSet();
     final originalAdvance =
         c.advanceCredited +
-        c.interFirmJournals.fold<double>(0, (s, j) => s + j.amount);
+        c.interFirmJournals
+            .where((j) => !directIds.contains(j.id))
+            .fold<double>(0, (s, j) => s + j.amount);
     final receivingBank = c.paymentMode == PaymentMode.cash
         ? 'Cash'
         : (c.bankName?.trim().isNotEmpty == true
@@ -126,10 +147,11 @@ class ReceiptAccountingService {
       0,
       (s, a) => s + a.discountAmount,
     );
-    if (ownDiscount > 0)
+    if (ownDiscount > 0) {
       receiptLines.add(
         ReceiptLedgerEntry('Discount Allowed', true, ownDiscount),
       );
+    }
     for (final type in BillingType.values) {
       final rows = ordinary.where((a) => a.billingType == type).toList();
       final advance = type == c.billingType ? originalAdvance : 0.0;
@@ -147,6 +169,13 @@ class ReceiptAccountingService {
               a.amount + a.discountAmount,
             ),
           if (advance > 0) VoucherBillReference('', 'On Account', advance),
+        ]),
+      );
+    }
+    for (final j in direct) {
+      receiptLines.add(
+        ReceiptLedgerEntry(interFirmLedger(j.targetFirm), false, j.amount, [
+          VoucherBillReference(j.number, 'New Ref', j.amount),
         ]),
       );
     }
@@ -174,24 +203,29 @@ class ReceiptAccountingService {
           .toList();
       final narration =
           '${j.narration} | Receipt RC-${c.id} | ${c.shopName} | By ${j.createdBy}';
-      result.add(
-        ReceiptAccountingVoucher(
-          number: j.number,
-          receiptId: c.id,
-          firm: c.businessName,
-          type: 'Journal',
-          date: j.date,
-          narration: narration,
-          entries: [
-            ReceiptLedgerEntry(party(c.billingType), true, j.amount, [
-              VoucherBillReference('', 'On Account', j.amount),
-            ]),
-            ReceiptLedgerEntry(interFirmLedger(j.targetFirm), false, j.amount, [
-              VoucherBillReference(j.number, 'New Ref', j.amount),
-            ]),
-          ],
-        ),
-      );
+      if (!directIds.contains(j.id)) {
+        result.add(
+          ReceiptAccountingVoucher(
+            number: j.number,
+            receiptId: c.id,
+            firm: c.businessName,
+            type: 'Journal',
+            date: j.date,
+            narration: narration,
+            entries: [
+              ReceiptLedgerEntry(party(c.billingType), true, j.amount, [
+                VoucherBillReference('', 'On Account', j.amount),
+              ]),
+              ReceiptLedgerEntry(
+                interFirmLedger(j.targetFirm),
+                false,
+                j.amount,
+                [VoucherBillReference(j.number, 'New Ref', j.amount)],
+              ),
+            ],
+          ),
+        );
+      }
       result.add(
         ReceiptAccountingVoucher(
           number: j.number,
@@ -260,8 +294,9 @@ class ReceiptAccountingService {
       );
     }
     for (final voucher in result) {
-      if (!voucher.isBalanced)
+      if (!voucher.isBalanced) {
         throw StateError('Unbalanced voucher ${voucher.number}.');
+      }
     }
     return result;
   }

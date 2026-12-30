@@ -12,7 +12,8 @@ import 'tally_integration_service.dart';
 import 'tally_ledger_mapping_service.dart';
 import 'tally_transfer_status_service.dart';
 
-/// A receipt can produce a bank receipt and paired journals, or independent
+/// A receipt can credit another firm directly with a destination journal, or
+/// produce dated paired journals for later transfers, or independent
 /// cash receipts in two firms. Always build these from the original receipt,
 /// never the register's forBusiness projection.
 class TallyReceiptDraft {
@@ -689,6 +690,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         'Choose the cheque issuing bank under Ledgers & bill allocations. Use the bank name printed on the cheque.',
       );
     }
+    final legacyConflict = await _legacySourceConflict(draft, company);
+    if (legacyConflict != null) return legacyConflict;
     final desired = XmlDocument.parse(
       xmlFor(draft, company, choices, billChoices),
     ).findAllElements('VOUCHER').single;
@@ -734,8 +737,37 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           'Duplicate entry — not sent. ${draft.voucher.type} voucher ${_field(remote, 'VOUCHERNUMBER')} already exists in $company (ERP: ${draft.voucher.number}). The ledger, amount and bill allocations match; no second entry was created.',
         );
       }
-      // Only a date/narration correction is safe here. Structural changes may
-      // remove a whole journal, which cannot be fixed by altering one voucher.
+      if (_isDirectReceipt(draft) && _field(remote, 'MASTERID').isNotEmpty) {
+        final legacy =
+            ReceiptAccountingService.vouchers(
+              draft.receipt,
+              legacyInterFirmLayout: true,
+            ).singleWhere(
+              (v) => v.type == 'Receipt' && v.firm == draft.voucher.firm,
+            );
+        final legacyDraft = TallyReceiptDraft(draft.receipt, legacy);
+        // All original ledger choices must still be available. Never infer a
+        // legacy party mapping from the new inter-firm credit.
+        if (legacy.entries.every(
+          (e) => choices[legacyDraft.ledgerKey(e)] != null,
+        )) {
+          final expected = XmlDocument.parse(
+            xmlFor(legacyDraft, company, choices, billChoices),
+          ).findAllElements('VOUCHER').single;
+          if (_sameImportedContent(remote, expected)) {
+            // Save the exact verified pre-update content for the second live
+            // check. An explicit Review update is still required to alter it.
+            await _record(draft, company, 'sent', actual, remote: remote);
+            return TallyReceiptOutcome(
+              draft.id,
+              'changed',
+              'Receipt ${_field(remote, 'VOUCHERNUMBER')} already exists with the earlier On Account layout. Review update will move the other firm’s share directly to its inter-firm ledger. The bank total and customer bill allocations stay the same. No old source journal was found; no second receipt will be created.',
+            );
+          }
+        }
+      }
+      // Other structural changes remain blocked. Only metadata changes are
+      // allowed through the ordinary update path.
       if (previous is Map &&
           _matchesHistory(previous, remote) &&
           _sameAccounting(remote, desired) &&
@@ -805,6 +837,50 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           ? 'Previously sent voucher is no longer in this Tally company. Ledgers and outstanding bills rechecked; ready to create it again.'
           : 'Ledgers and bill references verified. Ready to send.',
     );
+  }
+
+  static bool _isDirectReceipt(TallyReceiptDraft draft) =>
+      draft.voucher.type == 'Receipt' &&
+      draft.voucher.firm == draft.receipt.businessName &&
+      ReceiptAccountingService.directInterFirmJournals(
+        draft.receipt,
+      ).isNotEmpty;
+
+  Future<TallyReceiptOutcome?> _legacySourceConflict(
+    TallyReceiptDraft draft,
+    String company,
+  ) async {
+    if (!_isDirectReceipt(draft)) return null;
+    final numbers = ReceiptAccountingService.directInterFirmJournals(
+      draft.receipt,
+    ).map((j) => j.number).toSet();
+    final history = await _read('history', draft.voucher.firm, company);
+    for (final v
+        in ReceiptAccountingService.vouchers(
+          draft.receipt,
+          legacyInterFirmLayout: true,
+        ).where(
+          (v) =>
+              v.firm == draft.voucher.firm &&
+              v.type == 'Journal' &&
+              numbers.contains(v.number),
+        )) {
+      final legacy = TallyReceiptDraft(draft.receipt, v);
+      final found = await _existing(legacy, company);
+      final previous = history[legacy.id];
+      if (found.isNotEmpty ||
+          (previous is Map &&
+              {'sending', 'uncertain'}.contains(previous['status']))) {
+        return TallyReceiptOutcome(
+          draft.id,
+          'review',
+          found.isNotEmpty
+              ? 'An earlier inter-firm journal (${found.map((v) => _field(v, 'VOUCHERNUMBER')).join(', ')}) exists in $company. Switching this receipt to a direct inter-firm credit would count that transfer twice. Review the existing receipt and journal together in Tally. Nothing was changed or sent.'
+              : 'The earlier inter-firm journal ${v.number} has an unconfirmed transfer in $company. Confirm its result in Tally before changing the receipt format. Nothing was sent.',
+        );
+      }
+    }
+    return null;
   }
 
   Future<TallyReceiptOutcome?> _checkDependencies(
@@ -1115,6 +1191,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
                 'Tally changed during review. Reload before updating.',
               ),
             );
+            continue;
+          }
+          final legacyConflict = await _legacySourceConflict(draft, company);
+          if (legacyConflict != null) {
+            emit(legacyConflict);
+            blockedReceipts.add(draft.receipt.id);
             continue;
           }
           masterId = _field(current.single, 'MASTERID');

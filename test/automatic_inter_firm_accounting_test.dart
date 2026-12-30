@@ -185,7 +185,7 @@ void main() {
           );
           expect(p.allPendingBills.every((b) => b.balanceDue == 0), true);
           final v = ReceiptAccountingService.vouchers(c);
-          expect(v.length, 3);
+          expect(v.length, 2);
           expect(v.every((v) => v.isBalanced), true);
           expect(v.where((v) => v.type == 'Receipt').single.firm, firm);
           final b = books();
@@ -290,7 +290,7 @@ void main() {
         ).chequeClearedAt,
         p.collections.single.chequeClearedAt,
       );
-      expect(vouchers.length, 4);
+      expect(vouchers.length, 3);
       expect(p.collections.length, 1);
       expect(p.allPendingBills.every((b) => b.balanceDue == 0), true);
     },
@@ -408,12 +408,17 @@ void main() {
         paymentMode: PaymentMode.cash,
         collectionDate: paymentDate,
       );
-      final oldJson = p.collections.single.toJson()..remove('isConsolidatedCash');
+      final oldJson = p.collections.single.toJson()
+        ..remove('isConsolidatedCash');
       final historical = CollectionModel.fromJson(oldJson);
       expect(historical.isConsolidatedCash, isFalse);
       final oldBooks = ErpAccountingReportService.build(
-        sales: p.allPendingBills.map(sale).toList(), purchases: [],
-        receipts: [historical], pending: p.allPendingBills, masters: [], shops: [],
+        sales: p.allPendingBills.map(sale).toList(),
+        purchases: [],
+        receipts: [historical],
+        pending: p.allPendingBills,
+        masters: [],
+        shops: [],
       );
       expect(oldBooks.issues.single, contains('no receiving firm'));
     },

@@ -44,8 +44,14 @@ needs a new build to include this feature; rebuilding the PWA does not update it
 - Multiple invoice allocations use `Agst Ref`; discounts use a mapped Discount
   Allowed ledger; advances use `On Account`.
 - Consolidated cash becomes a separate cash portion in each firm's books.
-  Cross-firm bank payments produce the receiving firm's receipt plus paired
-  journals. Switch ERP firm and send both batches. Tally companies do not share
+  Automatic cross-firm payments credit the other firm directly inside the
+  receiving firm's receipt. For example, Purva receiving ₹320 for two ₹160
+  bills records Bank Dr ₹320, customer Cr ₹160 against the Purva bill, and
+  Manas inter-firm account Cr ₹160. Only Manas gets the linked journal:
+  Purva inter-firm account Dr ₹160 and customer Cr ₹160 against its bill.
+  There is no additional Purva journal or customer On Account for Manas's
+  share. Genuine excess advances still use On Account. Later manual transfers
+  retain their original dated paired journals. Switch ERP firm and send both batches. Tally companies do not share
   an atomic transaction: a successful batch in one company does not confirm the
   other. A failed entry blocks its later dependent entries in the same batch.
 - Awaiting cheques use the existing clearing ledger. Clearance adds a Contra
@@ -106,3 +112,19 @@ content fingerprint so subsequent ERP edits require review. Older historical
 confirmations without a fingerprint show the last recorded transfer. A fresh
 receipt review removes green when Tally reports the voucher missing or changed;
 the existing live checks and safe-resend rules still control all writes.
+
+## Updating the earlier cross-firm format
+
+Live verification checks for old receiving-company journals before creating or
+updating a combined receipt. If the earlier receipt exists alone and exactly
+matches its previous expected layout, **Review update** previews the proposed
+ledger split and alters that same Master ID after another live check. The
+receipt number, bank total and customer bill allocations are preserved.
+
+If an old source journal exists or its transfer is unconfirmed, conversion is
+blocked with its reference. Review the receipt and journal together in Tally;
+the ERP does not delete vouchers or credit the inter-firm account twice. Manual
+edits, different bill references and failed lookups also block conversion.
+After confirmed vouchers are deleted from Tally, live verification can allow
+recreation when no old source journal remains and bill references are valid.
+The destination journal requires live confirmation of the source receipt.

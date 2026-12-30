@@ -336,7 +336,9 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
           'ERP date: ${DateFormat('dd MMM yyyy').format(draft.voucher.date)}\n'
           'Mode: ${draft.receipt.paymentMode.displayName}\nReference: ${draft.receipt.referenceNumber ?? draft.receipt.chequeNumber ?? "—"}\n\n'
           '${draft.bankTransactionType(_choices) == 'Cheque/DD' ? 'Cheque bank: ${draft.chequeBankName(_choices)}\n\n' : ''}'
-          'Update the date and payment details on the linked voucher. Amounts and bill allocations must still match.',
+          '${_results[draft.id]?.detail ?? 'Update the verified linked voucher.'}\n\n'
+          'Proposed ledger entries:\n'
+          '${draft.voucher.entries.map((e) => '${e.isDebit ? 'Dr' : 'Cr'} ₹${e.amount.toStringAsFixed(2)} — ${_choices[draft.ledgerKey(e)] ?? e.ledger}').join('\n')}',
         ),
         actions: [
           TextButton(
@@ -640,7 +642,7 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
                         ),
                       ),
                     const Text(
-                      'Purva and Manas are sent to their own Tally companies. Cross-firm payments include linked journal entries: switch ERP firm and send both company batches. Cash is split into each firm’s cash book.',
+                      'Combined payments credit the other firm directly in the receiving company’s receipt. Then switch ERP firm and send the linked journal in the other company. Later transfers keep their dated journals. Cash is split into each firm’s cash book.',
                     ),
                     if (_error.isNotEmpty) _notice(_error, true),
                     if (_message.isNotEmpty) _notice(_message, false),

@@ -65,7 +65,7 @@ void main() {
   });
 
   test(
-    'date correction keeps receipt identity, balances, allocation and proof; persists paired postings',
+    'date correction keeps receipt identity, balances, allocation and proof; persists linked postings',
     () async {
       final original = jsonEncode(receipt.toJson());
       final billBefore = jsonEncode(provider.getPendingBillById('P')!.toJson());
@@ -88,7 +88,7 @@ void main() {
         billBefore,
       );
       final vouchers = ReceiptAccountingService.vouchers(updated);
-      expect(vouchers.length, 3);
+      expect(vouchers.length, 2);
       expect(vouchers.every((v) => v.date == newDate && v.isBalanced), isTrue);
       final stored = (await StorageService().loadCollections()).single;
       expect(stored.toJson(), updated.toJson());
