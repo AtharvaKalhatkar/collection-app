@@ -22,6 +22,7 @@ import '../utils/marathi_search_helper.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/collection_outlet_map_card.dart';
+import '../widgets/nearby_proximity_trigger.dart';
 import '../widgets/store_photo_thumbnail.dart';
 import '../providers/auth_provider.dart';
 
@@ -1305,16 +1306,27 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
             else
               Expanded(
                 child: RefreshIndicator(
-                  onRefresh: () => provider.syncAllWithCloud(
-                    notify: true,
-                    syncShopsAndRoutes: true,
-                  ),
+                  onRefresh: () async {
+                    await LocationTrackingService().ensureFreshPosition();
+                    await provider.syncAllWithCloud(
+                      notify: true,
+                      syncShopsAndRoutes: true,
+                    );
+                  },
                   child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(
                       child: Column(
                         children: [
+                          NearbyProximityTrigger(
+                            auth: context.read<AuthProvider>(),
+                            provider: provider,
+                            hintWhenNearby:
+                                'Location on • Outlets within 75 m float to top & highlight light green',
+                            hintWhenOffline:
+                                'Location off • Tap to highlight outlets within 75 m',
+                          ),
                           // Route Dropdown Selector Bar
             Container(
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),

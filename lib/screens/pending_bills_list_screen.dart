@@ -341,7 +341,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                         NearbyProximityTrigger(
                           auth: auth,
                           provider: provider,
-                          hintWhenNearby: 'Nearby (<50m) highlighted',
+                          hintWhenNearby: 'Nearby (<75m) highlighted',
                           hintWhenOffline: 'GPS off • Refresh for nearby',
                         ),
                         // Filter Bar

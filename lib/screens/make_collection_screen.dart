@@ -1039,7 +1039,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     auth: auth,
                     provider: provider,
                     hintWhenNearby:
-                        'Location on • Stores within 50 m rise to the top & highlight light green',
+                        'Location on • Stores within 75 m rise to the top & highlight light green',
                     hintWhenOffline:
                         'Location off • Tap “Refresh Location” so nearby pending-bill stores rise to the top',
                   ),
@@ -1068,7 +1068,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  'NEARBY OUTLETS WITHIN 50 M (${nearbyBills.length})',
+                                  'NEARBY OUTLETS WITHIN 75 M (${nearbyBills.length})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(

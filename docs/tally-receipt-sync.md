@@ -144,3 +144,15 @@ of unlocked. Failed reads, conflicting entries, invalid allocations and leftover
 source journals keep the transfer blocked. Cancel leaves the previous status
 unchanged. This recovery requires a live connection and cannot use imported
 ledger XML as proof of absence.
+
+## Inter-firm ledgers without bill-wise tracking
+
+Receipt and journal verification reads `IsBillWiseOn` from the live company's
+ledger masters. If an inter-firm account explicitly has this setting disabled,
+Tally may retain its debit/credit but omit the auxiliary `New Ref`. Verification
+accepts only that absent inter-firm reference; it still compares the exact ledger,
+signed amount, date, narration, customer allocations and requested bank details.
+Unknown settings, bill-wise accounts, altered references and missing customer
+bill references remain blocked. Verification does not change any Tally master.
+Conflicts now identify the differing ledger, amount, references or bank fields
+instead of only reporting that ERP and Tally differ.

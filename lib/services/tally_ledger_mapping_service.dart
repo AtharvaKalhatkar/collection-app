@@ -19,6 +19,9 @@ class TallyRemoteLedger {
   final String guid;
   final String bankName;
 
+  /// Null means Tally did not provide a recognised bill-wise setting.
+  final bool? isBillWiseOn;
+
   const TallyRemoteLedger({
     required this.name,
     this.group = '',
@@ -26,6 +29,7 @@ class TallyRemoteLedger {
     this.phone = '',
     this.guid = '',
     this.bankName = '',
+    this.isBillWiseOn,
   });
 
   String get searchText => '$name $group $gstin $phone';
@@ -178,7 +182,8 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
     await transport(
       collectionRequest(
         type: 'Ledger',
-        fields: 'Name,Parent,PartyGSTIN,LedgerMobile,GUID,BankingBankName',
+        fields:
+            'Name,Parent,PartyGSTIN,LedgerMobile,GUID,BankingBankName,IsBillWiseOn',
         company: company,
       ),
       true,
@@ -202,6 +207,11 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
         phone: _field(e, 'LEDGERMOBILE'),
         guid: _field(e, 'GUID'),
         bankName: _field(e, 'BANKINGBANKNAME'),
+        isBillWiseOn: switch (_field(e, 'ISBILLWISEON').toLowerCase()) {
+          'yes' || 'true' || '1' => true,
+          'no' || 'false' || '0' => false,
+          _ => null,
+        },
       );
     }
     if (found.isEmpty) {

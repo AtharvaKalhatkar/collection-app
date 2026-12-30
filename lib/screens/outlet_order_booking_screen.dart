@@ -6337,7 +6337,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           final distLabel = dist < 1000
               ? '${dist.round()} m away'
               : '${(dist / 1000).toStringAsFixed(1)} km away';
-          statusSubtitle = 'Not at store • $distLabel (outside 50 m)';
+          statusSubtitle = 'Not at store • $distLabel (outside 75 m)';
           statusColor = const Color(0xFFDC2626);
         }
 

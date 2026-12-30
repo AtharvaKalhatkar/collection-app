@@ -592,6 +592,120 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         signature(desired, normalizeOnAccount: true);
   }
 
+  // Non-billwise inter-firm accounts retain the ledger posting but Tally can
+  // omit its auxiliary New Ref. Only accept that omission after a live master
+  // explicitly says No. Never infer this from the group or a missing field.
+  Future<XmlElement> _comparisonVoucher(
+    TallyReceiptDraft draft,
+    String company,
+    Map<String, String> choices,
+    XmlElement remote,
+    XmlElement desired,
+  ) async {
+    final accounts = {
+      ReceiptAccountingService.interFirmLedger(draft.receipt.businessName),
+      for (final journal in draft.receipt.interFirmJournals)
+        ReceiptAccountingService.interFirmLedger(journal.targetFirm),
+    };
+    final candidates = <String>{};
+    for (final entry in draft.voucher.entries) {
+      if (!accounts.contains(entry.ledger) ||
+          entry.references.isEmpty ||
+          entry.references.any((r) => r.type != 'New Ref')) {
+        continue;
+      }
+      final name = choices[draft.ledgerKey(entry)];
+      final actual = _entries(
+        remote,
+      ).where((e) => _field(e, 'LEDGERNAME') == name).toList();
+      final expected = _entries(
+        desired,
+      ).where((e) => _field(e, 'LEDGERNAME') == name).toList();
+      if (name != null &&
+          actual.length == 1 &&
+          expected.length == 1 &&
+          actual.single.findElements('BILLALLOCATIONS.LIST').isEmpty) {
+        candidates.add(name);
+      }
+    }
+    if (candidates.isEmpty) return desired;
+    final nonBillwise = (await ledgers.ledgers(company))
+        .where((l) => candidates.contains(l.name) && l.isBillWiseOn == false)
+        .map((l) => l.name)
+        .toSet();
+    final result = desired.copy();
+    for (final entry in _entries(result)) {
+      if (nonBillwise.contains(_field(entry, 'LEDGERNAME'))) {
+        entry.children.removeWhere(
+          (e) => e is XmlElement && e.name.local == 'BILLALLOCATIONS.LIST',
+        );
+      }
+    }
+    return result;
+  }
+
+  static String _differenceDetail(XmlElement remote, XmlElement desired) {
+    final differences = <String>[];
+    for (final key in ['DATE', 'VOUCHERTYPENAME']) {
+      if (_field(remote, key) != _field(desired, key)) {
+        differences.add(
+          '$key: Tally "${_field(remote, key)}", ERP "${_field(desired, key)}"',
+        );
+      }
+    }
+    final actual = _entries(remote).toList();
+    final expected = _entries(desired).toList();
+    for (final entry in expected) {
+      final name = _field(entry, 'LEDGERNAME');
+      final matches = actual
+          .where((e) => _field(e, 'LEDGERNAME') == name)
+          .toList();
+      if (matches.length != 1) {
+        differences.add(
+          'Ledger "$name": expected one posting, found ${matches.length} in Tally',
+        );
+        continue;
+      }
+      final other = matches.single;
+      if (_money(_field(other, 'AMOUNT')) != _money(_field(entry, 'AMOUNT'))) {
+        differences.add(
+          'Amount for "$name": Tally ${_field(other, 'AMOUNT')}, ERP ${_field(entry, 'AMOUNT')}',
+        );
+      }
+      for (final tag in ['BILLALLOCATIONS.LIST', 'BANKALLOCATIONS.LIST']) {
+        if (tag == 'BANKALLOCATIONS.LIST' && entry.findElements(tag).isEmpty) {
+          continue;
+        }
+        List<String> values(XmlElement e) => [
+          for (final item in e.findElements(tag))
+            tag == 'BILLALLOCATIONS.LIST'
+                ? '${_field(item, 'BILLTYPE')} ${_field(item, 'BILLTYPE') == 'On Account' ? '' : _field(item, 'NAME')} (${_money(_field(item, 'AMOUNT')) / 100})'
+                : '${_field(item, 'TRANSACTIONTYPE')} / ${_field(item, 'INSTRUMENTNUMBER')} / ${_field(item, 'INSTRUMENTDATE')} / ${_field(item, 'BANKNAME')} (${_money(_field(item, 'AMOUNT')) / 100})',
+        ]..sort();
+        final a = values(other), b = values(entry);
+        if (jsonEncode(a) != jsonEncode(b)) {
+          differences.add(
+            '${tag == 'BILLALLOCATIONS.LIST' ? 'Bill references' : 'Bank details'} for "$name": Tally ${a.isEmpty ? 'none' : a.join(', ')}, ERP ${b.isEmpty ? 'none' : b.join(', ')}',
+          );
+        }
+      }
+    }
+    final extra = actual.where(
+      (e) => !expected.any(
+        (d) => _field(d, 'LEDGERNAME') == _field(e, 'LEDGERNAME'),
+      ),
+    );
+    for (final entry in extra) {
+      differences.add(
+        'Unexpected Tally ledger "${_field(entry, 'LEDGERNAME')}"',
+      );
+    }
+    if (differences.isEmpty) {
+      differences.add('Narration or other saved voucher details differ');
+    }
+    return differences.join('; ');
+  }
+
   static String xmlFor(
     TallyReceiptDraft draft,
     String company,
@@ -735,8 +849,15 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         );
       }
       final actual = signature(remote);
+      final comparison = await _comparisonVoucher(
+        draft,
+        company,
+        choices,
+        remote,
+        desired,
+      );
       if (actual == signature(desired) ||
-          _sameImportedContent(remote, desired)) {
+          _sameImportedContent(remote, comparison)) {
         await _record(draft, company, 'sent', actual, remote: remote);
         return TallyReceiptOutcome(
           draft.id,
@@ -777,7 +898,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       // allowed through the ordinary update path.
       if (previous is Map &&
           _matchesHistory(previous, remote) &&
-          _sameAccounting(remote, desired) &&
+          _sameAccounting(remote, comparison) &&
           _field(remote, 'MASTERID').isNotEmpty) {
         return TallyReceiptOutcome(
           draft.id,
@@ -788,7 +909,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       return TallyReceiptOutcome(
         draft.id,
         'review',
-        'Found ${draft.voucher.type} voucher ${_field(remote, 'VOUCHERNUMBER')} in $company, but Tally and ERP differ. Review its date, ledgers, amounts, bill allocations and payment details. Nothing is overwritten or duplicated.',
+        'Found ${draft.voucher.type} voucher ${_field(remote, 'VOUCHERNUMBER')} in $company, but Tally and ERP differ. ${_differenceDetail(remote, comparison)}. Nothing is overwritten or duplicated. Correct the ERP mapping or review this voucher in Tally, then verify again.',
       );
     }
     if (previous is Map &&

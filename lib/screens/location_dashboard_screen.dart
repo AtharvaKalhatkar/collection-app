@@ -24,7 +24,7 @@ import '../widgets/smooth_map_controls.dart';
 
 /// Focused workspace for [UserRole.location] logins:
 /// Displays ONLY the outlets ticked for this login by Super Admin, showing
-/// outlet location / mobile numbers / address, highlighting outlets within 50 m
+/// outlet location / mobile numbers / address, highlighting outlets within 75 m
 /// in light green with nearest-first ordering, and a Route Map with only
 /// those selected outlets + "Open Location" in Google Maps.
 class LocationDashboardScreen extends StatefulWidget {
@@ -514,7 +514,7 @@ class _LocationDashboardScreenState extends State<LocationDashboardScreen>
           auth: auth,
           provider: provider,
           hintWhenNearby:
-              'Nearest outlets on top • Within 50 m highlighted green',
+              'Nearest outlets on top • Within 75 m highlighted green',
           hintWhenOffline:
               'GPS off • Tap Refresh Location to see nearest outlet',
         ),

@@ -25,6 +25,7 @@ import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
+import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/location_tracking_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
@@ -2127,9 +2128,9 @@ void main() {
     );
 
     test(
-      'ShopProximityHelper floats <=50m stores to top and restores original order outside 50m',
+      'ShopProximityHelper floats <=75m stores to top and restores original order outside 75m',
       () {
-        expect(ShopProximityHelper.radiusMeters, equals(50.0));
+        expect(ShopProximityHelper.radiusMeters, equals(75.0));
         final farShop = ShopModel(
           id: 's_far',
           name: 'Far Store',
@@ -2161,7 +2162,7 @@ void main() {
 
         final original = [farShop, unmappedShop, nearShop];
 
-        // Inside 50m of nearShop -> nearShop floats to top; others keep exact order
+        // Inside 75m of nearShop (~40m away) -> nearShop floats to top; others keep exact order
         final whenNear = ShopProximityHelper.sortByProximity(
           original,
           shopFor: (s) => s,
@@ -2172,21 +2173,63 @@ void main() {
           equals(['s_near', 's_far', 's_none']),
         );
 
-        // Outside 50m (~75m away: 18.86468 lat) -> exact original sequence restored
-        final whenOutside50m = ShopProximityHelper.sortByProximity(
+        // At ~60m away (18.86482 lat) -> STILL inside 75m radius, so nearShop stays at top!
+        final when60m = ShopProximityHelper.sortByProximity(
           original,
           shopFor: (s) => s,
-          currentPosition: (latitude: 18.86468, longitude: 73.89800),
+          currentPosition: (latitude: 18.86482, longitude: 73.89800),
         );
         expect(
-          whenOutside50m.map((s) => s.id).toList(),
+          when60m.map((s) => s.id).toList(),
+          equals(['s_near', 's_far', 's_none']),
+        );
+
+        // Outside 75m (~106m away: 18.86440 lat) -> exact original sequence restored
+        final whenOutside75m = ShopProximityHelper.sortByProximity(
+          original,
+          shopFor: (s) => s,
+          currentPosition: (latitude: 18.86440, longitude: 73.89800),
+        );
+        expect(
+          whenOutside75m.map((s) => s.id).toList(),
           equals(['s_far', 's_none', 's_near']),
         );
+
+        // Verify Google Maps !3dLAT!4dLNG exact pin priority and %2C encoding
+        final pinShop = ShopModel(
+          id: 's_pin',
+          name: 'Pin Store',
+          routeId: 'r1',
+          routeName: 'Route 1',
+          mobileNumber: '9000000004',
+          address: 'D',
+          locationUrl:
+              'https://www.google.com/maps/place/Test/@18.8000,73.8000,17z/data=!3m1!4b1!8m2!3d18.86536!4d73.89800',
+        );
+        final resolvedPin = ShopProximityHelper.resolveShopCoordinates(pinShop);
+        expect(resolvedPin, isNotNull);
+        expect(resolvedPin!.latitude, closeTo(18.86536, 0.00001));
+        expect(resolvedPin.longitude, closeTo(73.89800, 0.00001));
+
+        final encodedShop = ShopModel(
+          id: 's_enc',
+          name: 'Encoded Store',
+          routeId: 'r1',
+          routeName: 'Route 1',
+          mobileNumber: '9000000005',
+          address: 'E',
+          locationUrl: 'https://maps.google.com/?q=18.86536%2C73.89800',
+        );
+        final resolvedEnc = ShopProximityHelper.resolveShopCoordinates(
+          encodedShop,
+        );
+        expect(resolvedEnc, isNotNull);
+        expect(resolvedEnc!.latitude, closeTo(18.86536, 0.00001));
       },
     );
 
     testWidgets(
-      'DriverDashboardScreen and OrderDashboardScreen float <=50m store in light green, restore outside 50m, and show compact Red/Green connection dot',
+      'DriverDashboardScreen and OrderDashboardScreen float <=75m store in light green, restore outside 75m, and show compact Red/Green connection dot',
       (WidgetTester tester) async {
         LocationTrackingService().setMockLivePosition(null, null);
         addTearDown(() => LocationTrackingService().setMockLivePosition(null, null));
@@ -2331,8 +2374,8 @@ void main() {
           ),
         );
 
-        // Enter within 50m of shopNear (~39m) -> billNear floats to top & turns light green
-        LocationTrackingService().setMockLivePosition(18.86500, 73.89800);
+        // Enter within 75m of shopNear (~61m away: 18.86480) -> billNear floats to top & turns light green
+        LocationTrackingService().setMockLivePosition(18.86480, 73.89800);
         await tester.pumpAndSettle();
 
         expect(
@@ -2350,8 +2393,8 @@ void main() {
         );
         expect(nearCard.color, equals(ShopProximityHelper.nearbyFillColor));
 
-        // Leave 50m radius (~75m away) -> reverts back below billFar
-        LocationTrackingService().setMockLivePosition(18.86468, 73.89800);
+        // Leave 75m radius (~106m away: 18.86440) -> reverts back below billFar
+        LocationTrackingService().setMockLivePosition(18.86440, 73.89800);
         await tester.pumpAndSettle();
         expect(
           tester.getTopLeft(find.byKey(const ValueKey('driver_bill_card_pb_geo_far'))).dy,
@@ -2361,7 +2404,7 @@ void main() {
         );
         expect(find.textContaining('NEARBY •'), findsNothing);
 
-        // Also verify OrderDashboardScreen floats shopNear within 50m
+        // Also verify OrderDashboardScreen floats shopNear within 75m
         provider.setCurrentUser(orderUser);
         await auth.login(orderUser.phone, '123');
         await tester.pumpWidget(
@@ -2403,6 +2446,200 @@ void main() {
           (orderNearBox.decoration as BoxDecoration).color,
           equals(ShopProximityHelper.nearbyFillColor),
         );
+      },
+    );
+
+    testWidgets(
+      'Super Admin & Office logins get 75m green nearby outlets across RoutesShopsScreen and OrderDashboardScreen without writing timeline logs',
+      (WidgetTester tester) async {
+        LocationTrackingService().setMockLivePosition(null, null);
+        LocationTrackingService().setDebugLocationFetcherForTest(null);
+        addTearDown(() {
+          LocationTrackingService().setMockLivePosition(null, null);
+          LocationTrackingService().setDebugLocationFetcherForTest(null);
+        });
+
+        final route = RouteModel(id: 'r_adm', name: 'Admin Beat', priority: 1);
+        final farShop = ShopModel(
+          id: 's_adm_far',
+          name: 'Far Admin Store',
+          routeId: 'r_adm',
+          routeName: 'Admin Beat',
+          mobileNumber: '9881111001',
+          address: 'Far Road',
+          latitude: 18.8550,
+          longitude: 73.8880,
+        );
+        final nearShop = ShopModel(
+          id: 's_adm_near',
+          name: 'Near Admin Store',
+          routeId: 'r_adm',
+          routeName: 'Admin Beat',
+          mobileNumber: '9881111002',
+          address: 'Market Chowk',
+          latitude: 18.86535,
+          longitude: 73.89800,
+        );
+
+        final superAdmin = UserModel(
+          id: 'admin_geo_1',
+          phone: '9921977636',
+          password: '123',
+          name: 'Super Admin',
+          role: UserRole.superAdmin,
+          isActive: true,
+        );
+        final officeUser = UserModel(
+          id: 'office_geo_1',
+          phone: '9881111999',
+          password: '123',
+          name: 'Office Staff',
+          role: UserRole.office,
+          isActive: true,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[
+            jsonEncode(farShop.toJson()),
+            jsonEncode(nearShop.toJson()),
+          ],
+          'app_users_cache_v1': jsonEncode([
+            superAdmin.toJson(),
+            officeUser.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': superAdmin.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        // 1) Verify captureImmediate and stale ensureFreshPosition work for Super Admin & Office
+        //    without recording field timeline entries or polluting desk coordinates.
+        var fetchCount = 0;
+        LocationTrackingService().setDebugLocationFetcherForTest(
+          ({bool promptIfDenied = false}) async {
+            fetchCount++;
+            return fetchCount == 1
+                ? (latitude: 18.86480, longitude: 73.89800) // ~61m away (inside 75m!)
+                : (latitude: 18.86535, longitude: 73.89800); // exact pin
+          },
+        );
+
+        await auth.login(superAdmin.phone, '123');
+        provider.setCurrentUser(auth.currentUser);
+        expect(
+          LocationTrackingService.shouldRecordFieldTimelineForRole(auth.currentUser),
+          isFalse,
+        );
+        final capturedAdmin = await LocationTrackingService().captureImmediate(
+          auth: auth,
+          collectionProvider: provider,
+        );
+        expect(capturedAdmin, isTrue);
+        expect(LocationTrackingService().livePositionNotifier.value, isNotNull);
+        expect(
+          LocationTrackingService().livePositionNotifier.value!.latitude,
+          closeTo(18.86480, 0.00001),
+        );
+        expect(auth.currentUser?.latitude, isNull);
+
+        // Simulate 30s stale fix -> ensureFreshPosition must fetch the updated GPS coordinate
+        LocationTrackingService().setDebugLocationFetcherForTest(
+          ({bool promptIfDenied = false}) async {
+            fetchCount++;
+            return (latitude: 18.86535, longitude: 73.89800);
+          },
+          lastLiveFixAt: DateTime.now().subtract(const Duration(seconds: 30)),
+        );
+        final refreshed = await LocationTrackingService().ensureFreshPosition();
+        expect(refreshed?.latitude, closeTo(18.86535, 0.00001));
+        expect(fetchCount, equals(2));
+
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 2) Verify RoutesShopsScreen floats <=75m outlet to top in green for Super Admin
+        LocationTrackingService().setMockLivePosition(18.86480, 73.89800);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: RoutesShopsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('routes_outlet_card_s_adm_near'))).dy,
+          lessThan(
+            tester.getTopLeft(find.byKey(const ValueKey('routes_outlet_card_s_adm_far'))).dy,
+          ),
+        );
+        final adminNearCard = tester.widget<Card>(
+          find.byKey(const ValueKey('routes_outlet_card_s_adm_near')),
+        );
+        expect(adminNearCard.color, equals(ShopProximityHelper.nearbyFillColor));
+
+        // 3) Verify OrderDashboardScreen also floats <=75m outlet in green for Super Admin
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final adminOrderCard = tester.widget<Container>(
+          find.byKey(const ValueKey('order_shop_card_s_adm_near')),
+        );
+        expect(
+          (adminOrderCard.decoration as BoxDecoration).color,
+          equals(ShopProximityHelper.nearbyFillColor),
+        );
+
+        // 4) Verify Office login also sees <=75m green outlet on top & captureImmediate returns true
+        await auth.login(officeUser.phone, '123');
+        provider.setCurrentUser(auth.currentUser);
+        LocationTrackingService().setMockLivePosition(null, null);
+        LocationTrackingService().setDebugLocationFetcherForTest(
+          ({bool promptIfDenied = false}) async =>
+              (latitude: 18.86480, longitude: 73.89800),
+        );
+        final capturedOffice = await LocationTrackingService().captureImmediate(
+          auth: auth,
+          collectionProvider: provider,
+        );
+        expect(capturedOffice, isTrue);
+        expect(auth.currentUser?.latitude, isNull);
+
+        LocationTrackingService().setMockLivePosition(18.86480, 73.89800);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: RoutesShopsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final officeNearCard = tester.widget<Card>(
+          find.byKey(const ValueKey('routes_outlet_card_s_adm_near')),
+        );
+        expect(officeNearCard.color, equals(ShopProximityHelper.nearbyFillColor));
       },
     );
 

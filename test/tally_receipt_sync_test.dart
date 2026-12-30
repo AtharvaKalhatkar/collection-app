@@ -86,6 +86,8 @@ String field(XmlElement e, String name) => e.getElement(name)?.innerText ?? '';
 
 class FakeReceiptTally {
   final writes = <String>[];
+  final billwise = <String, Map<String, String>>{};
+  bool omitInterfirmReferences = false;
   final remote = <String, Map<String, XmlElement>>{};
   final opening = <String, Map<String, int>>{
     'V Mart TALLY': {
@@ -136,7 +138,7 @@ class FakeReceiptTally {
           .getElement('TYPE')!
           .innerText;
       if (type == 'Ledger') {
-        return '<ENVELOPE><COLLECTION>${masters.map((n) => '<LEDGER NAME="$n"><PARENT>Sundry Debtors</PARENT></LEDGER>').join()}</COLLECTION></ENVELOPE>';
+        return '<ENVELOPE><COLLECTION>${masters.map((n) => '<LEDGER NAME="$n"><PARENT>Sundry Debtors</PARENT>${billwise[target]?[n] == null ? "" : "<ISBILLWISEON>${billwise[target]![n]}</ISBILLWISEON>"}</LEDGER>').join()}</COLLECTION></ENVELOPE>';
       }
       if (type == 'Voucher') {
         // Simulate the TDL filter, rather than returning every voucher and
@@ -223,6 +225,15 @@ class FakeReceiptTally {
       for (final ref in v.findAllElements('BILLALLOCATIONS.LIST')) {
         if (field(ref, 'BILLTYPE') == 'On Account') {
           ref.getElement('NAME')!.innerText = 'On Account';
+        }
+      }
+    }
+    if (omitInterfirmReferences) {
+      for (final entry in v.findElements('ALLLEDGERENTRIES.LIST')) {
+        if (field(entry, 'LEDGERNAME').contains('Inter-firm Current A/c')) {
+          entry.children.removeWhere(
+            (e) => e is XmlElement && e.name.local == 'BILLALLOCATIONS.LIST',
+          );
         }
       }
     }
@@ -350,6 +361,133 @@ void main() {
       );
     },
   );
+
+  test('billwise metadata preserves Yes, No and unknown independently', () {
+    final ls = TallyLedgerMappingService.parseLedgers(
+      '<ENVELOPE>'
+      '<LEDGER NAME="Yes"><ISBILLWISEON>Yes</ISBILLWISEON></LEDGER>'
+      '<LEDGER NAME="No"><ISBILLWISEON>No</ISBILLWISEON></LEDGER>'
+      '<LEDGER NAME="Unknown"/><LEDGER NAME="Invalid"><ISBILLWISEON>maybe</ISBILLWISEON></LEDGER></ENVELOPE>',
+    );
+    expect(ls.singleWhere((l) => l.name == 'Yes').isBillWiseOn, isTrue);
+    expect(ls.singleWhere((l) => l.name == 'No').isBillWiseOn, isFalse);
+    expect(ls.singleWhere((l) => l.name == 'Unknown').isBillWiseOn, isNull);
+    expect(ls.singleWhere((l) => l.name == 'Invalid').isBillWiseOn, isNull);
+  });
+
+  test(
+    '5354 non-billwise interfirm receipt verifies and destination sends once',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..nextId = 2
+        ..omitInterfirmReferences = true;
+      fake.billwise[company] = {
+        ReceiptAccountingService.interFirmLedger(manas): 'No',
+      };
+      fake.billwise['Manas Books'] = {
+        ReceiptAccountingService.interFirmLedger(purva): 'No',
+      };
+      final all = crossDrafts();
+      final source = all.where((d) => d.voucher.firm == purva).toList();
+      final target = all.where((d) => d.voucher.firm == manas).toList();
+      expect((await send(fake, source)).single.accepted, isTrue);
+      final remote = fake.remote[company]!.values.single;
+      expect(field(remote, 'VOUCHERNUMBER'), '5354');
+      expect(remote.findAllElements('BILLTYPE').map((e) => e.innerText), [
+        'Agst Ref',
+      ]);
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'existing',
+      );
+      expect(fake.writes.length, 2);
+      expect(fake.reads.any((r) => r.contains('IsBillWiseOn')), isTrue);
+    },
+  );
+
+  for (final setting in ['Yes', '', 'invalid']) {
+    test(
+      'missing interfirm reference stays blocked for billwise setting "$setting"',
+      () async {
+        final fake = FakeReceiptTally()..omitInterfirmReferences = true;
+        fake.billwise[company] = {
+          ReceiptAccountingService.interFirmLedger(manas): setting,
+        };
+        final source = crossDrafts()
+            .where((d) => d.voucher.firm == purva)
+            .toList();
+        await send(fake, source);
+        final result = (await send(fake, source)).single;
+        expect(result.status, 'review');
+        expect(result.detail, contains('Bill references for'));
+        expect(result.detail, contains('Tally none, ERP New Ref'));
+        expect(fake.writes.length, 1);
+      },
+    );
+  }
+
+  for (final change in [
+    'amount',
+    'customer reference',
+    'interfirm reference',
+    'date',
+    'bank ledger',
+  ]) {
+    test(
+      'non-billwise interfirm exemption does not hide changed $change',
+      () async {
+        final fake = FakeReceiptTally()..omitInterfirmReferences = true;
+        fake.billwise[company] = {
+          ReceiptAccountingService.interFirmLedger(manas): 'No',
+          'V Mart TALLY': 'No',
+        };
+        final source = crossDrafts()
+            .where((d) => d.voucher.firm == purva)
+            .toList();
+        await send(fake, source);
+        final remote = fake.remote[company]!.values.single;
+        final entries = remote.findElements('ALLLEDGERENTRIES.LIST').toList();
+        switch (change) {
+          case 'amount':
+            entries.last.getElement('AMOUNT')!.innerText = '159.00';
+          case 'customer reference':
+            entries[1].children.removeWhere(
+              (e) => e is XmlElement && e.name.local == 'BILLALLOCATIONS.LIST',
+            );
+          case 'interfirm reference':
+            entries.last.children.add(
+              XmlDocument.parse(
+                '<BILLALLOCATIONS.LIST><NAME>OTHER</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>160</AMOUNT></BILLALLOCATIONS.LIST>',
+              ).rootElement.copy(),
+            );
+          case 'date':
+            remote.getElement('DATE')!.innerText = '20261227';
+          case 'bank ledger':
+            entries.first.getElement('LEDGERNAME')!.innerText = 'Cash';
+        }
+        final result = (await send(fake, source)).single;
+        expect(result.status, 'review');
+        expect(result.detail, contains('Tally and ERP differ'));
+        expect(fake.writes.length, 1);
+      },
+    );
+  }
 
   List<TallyReceiptDraft> legacyCrossDrafts() {
     final c = crossDrafts().first.receipt;

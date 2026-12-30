@@ -9,7 +9,7 @@ import '../services/supabase_service.dart';
 ///
 /// Displays a minimal Green (`Connected`) or Red (`Disconnected`) status dot
 /// pill instead of a full-width red/green location banner bar, while silently
-/// refreshing GPS so nearby (<= 50 m) stores still float to the top.
+/// refreshing GPS so nearby (<= 75 m) stores still float to the top.
 class NearbyProximityTrigger extends StatefulWidget {
   final AuthProvider auth;
   final CollectionProvider provider;
@@ -21,7 +21,7 @@ class NearbyProximityTrigger extends StatefulWidget {
     required this.auth,
     required this.provider,
     this.hintWhenNearby =
-        'Location on • Stores within 50 m rise to the top & highlight light green',
+        'Location on • Stores within 75 m rise to the top & highlight light green',
     this.hintWhenOffline =
         'Location off • Tap to refresh nearby stores & connection',
   });

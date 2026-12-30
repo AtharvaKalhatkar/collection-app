@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class LocationFixResult {
   final double? latitude;
@@ -17,10 +16,11 @@ class LocationFixResult {
 }
 
 class LocationService {
-  static const String _keyPermRequestedOnce = 'location_permission_requested_v1';
+  static bool _promptedThisSession = false;
 
-  /// Requests OS location permission at most once automatically (or if not yet
-  /// prompted). Never repeats permission dialogs on background/periodic ticks.
+  /// Checks location permission and requests OS permission at most once per
+  /// app session (avoiding permanent lockout across launches when OS temporary
+  /// permissions expire, while never nagging in a background loop).
   static Future<bool> requestPermissionOnce() async {
     try {
       LocationPermission permission = await Geolocator.checkPermission();
@@ -31,12 +31,10 @@ class LocationService {
       if (permission == LocationPermission.deniedForever) {
         return false;
       }
-      final prefs = await SharedPreferences.getInstance();
-      final alreadyPrompted = prefs.getBool(_keyPermRequestedOnce) ?? false;
-      if (alreadyPrompted) {
+      if (_promptedThisSession) {
         return false;
       }
-      await prefs.setBool(_keyPermRequestedOnce, true);
+      _promptedThisSession = true;
       permission = await Geolocator.requestPermission();
       return permission == LocationPermission.always ||
           permission == LocationPermission.whileInUse;
@@ -62,8 +60,8 @@ class LocationService {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 40,
-        intervalDuration: const Duration(seconds: 20),
+        distanceFilter: 15,
+        intervalDuration: const Duration(seconds: 5),
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'Purva Route Tracking Active',
           notificationText: 'Live field route & delivery tracking enabled',
@@ -76,7 +74,7 @@ class LocationService {
             defaultTargetPlatform == TargetPlatform.macOS)) {
       return AppleSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 40,
+        distanceFilter: 15,
         pauseLocationUpdatesAutomatically: false,
         allowBackgroundLocationUpdates: true,
         showBackgroundLocationIndicator: true,
@@ -84,7 +82,33 @@ class LocationService {
     }
     return const LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 40,
+      distanceFilter: 15,
+    );
+  }
+
+  /// Foreground-only stream settings without a persistent Android foreground
+  /// notification service — used for Super Admin / Office live store proximity
+  /// and as automatic fallback if Android rejects foreground service startup.
+  static LocationSettings buildForegroundStreamSettings() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+        intervalDuration: const Duration(seconds: 5),
+      );
+    }
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS)) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+        pauseLocationUpdatesAutomatically: false,
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 15,
     );
   }
 
@@ -134,7 +158,7 @@ class LocationService {
         position = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 10),
+            timeLimit: Duration(seconds: 5),
           ),
         );
       } catch (_) {
@@ -143,7 +167,7 @@ class LocationService {
           position = await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
               accuracy: LocationAccuracy.medium,
-              timeLimit: Duration(seconds: 8),
+              timeLimit: Duration(seconds: 4),
             ),
           );
         } catch (_) {

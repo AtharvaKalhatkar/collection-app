@@ -59,12 +59,16 @@ class LocationTrackingService {
   bool _isTracking = false;
   String? _trackedUserId;
   DateTime? _lastCapturedTime;
+  DateTime? _lastLiveFixAt;
+  Future<({double latitude, double longitude})?>? _inFlightFreshFix;
   double? _lastRecordedLat;
   double? _lastRecordedLng;
   String? _activeDateKey;
   ({double latitude, double longitude})? _mockLivePosition;
+  Future<({double latitude, double longitude})?> Function({bool promptIfDenied})?
+      _debugLocationFetcher;
 
-  /// Reactive latest GPS fix for instant 50m store proximity sorting & highlights.
+  /// Reactive latest GPS fix for instant 75m store proximity sorting & highlights.
   final ValueNotifier<({double latitude, double longitude})?>
       livePositionNotifier = ValueNotifier(null);
 
@@ -75,32 +79,99 @@ class LocationTrackingService {
   void setMockLivePosition(double? latitude, double? longitude) {
     if (latitude == null || longitude == null) {
       _mockLivePosition = null;
+      _lastLiveFixAt = null;
+      _inFlightFreshFix = null;
       livePositionNotifier.value = null;
       return;
     }
     final fix = (latitude: latitude, longitude: longitude);
     _mockLivePosition = fix;
+    _lastLiveFixAt = DateTime.now();
     livePositionNotifier.value = fix;
   }
 
-  /// Ensures we have at least one recent GPS fix without prompting repeatedly.
+  @visibleForTesting
+  void setDebugLocationFetcherForTest(
+    Future<({double latitude, double longitude})?> Function({
+      bool promptIfDenied,
+    })? fetcher, {
+    DateTime? lastLiveFixAt,
+  }) {
+    _debugLocationFetcher = fetcher;
+    _inFlightFreshFix = null;
+    if (lastLiveFixAt != null) {
+      _lastLiveFixAt = lastLiveFixAt;
+    }
+  }
+
+  static bool shouldRecordFieldTimelineForRole(UserModel? user) =>
+      _shouldRecordFieldTimeline(user);
+
+  static bool _shouldRecordFieldTimeline(UserModel? user) {
+    return user != null &&
+        user.isActive &&
+        !user.isSuperAdmin &&
+        !user.isOffice;
+  }
+
+  void _updateLiveFix(double latitude, double longitude) {
+    _lastLiveFixAt = DateTime.now();
+    if (_mockLivePosition == null) {
+      livePositionNotifier.value = (latitude: latitude, longitude: longitude);
+    }
+  }
+
+  /// Ensures we have a recent GPS fix for all logged-in roles, refreshing when
+  /// empty or older than [maxAge] and restarting a dropped live stream.
   Future<({double latitude, double longitude})?> ensureFreshPosition({
     bool promptIfDenied = false,
+    Duration maxAge = const Duration(seconds: 15),
   }) async {
     if (_mockLivePosition != null) return _mockLivePosition;
-    if (SupabaseService().isTestMode) return livePositionNotifier.value;
-    if (livePositionNotifier.value != null) return livePositionNotifier.value;
-    try {
-      final loc = await LocationService.getCurrentLocation(
-        promptIfDenied: promptIfDenied,
-      );
-      if (loc != null && _mockLivePosition == null) {
-        livePositionNotifier.value = loc;
-      }
-      return loc;
-    } catch (_) {
+    if (SupabaseService().isTestMode && _debugLocationFetcher == null) {
       return livePositionNotifier.value;
     }
+
+    if (_isTracking && _positionStreamSub == null) {
+      unawaited(_ensurePermissionOnceAndStartStream());
+    }
+
+    final current = livePositionNotifier.value;
+    final lastAt = _lastLiveFixAt;
+    if (!promptIfDenied &&
+        current != null &&
+        lastAt != null &&
+        DateTime.now().difference(lastAt) < maxAge) {
+      return current;
+    }
+
+    final pending = _inFlightFreshFix;
+    if (pending != null) return pending;
+
+    final future = () async {
+      try {
+        final fetcher = _debugLocationFetcher;
+        final loc = await (fetcher != null
+            ? fetcher(promptIfDenied: promptIfDenied)
+            : LocationService.getCurrentLocation(
+                promptIfDenied: promptIfDenied,
+              ));
+        if (loc != null) {
+          _updateLiveFix(loc.latitude, loc.longitude);
+          if (_isTracking && _positionStreamSub == null) {
+            unawaited(_ensurePermissionOnceAndStartStream());
+          }
+          return loc;
+        }
+        return livePositionNotifier.value;
+      } catch (_) {
+        return livePositionNotifier.value;
+      } finally {
+        _inFlightFreshFix = null;
+      }
+    }();
+    _inFlightFreshFix = future;
+    return future;
   }
 
   bool get isTracking => _isTracking;
@@ -132,7 +203,8 @@ class LocationTrackingService {
     }
   }
 
-  /// Keeps continuous background/foreground tracking synchronized with current Auth state.
+  /// Keeps live GPS proximity (and field timeline tracking for field roles)
+  /// synchronized with current Auth state across ALL logins.
   void syncWithAuth({
     required AuthProvider auth,
     required CollectionProvider collectionProvider,
@@ -141,17 +213,16 @@ class LocationTrackingService {
     _activeCollectionProvider = collectionProvider;
     if (SupabaseService().isTestMode) return;
     final user = auth.currentUser;
-    if (user == null || !user.isActive || user.isSuperAdmin || user.isOffice) {
+    if (user == null || !user.isActive) {
       if (_isTracking) stopTracking();
       return;
     }
     startTracking(auth: auth, collectionProvider: collectionProvider);
   }
 
-  /// Starts continuous live location tracking ONLY for field staff roles
-  /// (Sales & Collection, Sales / Order Booking, Collection, Delivery Driver).
-  /// Requests location permission at most once, then streams continuous updates
-  /// across app usage, resumes, and screen transitions.
+  /// Starts continuous live GPS updates for ALL active logins (so 75m green
+  /// store proximity works in every role), while persisting field timeline logs
+  /// ONLY for field roles (never Super Admin / Office).
   void startTracking({
     required AuthProvider auth,
     required CollectionProvider collectionProvider,
@@ -161,7 +232,7 @@ class LocationTrackingService {
 
     if (SupabaseService().isTestMode) return;
     final user = auth.currentUser;
-    if (user == null || !user.isActive || user.isSuperAdmin || user.isOffice) return;
+    if (user == null || !user.isActive) return;
 
     if (_isTracking && _trackedUserId == user.id) {
       if (_positionStreamSub == null) {
@@ -186,7 +257,10 @@ class LocationTrackingService {
     });
 
     _periodicTimer?.cancel();
-    _periodicTimer = Timer.periodic(const Duration(seconds: 120), (_) {
+    final periodicInterval = _shouldRecordFieldTimeline(user)
+        ? const Duration(seconds: 120)
+        : const Duration(seconds: 45);
+    _periodicTimer = Timer.periodic(periodicInterval, (_) {
       if (_activeAuth != null && _activeCollectionProvider != null) {
         _captureAndSync(_activeAuth!, _activeCollectionProvider!);
       }
@@ -199,18 +273,24 @@ class LocationTrackingService {
     if (!granted || !_isTracking) return;
     if (_positionStreamSub != null) return;
 
-    try {
+    final user = _activeAuth?.currentUser;
+    final useBackgroundService = _shouldRecordFieldTimeline(user);
+    final primarySettings = useBackgroundService
+        ? LocationService.buildContinuousSettings()
+        : LocationService.buildForegroundStreamSettings();
+
+    void listenWithSettings(LocationSettings settings, {required bool allowFallback}) {
       _positionStreamSub = Geolocator.getPositionStream(
-        locationSettings: LocationService.buildContinuousSettings(),
+        locationSettings: settings,
       ).listen(
         (pos) async {
-          if (_mockLivePosition == null) {
-            livePositionNotifier.value = (
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-            );
+          _updateLiveFix(pos.latitude, pos.longitude);
+          if (!_isTracking ||
+              _activeAuth == null ||
+              _activeCollectionProvider == null) {
+            return;
           }
-          if (!_isTracking || _activeAuth == null || _activeCollectionProvider == null) {
+          if (!_shouldRecordFieldTimeline(_activeAuth!.currentUser)) {
             return;
           }
           final elapsedSec = _lastCapturedTime == null
@@ -235,10 +315,41 @@ class LocationTrackingService {
         },
         onError: (e) {
           debugPrint('Continuous GPS stream notice: $e');
+          final sub = _positionStreamSub;
+          _positionStreamSub = null;
+          sub?.cancel();
+          if (allowFallback && _isTracking) {
+            try {
+              listenWithSettings(
+                LocationService.buildForegroundStreamSettings(),
+                allowFallback: false,
+              );
+            } catch (err) {
+              debugPrint('Foreground GPS fallback notice: $err');
+            }
+          }
+        },
+        onDone: () {
+          _positionStreamSub = null;
         },
       );
+    }
+
+    try {
+      listenWithSettings(primarySettings, allowFallback: useBackgroundService);
     } catch (e) {
       debugPrint('Position stream start notice: $e');
+      _positionStreamSub = null;
+      if (useBackgroundService && _isTracking) {
+        try {
+          listenWithSettings(
+            LocationService.buildForegroundStreamSettings(),
+            allowFallback: false,
+          );
+        } catch (err) {
+          debugPrint('Foreground GPS fallback start notice: $err');
+        }
+      }
     }
   }
 
@@ -270,7 +381,8 @@ class LocationTrackingService {
     _trackedUserId = null;
   }
 
-  /// Manually triggers an immediate GPS fix and syncs to cloud.
+  /// Manually triggers an immediate GPS fix for live 75m proximity (all logins)
+  /// and syncs to cloud timeline for field staff.
   Future<bool> captureImmediate({
     required AuthProvider auth,
     required CollectionProvider collectionProvider,
@@ -296,16 +408,21 @@ class LocationTrackingService {
     await _resetIfDayRolledOver();
     final user = auth.currentUser;
     if (user == null || !user.isActive) return false;
-    // Do NOT record Super Admin / Office desk locations into field timeline
-    if (user.isSuperAdmin || user.isOffice) return false;
 
     try {
-      final loc = await LocationService.getCurrentLocation(
-        promptIfDenied: promptIfDenied,
-      );
+      final fetcher = _debugLocationFetcher;
+      final loc = await (fetcher != null
+          ? fetcher(promptIfDenied: promptIfDenied)
+          : LocationService.getCurrentLocation(
+              promptIfDenied: promptIfDenied,
+            ));
       if (loc == null) return false;
-      if (_mockLivePosition == null) {
-        livePositionNotifier.value = loc;
+      _updateLiveFix(loc.latitude, loc.longitude);
+
+      // Do NOT record Super Admin / Office desk locations into field timeline,
+      // while returning true so live 75m store proximity refreshes cleanly.
+      if (!_shouldRecordFieldTimeline(user)) {
+        return true;
       }
 
       return await _recordCoordinates(

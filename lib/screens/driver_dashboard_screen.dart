@@ -100,6 +100,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           auth: auth,
           collectionProvider: provider,
         );
+        LocationTrackingService().ensureFreshPosition();
       }
     });
   }

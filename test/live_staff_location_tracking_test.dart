@@ -134,9 +134,11 @@ void main() {
       expect(testShopResult, equals('Wagholi, Pune'));
     });
 
-    test('LocationService continuous settings and one-time permission flag are configured safely', () {
+    test('LocationService continuous and foreground stream settings are configured safely for 75m proximity', () {
       final settings = LocationService.buildContinuousSettings();
-      expect(settings.distanceFilter, 40);
+      final fgSettings = LocationService.buildForegroundStreamSettings();
+      expect(settings.distanceFilter, 15);
+      expect(fgSettings.distanceFilter, 15);
       expect(LocationTrackingService().isTracking, isFalse);
     });
   });

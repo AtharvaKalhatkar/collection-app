@@ -4,16 +4,19 @@ import '../models/shop_model.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/currency_formatter.dart';
 
-/// Shared 50m geofence helpers & cross-firm due alert utilities for field staff
-/// (Order, Collection, Delivery Driver).
+/// Shared 75m geofence helpers & cross-firm due alert utilities for field staff
+/// (Order, Collection, Delivery Driver) and live admin/office store views.
 class ShopProximityHelper {
-  static const double radiusMeters = 50.0;
+  static const double radiusMeters = 75.0;
   static const Color nearbyFillColor = Color(0xFFECFDF5);
   static const Color nearbyBorderColor = Color(0xFF86EFAC);
   static const Color nearbyAccentColor = Color(0xFF15803D);
 
+  static final RegExp _pinLatLngRegex = RegExp(
+    r'!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)',
+  );
   static final RegExp _urlLatLngRegex = RegExp(
-    r'(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)',
+    r'(-?\d{1,2}\.\d+)(?:[,\s]+|%2[Cc])(-?\d{1,3}\.\d+)',
   );
 
   /// Resolves real GPS coordinates from a [ShopModel]'s fields or URL.
@@ -30,6 +33,15 @@ class ShopProximityHelper {
     }
     final url = shop.locationUrl?.trim() ?? '';
     if (url.isNotEmpty) {
+      // Prefer exact pin coords (!3dLAT!4dLNG) over viewport camera (@LAT,LNG).
+      final pinMatch = _pinLatLngRegex.firstMatch(url);
+      if (pinMatch != null) {
+        final lat = double.tryParse(pinMatch.group(1)!);
+        final lng = double.tryParse(pinMatch.group(2)!);
+        if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
+          return (latitude: lat, longitude: lng);
+        }
+      }
       final match = _urlLatLngRegex.firstMatch(url);
       if (match != null) {
         final lat = double.tryParse(match.group(1)!);
@@ -71,7 +83,7 @@ class ShopProximityHelper {
     return '${meters.round()}m away';
   }
 
-  /// Floats items within [maxMeters] (50m) to the top sorted closest-first,
+  /// Floats items within [maxMeters] (75m) to the top sorted closest-first,
   /// while preserving the exact original order of every item outside the radius.
   static List<T> sortByProximity<T>(
     List<T> items, {

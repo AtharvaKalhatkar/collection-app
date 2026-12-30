@@ -92,7 +92,7 @@ void main() {
 
   group('SuperAdmin Location outlet selection & LocationDashboardScreen', () {
     testWidgets(
-      'SuperAdmin selects route -> ticks outlets -> saves, and Location login shows only selected outlets, mobile/location, nearest sorting, 50m green highlight, Route Map, and Open Location',
+      'SuperAdmin selects route -> ticks outlets -> saves, and Location login shows only selected outlets, mobile/location, nearest sorting, 75m green highlight, Route Map, and Open Location',
       (tester) async {
         final fakeLauncher = _FakeUrlLauncher();
         UrlLauncherPlatform.instance = fakeLauncher;
@@ -274,14 +274,14 @@ void main() {
         expect(find.text('9876543210'), findsOneWidget);
         expect(find.text('9822001122'), findsOneWidget);
 
-        // Nearest banner shows Gamma Super Mart (within 50m)
+        // Nearest banner shows Gamma Super Mart (within 75m)
         expect(
           find.byKey(const ValueKey('location_nearest_card')),
           findsOneWidget,
         );
         expect(find.textContaining('AT NEAREST OUTLET'), findsOneWidget);
 
-        // Nearest outlet (Gamma, <= 50m) sorts ABOVE Alpha and highlights light green!
+        // Nearest outlet (Gamma, <= 75m) sorts ABOVE Alpha and highlights light green!
         final gammaTop = tester
             .getTopLeft(
               find.byKey(const ValueKey('location_outlet_card_shop_gamma')),

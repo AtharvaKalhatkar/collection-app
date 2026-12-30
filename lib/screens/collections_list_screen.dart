@@ -512,9 +512,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     auth: auth,
                     provider: provider,
                     hintWhenNearby:
-                        'Location on • Stores within 50 m float to top & highlight light green',
+                        'Location on • Stores within 75 m float to top & highlight light green',
                     hintWhenOffline:
-                        'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+                        'Location off • Tap “Refresh Location” to highlight outlets within 75 m',
                   ),
                   // Filter Bar
                   Container(
@@ -1498,9 +1498,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     auth: auth,
                     provider: provider,
                     hintWhenNearby:
-                        'Location on • Stores within 50 m float to top & highlight light green',
+                        'Location on • Stores within 75 m float to top & highlight light green',
                     hintWhenOffline:
-                        'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+                        'Location off • Tap “Refresh Location” to highlight outlets within 75 m',
                   ),
                   // Filter bar for invoices
                   Container(

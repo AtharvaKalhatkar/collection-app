@@ -64,6 +64,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       setState(() {
         _currentIndex = index;
       });
+      LocationTrackingService().ensureFreshPosition();
     }
   }
 

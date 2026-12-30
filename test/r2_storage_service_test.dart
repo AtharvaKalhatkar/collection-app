@@ -403,9 +403,9 @@ void main() {
     );
   });
 
-  group('Collection 50m proximity sorting & light green UI', () {
+  group('Collection 75m proximity sorting & light green UI', () {
     testWidgets(
-      'MakeCollectionScreen and CollectionsListScreen float <=50m outlets to top in slight green',
+      'MakeCollectionScreen and CollectionsListScreen float <=75m outlets to top in slight green',
       (WidgetTester tester) async {
         SharedPreferences.setMockInitialValues({
           'forced_clean_transactions_v5': true,
@@ -506,8 +506,8 @@ void main() {
           syncPendingBill: false,
         );
 
-        // GPS inside 50m of nearShop (18.86545, 73.89805 is ~12m away)
-        LocationTrackingService().setMockLivePosition(18.86545, 73.89805);
+        // GPS inside 75m of nearShop (18.86480, 73.89800 is ~61m away)
+        LocationTrackingService().setMockLivePosition(18.86480, 73.89800);
 
         final auth = AuthProvider();
         await tester.pumpWidget(
@@ -521,10 +521,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('NEARBY OUTLETS WITHIN 50 M'), findsOneWidget);
+        expect(find.textContaining('NEARBY OUTLETS WITHIN 75 M'), findsOneWidget);
         expect(find.text('Near Chowk Mart'), findsOneWidget);
 
-        // Now verify CollectionsListScreen (Ledger + Invoices tabs) floats <=50m outlet on top in light green
+        // Now verify CollectionsListScreen (Ledger + Invoices tabs) floats <=75m outlet on top in light green
         await tester.pumpWidget(
           MultiProvider(
             providers: [
