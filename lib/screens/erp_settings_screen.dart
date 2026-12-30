@@ -980,14 +980,27 @@ class _SeriesEditor extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  'Next bill:  $nextInvoice',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                    color: TallyPalette.textDark,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Next bill:  $nextInvoice',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: TallyPalette.textDark,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (nextInvoice != series.preview())
+                      Text(
+                        'Skipped past existing higher invoice(s) in this format to avoid duplicates.',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: TallyPalette.textMuted,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],

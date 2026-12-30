@@ -55,6 +55,14 @@ class InvoiceSeriesConfig {
     );
   }
 
+  static int _pow10(int exponent) {
+    var result = 1;
+    for (var i = 0; i < exponent; i++) {
+      result *= 10;
+    }
+    return result;
+  }
+
   /// Extract only this series' counter, never a date or another series' number.
   /// A date restricts matching to that period; otherwise accept any period.
   int? numberFrom(String invoice, {DateTime? date}) {
@@ -75,7 +83,40 @@ class InvoiceSeriesConfig {
       '^$stem$boundary([0-9]+)\$',
       caseSensitive: false,
     ).firstMatch(invoice.trim());
-    return match == null ? null : int.tryParse(match.group(1)!);
+    if (match == null) return null;
+    final rawDigits = match.group(1)!;
+    final parsed = int.tryParse(rawDigits);
+    if (parsed == null || !_matchesDigitWidth(rawDigits, parsed)) {
+      return null;
+    }
+    return parsed;
+  }
+
+  bool _matchesDigitWidth(String rawDigits, int parsed) {
+    final pad = numberPadding < 1 ? 1 : numberPadding;
+    if (rawDigits.length == pad) return true;
+
+    // Unpadded series (padding == 1): accept any non-zero-padded counter.
+    if (pad == 1) return !rawDigits.startsWith('0');
+
+    // Legacy shorter numbers (e.g. P6940 on a 9-digit series) or extra leading
+    // zeros belong to a different series format.
+    if (rawDigits.length < pad || rawDigits.startsWith('0')) return false;
+
+    final minNext = nextNumber <= 0 ? 1 : nextNumber;
+    final nextWidth = minNext.toString().length;
+    if (rawDigits.length == nextWidth) return true;
+    if (pad > 14) return false;
+
+    // Allow natural sequential rollover (e.g. M999 -> M1000 with padding 3),
+    // while ignoring typo outliers like 10-digit P2262706939 on a 9-digit
+    // P262707122 series.
+    final threshold = _pow10(pad);
+    final nearRollover = minNext >= threshold - (threshold ~/ 10);
+    return nearRollover &&
+        rawDigits.length == pad + 1 &&
+        parsed >= threshold &&
+        parsed < threshold * 2;
   }
 
   String periodLabel(DateTime date) {

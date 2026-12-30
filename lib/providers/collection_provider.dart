@@ -13572,7 +13572,12 @@ _Daily Collection Pro Cash Verification_
   /// Keeps the series' next number ahead of the bill just saved.
   Future<void> advanceSalesInvoiceSeries(String firm, String billNumber) async {
     final series = _erpSettings.seriesFor(firm);
-    final saved = series.numberFrom(billNumber) ?? 0;
+    final saved =
+        series.numberFrom(
+          billNumber,
+          date: series.restartEachPeriod ? DateTime.now() : null,
+        ) ??
+        0;
     if (saved <= 0) return;
     final current = series.nextNumber <= 0 ? 1 : series.nextNumber;
     if (saved + 1 <= current) return;

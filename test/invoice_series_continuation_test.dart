@@ -236,4 +236,114 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  test(
+    'ignores wider typo and legacy short bills when computing next series number',
+    () async {
+      const purva9 = InvoiceSeriesConfig(
+        prefix: 'P',
+        separator: '',
+        periodToken: InvoicePeriodToken.none,
+        nextNumber: 262707122,
+        numberPadding: 9,
+        restartEachPeriod: false,
+      );
+      await provider.updateErpSettings(
+        provider.erpSettings.copyWith(
+          salesSeries: {
+            ...provider.erpSettings.salesSeries,
+            'purva': purva9,
+          },
+        ),
+      );
+      // 10-digit typo P2262706939 (extra leading '2') and legacy 4-digit P6940
+      // must not hijack a 9-digit series set to P262707122.
+      await pending('Purva Enterprises', 'P2262706939');
+      await pending('Purva Enterprises', 'P6940');
+      await pending('Purva Enterprises', 'P262707100');
+      expect(
+        provider.generateNextSalesInvoiceNumber(
+          'Purva Enterprises',
+          seriesOverride: purva9,
+        ),
+        'P262707122',
+      );
+      expect(
+        provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+        'P262707122',
+      );
+
+      // Saving a mismatched-width invoice number must not corrupt nextNumber.
+      await provider.advanceSalesInvoiceSeries(
+        'Purva Enterprises',
+        'P2262706939',
+      );
+      expect(
+        provider.erpSettings.seriesFor('Purva Enterprises').nextNumber,
+        262707122,
+      );
+
+      // Exact configured-number collision still advances by 1 cleanly.
+      await pending('Purva Enterprises', 'P262707122');
+      expect(
+        provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+        'P262707123',
+      );
+    },
+  );
+
+  testWidgets(
+    'ERP Settings Next bill preview honors P + 9-digit Next number 262707122 despite P2262706939 in DB',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await provider.updateErpSettings(
+        provider.erpSettings.copyWith(
+          salesSeries: {
+            ...provider.erpSettings.salesSeries,
+            'purva': const InvoiceSeriesConfig(
+              prefix: 'P',
+              separator: '',
+              periodToken: InvoicePeriodToken.none,
+              nextNumber: 2262706940,
+              numberPadding: 9,
+              restartEachPeriod: false,
+            ),
+          },
+        ),
+      );
+      await pending('Purva Enterprises', 'P2262706939');
+      await pending('Purva Enterprises', 'P262707100');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: const MaterialApp(home: ErpSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('INVOICE SERIES'));
+      await tester.pumpAndSettle();
+
+      final nextNumField = find.byWidgetPredicate(
+        (w) => w is TextField && w.controller?.text == '2262706940',
+      );
+      expect(nextNumField, findsOneWidget);
+      await tester.enterText(nextNumField, '262707122');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Next bill:  P262707122'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('erp_settings_save_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        provider.generateNextSalesInvoiceNumber('Purva Enterprises'),
+        'P262707122',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
