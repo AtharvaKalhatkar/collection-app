@@ -699,12 +699,46 @@ using (bucket_id = 'product-images');
       fetchStringListConfigWithStatus('cfg_deleted_pending_bills');
 
   Future<bool> saveDeletedPendingBillTombstones(List<String> billIds) {
-    final bounded = billIds.length > 500
-        ? billIds.sublist(billIds.length - 500)
+    final bounded = billIds.length > 1000
+        ? billIds.sublist(billIds.length - 1000)
         : billIds;
     return saveStringListConfig(
       'cfg_deleted_pending_bills',
       'Deleted Pending Bills Tombstones',
+      bounded,
+    );
+  }
+
+  /// Cross-device tombstone list so deleted Sales Bills cannot resurrect after
+  /// refresh or concurrent sync from another device. Capped to recent 1000 IDs.
+  Future<CloudFetchResult<String>>
+  fetchDeletedSalesBillTombstonesWithStatus() =>
+      fetchStringListConfigWithStatus('cfg_deleted_sales_bills');
+
+  Future<bool> saveDeletedSalesBillTombstones(List<String> billIds) {
+    final bounded = billIds.length > 1000
+        ? billIds.sublist(billIds.length - 1000)
+        : billIds;
+    return saveStringListConfig(
+      'cfg_deleted_sales_bills',
+      'Deleted Sales Bills Tombstones',
+      bounded,
+    );
+  }
+
+  /// Cross-device tombstone list so deleted Purchase Bills cannot resurrect
+  /// after refresh or concurrent sync from another device. Capped to 1000 IDs.
+  Future<CloudFetchResult<String>>
+  fetchDeletedPurchaseBillTombstonesWithStatus() =>
+      fetchStringListConfigWithStatus('cfg_deleted_purchase_bills');
+
+  Future<bool> saveDeletedPurchaseBillTombstones(List<String> billIds) {
+    final bounded = billIds.length > 1000
+        ? billIds.sublist(billIds.length - 1000)
+        : billIds;
+    return saveStringListConfig(
+      'cfg_deleted_purchase_bills',
+      'Deleted Purchase Bills Tombstones',
       bounded,
     );
   }
@@ -1327,6 +1361,8 @@ using (bucket_id = 'product-images');
           .timeout(const Duration(seconds: 20));
       await saveDeletedOrderTombstones(const []);
       await saveDeletedPendingBillTombstones(const []);
+      await saveDeletedSalesBillTombstones(const []);
+      await saveDeletedPurchaseBillTombstones(const []);
       await saveTransactionResetEpoch((resetEpoch ?? DateTime.now()).toUtc());
       _setCloudOnline(true);
       debugPrint(

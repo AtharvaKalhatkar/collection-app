@@ -403,7 +403,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Open F6 New Receipt Wizard -> Cash is selected by default
+        // Open F6 New Receipt Wizard -> Cash is selected by default (ERP hides mobile Cash Counter)
         await tester.tap(find.byKey(const ValueKey('erp_receipt_new_btn')));
         await tester.pumpAndSettle();
 
@@ -415,25 +415,13 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
+        expect(find.byKey(const ValueKey('split_cash_counter')), findsNothing);
+        expect(find.text('Show QR'), findsNothing);
+        expect(find.text('Capture cheque photo'), findsNothing);
+
         await tester.tap(
           find.byKey(const ValueKey('receipt_wizard_accept_btn')),
         );
-        await tester.pumpAndSettle();
-
-        // Cash Counter bottom sheet opens for Cash receipt!
-        expect(find.byKey(const ValueKey('split_cash_counter')), findsOneWidget);
-        await tester.enterText(
-          find.byKey(const ValueKey('cash_denomination_count_500')),
-          '2',
-        );
-        await tester.pumpAndSettle();
-
-        final modalSubmit = find
-            .byKey(const ValueKey('split_payment_submit_btn'))
-            .last;
-        await tester.ensureVisible(modalSubmit);
-        await tester.pumpAndSettle();
-        await tester.tap(modalSubmit);
         await tester.pumpAndSettle();
 
         expect(find.text('Accept Receipt Voucher?'), findsOneWidget);
@@ -441,10 +429,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(provider.collections.length, 1);
-        expect(provider.collections.first.cashDenominations, {500: 2});
-
-        // Notes summary is immediately visible in Billing ERP Receipts Recorded list!
-        expect(find.textContaining('Notes: ₹500×2'), findsOneWidget);
+        expect(provider.collections.first.collectedAmount, 1000);
+        expect(provider.collections.first.cashDenominations, isNull);
       },
     );
 

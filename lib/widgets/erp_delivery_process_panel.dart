@@ -1087,6 +1087,10 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                     ),
                                                   );
                                                   if (ok != true) return;
+                                                  final messenger =
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      );
                                                   final linkedSales = provider
                                                       .salesBills
                                                       .where(
@@ -1114,24 +1118,44 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                                         .toLowerCase()),
                                                       )
                                                       .firstOrNull;
-                                                  if (linkedSales != null) {
-                                                    await provider
-                                                        .deleteSalesBill(
-                                                          linkedSales.id,
-                                                          reverseStock: true,
-                                                        );
-                                                  } else if (bill != null) {
-                                                    await provider
-                                                        .deletePendingBill(
-                                                          bill.id,
-                                                        );
-                                                  } else {
-                                                    await provider
-                                                        .unassignDispatch(
-                                                          d.pendingBillId,
-                                                          updatePendingStatus:
-                                                              false,
-                                                        );
+                                                  try {
+                                                    if (linkedSales != null) {
+                                                      await provider
+                                                          .deleteSalesBill(
+                                                            linkedSales.id,
+                                                            reverseStock: true,
+                                                            detachSharedReceipts:
+                                                                true,
+                                                          );
+                                                    } else if (bill != null) {
+                                                      await provider
+                                                          .deletePendingBill(
+                                                            bill.id,
+                                                            detachSharedReceipts:
+                                                                true,
+                                                          );
+                                                    } else {
+                                                      await provider
+                                                          .unassignDispatch(
+                                                            d.pendingBillId,
+                                                            updatePendingStatus:
+                                                                false,
+                                                          );
+                                                    }
+                                                  } catch (e) {
+                                                    if (context.mounted) {
+                                                      messenger.showSnackBar(
+                                                        SnackBar(
+                                                          backgroundColor:
+                                                              const Color(
+                                                                0xFF991B1B,
+                                                              ),
+                                                          content: Text(
+                                                            'Could not delete #${d.billNumber}: $e',
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }
                                                   }
                                                 },
                                               ),

@@ -179,9 +179,9 @@ void main() {
     await shortcut(tester, LogicalKeyboardKey.escape);
     expect(tester.widget<TextField>(amount).controller!.text, '123');
     await shortcut(tester, LogicalKeyboardKey.keyS, ctrl: true);
-    expect(find.text('Cash Counter & Receipt'), findsOneWidget);
+    expect(find.text('Accept Receipt Voucher?'), findsOneWidget);
     await shortcut(tester, LogicalKeyboardKey.keyS, ctrl: true);
-    expect(find.text('Cash Counter & Receipt'), findsOneWidget);
+    expect(find.text('Accept Receipt Voucher?'), findsOneWidget);
     expect(provider.collections, isEmpty);
     expect(tester.takeException(), isNull);
   });

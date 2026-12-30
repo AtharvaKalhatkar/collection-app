@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../models/payment_mode.dart';
 import '../models/pending_bill_model.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/payment_bank_options.dart';
 import 'cash_counter_card.dart';
 import 'cheque_camera_capture.dart';
 import '../services/cheque_ocr_service.dart';
@@ -74,6 +75,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
   final bool showCashCounter;
   final bool showCashCounterOnCash;
   final bool requireCashCounter;
+  final bool erpMode;
   final bool compact;
   final double availableOutletAdvance;
   final Map<PaymentMode, double>? initialModeAmounts;
@@ -104,6 +106,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
     this.showCashCounter = false,
     this.showCashCounterOnCash = false,
     this.requireCashCounter = true,
+    this.erpMode = false,
     this.compact = false,
     this.availableOutletAdvance = 0.0,
     this.initialModeAmounts,
@@ -149,6 +152,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   final TextEditingController _discountCtrl = TextEditingController();
   bool _excessAsAdvance = true;
   final Set<PaymentMode> _selectedModes = {};
+  late String _receivingFirm;
   String? _selectedBank;
   DateTime? _chequeDate;
   String? _chequePhotoBase64;
@@ -182,6 +186,9 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
       _clearCashCounterCounts();
 
       _excessAsAdvance = widget.initialExcessAsAdvance;
+      _receivingFirm = widget.firmName == 'Manas Sales'
+          ? 'Manas Sales'
+          : 'Purva Enterprises';
       if (widget.initialDiscount > 0.001) {
         _discountCtrl.text = _fmtInit(widget.initialDiscount);
       } else {
@@ -192,6 +199,9 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               widget.initialBankName!.trim().isNotEmpty)
           ? widget.initialBankName
           : null;
+      if (_selectedBank != null) {
+        _receivingFirm = firmForPaymentBank(_selectedBank!);
+      }
       _refNoCtrl.text = widget.initialReferenceNumber ?? '';
       _chequeBankCtrl.text = widget.initialChequeBankName ?? '';
       _chequeNoCtrl.text = widget.initialChequeNumber ?? '';
@@ -427,10 +437,23 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   }
 
   List<String> _bankOptions() {
-    final isPurva = widget.firmName == 'Purva Enterprises';
-    return isPurva
-        ? const ['Union Bank', 'RSBL']
-        : const ['CC Bank', 'Current Bank'];
+    final firm = widget.erpMode
+        ? _receivingFirm
+        : (widget.firmName == 'Manas Sales'
+              ? 'Manas Sales'
+              : 'Purva Enterprises');
+    final modes = <PaymentMode>[
+      if (_upiAmt > 0.001) PaymentMode.upi,
+      if (_bankAmt > 0.001) PaymentMode.netBanking,
+      if (_chequeAmt > 0.001 || _selectedModes.contains(PaymentMode.cheque))
+        PaymentMode.cheque,
+    ];
+    if (modes.isEmpty) {
+      return paymentBanksForFirm(firm, PaymentMode.netBanking);
+    }
+    return {
+      for (final mode in modes) ...paymentBanksForFirm(firm, mode),
+    }.toList();
   }
 
   void _submit() {
@@ -438,9 +461,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     final total = _totalReceiving;
     final counts = _cashCounts();
     final returnCounts = _cashReturnCounts();
-    if (((widget.showCashCounter && widget.requireCashCounter) ||
-            ((counts.isNotEmpty || returnCounts.isNotEmpty) &&
-                (widget.showCashCounter || widget.showCashCounterOnCash))) &&
+    final allowCashCounter = !widget.erpMode &&
+        (widget.showCashCounter || widget.showCashCounterOnCash);
+    if (((!widget.erpMode && widget.showCashCounter && widget.requireCashCounter) ||
+            ((counts.isNotEmpty || returnCounts.isNotEmpty) && allowCashCounter)) &&
         _cashAmt > 0.001) {
       final err = validateCashCounterEntry(
         cashAmount: _cashAmt,
@@ -495,6 +519,12 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     final chqBank = _chequeBankCtrl.text.trim().isEmpty
         ? null
         : _chequeBankCtrl.text.trim();
+    final typedNote = _noteCtrl.text.trim();
+    final combinedNote = [
+      if (typedNote.isNotEmpty) typedNote,
+      if (widget.erpMode && _chequeAmt > 0.001 && chqBank != null)
+        'Cheque issuing bank: $chqBank',
+    ].join(' | ');
 
     final legs =
         <
@@ -534,9 +564,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
             (
               mode: PaymentMode.cheque,
               amount: _chequeAmt,
-              bankName:
-                  chqBank ??
-                  ((_upiAmt > 0 || _bankAmt > 0) ? resolvedBank : null),
+              bankName: widget.erpMode
+                  ? resolvedBank
+                  : (chqBank ??
+                        ((_upiAmt > 0 || _bankAmt > 0) ? resolvedBank : null)),
               chequeNumber: chq,
               referenceNumber: null,
             ),
@@ -546,20 +577,18 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
       SplitPaymentResult(
         legs: legs,
         cashDenominations:
-            (widget.showCashCounter || widget.showCashCounterOnCash) &&
-                _cashAmt > 0.001 &&
-                counts.isNotEmpty
+            allowCashCounter && _cashAmt > 0.001 && counts.isNotEmpty
             ? Map.unmodifiable(counts)
             : null,
         cashReturnedDenominations:
-            (widget.showCashCounter || widget.showCashCounterOnCash) &&
-                _cashAmt > 0.001 &&
-                returnCounts.isNotEmpty
+            allowCashCounter && _cashAmt > 0.001 && returnCounts.isNotEmpty
             ? Map.unmodifiable(returnCounts)
             : null,
         chequeDate: _chequeAmt > 0.001 ? _chequeDate : null,
-        chequePhotoBase64: _chequeAmt > 0.001 ? _chequePhotoBase64 : null,
-        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        chequePhotoBase64: !widget.erpMode && _chequeAmt > 0.001
+            ? _chequePhotoBase64
+            : null,
+        note: combinedNote.isEmpty ? null : combinedNote,
         discountAmount: adj.discount,
         advanceCredited: adj.advanceCredited,
       ),
@@ -622,10 +651,11 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   @override
   Widget build(BuildContext context) {
     final banks = _bankOptions();
-    final effectiveBank =
-        (_selectedBank != null && banks.contains(_selectedBank))
-        ? _selectedBank
-        : banks.first;
+    final effectiveBank = banks.isEmpty
+        ? null
+        : ((_selectedBank != null && banks.contains(_selectedBank))
+              ? _selectedBank
+              : banks.first);
     final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
     final adj = computePaymentAdjustments(
       billDue: widget.balanceDue,
@@ -637,12 +667,14 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     final needsOnlineBankOrRef = _upiAmt > 0 || _bankAmt > 0;
     final hasChequeAmt =
         _chequeAmt > 0 || _selectedModes.contains(PaymentMode.cheque);
+    final needsFirmBankSelector =
+        needsOnlineBankOrRef || (widget.erpMode && hasChequeAmt);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.showCashCounter) ...[
+        if (!widget.erpMode && widget.showCashCounter) ...[
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -863,27 +895,53 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               ),
             ],
           ),
-          if (widget.showCashCounterOnCash && _cashAmt > 0.001) ...[
+          if (!widget.erpMode &&
+              widget.showCashCounterOnCash &&
+              _cashAmt > 0.001) ...[
             const SizedBox(height: 10),
             _buildCashCounter(),
           ],
         ],
-        if (needsOnlineBankOrRef) ...[
+        if (needsFirmBankSelector) ...[
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (widget.erpMode)
+                ...const [
+                  ('Purva Enterprises', 'Purva A/c'),
+                  ('Manas Sales', 'Manas A/c'),
+                ].map(
+                  (f) => ChoiceChip(
+                    key: ValueKey('split_erp_firm_${f.$1}'),
+                    label: Text(
+                      f.$2,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: _receivingFirm == f.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() {
+                      _receivingFirm = f.$1;
+                      final opts = _bankOptions();
+                      _selectedBank = opts.isNotEmpty ? opts.first : null;
+                    }),
+                  ),
+                ),
               ...banks.map(
                 (b) => ChoiceChip(
+                  key: ValueKey('split_bank_chip_$b'),
                   label: Text(b, style: const TextStyle(fontSize: 11)),
                   selected: effectiveBank == b,
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => setState(() => _selectedBank = b),
                 ),
               ),
-              if (_upiAmt > 0)
+              if (!widget.erpMode && _upiAmt > 0)
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -900,49 +958,52 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                     style: TextStyle(fontSize: 11.5),
                   ),
                 ),
-              SizedBox(
-                width: 148,
-                child: TextField(
-                  controller: _refNoCtrl,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: const InputDecoration(
-                    labelText: 'UTR / Ref No',
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
+              if (needsOnlineBankOrRef)
+                SizedBox(
+                  width: 148,
+                  child: TextField(
+                    controller: _refNoCtrl,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: const InputDecoration(
+                      labelText: 'UTR / Ref No',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(),
                     ),
-                    border: OutlineInputBorder(),
                   ),
                 ),
-              ),
             ],
           ),
         ],
         if (hasChequeAmt) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            key: const ValueKey('split_cheque_scan_button'),
-            onPressed: _isReadingCheque ? null : _scanChequePhoto,
-            icon: _isReadingCheque
-                ? const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.document_scanner_outlined, size: 16),
-            label: Text(
-              _isReadingCheque
-                  ? 'Reading cheque…'
-                  : (_chequePhotoBase64 == null
-                        ? 'Capture cheque photo'
-                        : 'Retake cheque photo'),
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
+          if (!widget.erpMode) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('split_cheque_scan_button'),
+              onPressed: _isReadingCheque ? null : _scanChequePhoto,
+              icon: _isReadingCheque
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.document_scanner_outlined, size: 16),
+              label: Text(
+                _isReadingCheque
+                    ? 'Reading cheque…'
+                    : (_chequePhotoBase64 == null
+                          ? 'Capture cheque photo'
+                          : 'Retake cheque photo'),
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -972,14 +1033,16 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   key: const ValueKey('split_cheque_bank_input'),
                   controller: _chequeBankCtrl,
                   style: const TextStyle(fontSize: 12),
-                  decoration: const InputDecoration(
-                    labelText: 'Bank Name',
+                  decoration: InputDecoration(
+                    labelText: widget.erpMode
+                        ? 'Party Bank Name'
+                        : 'Bank Name',
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 8,
                     ),
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),

@@ -282,7 +282,9 @@ class CollectionProvider extends ChangeNotifier {
       _keyDeletedOrders: _locallyDeletedOrderIds.toList(),
       _keyCloudDeletedOrders: _cloudDeletedOrderIds.toList(),
       _keyDeletedSalesBills: _locallyDeletedSalesBillIds.toList(),
+      _keyCloudDeletedSalesBills: _cloudDeletedSalesBillIds.toList(),
       _keyDeletedPurchaseBills: _locallyDeletedPurchaseBillIds.toList(),
+      _keyCloudDeletedPurchaseBills: _cloudDeletedPurchaseBillIds.toList(),
       _keyDeletedDispatches: _locallyDeletedDispatchIds.toList(),
       _keyDeletedCreditNotes: _locallyDeletedCreditNoteIds.toList(),
       _keyDeletedDebitNotes: _locallyDeletedDebitNoteIds.toList(),
@@ -501,7 +503,11 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDeletedHandovers = 'deleted_handover_ids_v1';
   static const String _keyDeletedVehicleCollections = 'deleted_vc_ids_v1';
   static const String _keyDeletedPurchaseBills = 'deleted_purchase_bill_ids_v1';
+  static const String _keyCloudDeletedPurchaseBills =
+      'cloud_deleted_purchase_bill_ids_v1';
   static const String _keyDeletedSalesBills = 'deleted_sales_bill_ids_v1';
+  static const String _keyCloudDeletedSalesBills =
+      'cloud_deleted_sales_bill_ids_v1';
   static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
   static const String _keyDeletedCreditNotes = 'deleted_credit_note_ids_v1';
   static const String _keyDeletedDebitNotes = 'deleted_debit_note_ids_v1';
@@ -563,6 +569,7 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _dirtyCreditNoteIds = {};
   Set<String> _dirtyDebitNoteIds = {};
   final Set<String> _cancellingSalesBillIds = {};
+  final Set<String> _deletingSalesBillIds = {};
 
   Set<String> _locallyDeletedOrderIds = {};
   Set<String> _cloudDeletedOrderIds = {};
@@ -576,7 +583,11 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _locallyDeletedHandoverIds = {};
   Set<String> _locallyDeletedVehicleCollectionIds = {};
   Set<String> _locallyDeletedPurchaseBillIds = {};
+  Set<String> _cloudDeletedPurchaseBillIds = {};
+  final Set<String> _sessionDeletedPurchaseBillIds = {};
   Set<String> _locallyDeletedSalesBillIds = {};
+  Set<String> _cloudDeletedSalesBillIds = {};
+  final Set<String> _sessionDeletedSalesBillIds = {};
   Set<String> _locallyDeletedDispatchIds = {};
   Set<String> _locallyDeletedCreditNoteIds = {};
   Set<String> _locallyDeletedDebitNoteIds = {};
@@ -700,8 +711,14 @@ class CollectionProvider extends ChangeNotifier {
     _locallyDeletedPurchaseBillIds = await _storage.loadIdSet(
       _keyDeletedPurchaseBills,
     );
+    _cloudDeletedPurchaseBillIds = await _storage.loadIdSet(
+      _keyCloudDeletedPurchaseBills,
+    );
     _locallyDeletedSalesBillIds = await _storage.loadIdSet(
       _keyDeletedSalesBills,
+    );
+    _cloudDeletedSalesBillIds = await _storage.loadIdSet(
+      _keyCloudDeletedSalesBills,
     );
     _locallyDeletedDispatchIds = await _storage.loadIdSet(
       _keyDeletedDispatches,
@@ -2458,17 +2475,27 @@ class CollectionProvider extends ChangeNotifier {
       _pendingBills.removeWhere((b) => tombstonedBills.contains(b.id));
       _dirtyBillIds.removeAll(tombstonedBills);
     }
-    if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
+    if (_locallyDeletedPurchaseBillIds.isNotEmpty ||
+        _cloudDeletedPurchaseBillIds.isNotEmpty) {
+      final tombstonedPurchaseBills = {
+        ..._locallyDeletedPurchaseBillIds,
+        ..._cloudDeletedPurchaseBillIds,
+      };
       _purchaseBills.removeWhere(
-        (b) => _locallyDeletedPurchaseBillIds.contains(b.id),
+        (b) => tombstonedPurchaseBills.contains(b.id),
       );
-      _dirtyPurchaseBillIds.removeAll(_locallyDeletedPurchaseBillIds);
+      _dirtyPurchaseBillIds.removeAll(tombstonedPurchaseBills);
     }
-    if (_locallyDeletedSalesBillIds.isNotEmpty) {
+    if (_locallyDeletedSalesBillIds.isNotEmpty ||
+        _cloudDeletedSalesBillIds.isNotEmpty) {
+      final tombstonedSalesBills = {
+        ..._locallyDeletedSalesBillIds,
+        ..._cloudDeletedSalesBillIds,
+      };
       _salesBills.removeWhere(
-        (b) => _locallyDeletedSalesBillIds.contains(b.id),
+        (b) => tombstonedSalesBills.contains(b.id),
       );
-      _dirtySalesBillIds.removeAll(_locallyDeletedSalesBillIds);
+      _dirtySalesBillIds.removeAll(tombstonedSalesBills);
     }
     if (_locallyDeletedDispatchIds.isNotEmpty) {
       _deliveryDispatches.removeWhere(
@@ -4390,6 +4417,65 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       // 8b. Synchronize ERP Purchase Bills, Sales Bills & Delivery Dispatches
+      final pullPurchaseBills = wantScope(syncScopePurchaseBills);
+      final pTombstoneRes = pullPurchaseBills
+          ? await _syncRead(
+              () => _supabase.fetchDeletedPurchaseBillTombstonesWithStatus(),
+            )
+          : const CloudFetchResult<String>(success: false, items: []);
+      bool pTombstonesDirty = false;
+      if (pTombstoneRes.success) {
+        final mergedPTombstones = {
+          ..._cloudDeletedPurchaseBillIds,
+          ...pTombstoneRes.items,
+          ..._locallyDeletedPurchaseBillIds,
+          ..._sessionDeletedPurchaseBillIds,
+        };
+        if (mergedPTombstones.length != _cloudDeletedPurchaseBillIds.length ||
+            !_cloudDeletedPurchaseBillIds.containsAll(mergedPTombstones)) {
+          _cloudDeletedPurchaseBillIds = mergedPTombstones;
+          await _storage.saveIdSet(
+            _keyCloudDeletedPurchaseBills,
+            _cloudDeletedPurchaseBillIds,
+          );
+        }
+        if (pTombstoneRes.items.length != _cloudDeletedPurchaseBillIds.length ||
+            !pTombstoneRes.items.toSet().containsAll(
+              _cloudDeletedPurchaseBillIds,
+            )) {
+          pTombstonesDirty = true;
+        }
+      } else {
+        _cloudDeletedPurchaseBillIds = {
+          ..._cloudDeletedPurchaseBillIds,
+          ..._locallyDeletedPurchaseBillIds,
+          ..._sessionDeletedPurchaseBillIds,
+        };
+      }
+      final allPurchaseTombstones = {
+        ..._locallyDeletedPurchaseBillIds,
+        ..._cloudDeletedPurchaseBillIds,
+        ..._sessionDeletedPurchaseBillIds,
+      };
+      if (allPurchaseTombstones.isNotEmpty) {
+        final removedLocalPb = _purchaseBills.any(
+          (b) => allPurchaseTombstones.contains(b.id),
+        );
+        _purchaseBills.removeWhere(
+          (b) => allPurchaseTombstones.contains(b.id),
+        );
+        if (_dirtyPurchaseBillIds.any(allPurchaseTombstones.contains)) {
+          _dirtyPurchaseBillIds.removeAll(allPurchaseTombstones);
+          await _storage.saveIdSet(
+            _keyDirtyPurchaseBills,
+            _dirtyPurchaseBillIds,
+          );
+        }
+        if (removedLocalPb) {
+          await _storage.savePurchaseBills(_purchaseBills);
+          hasDataChanged = true;
+        }
+      }
       if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
         final ids = _locallyDeletedPurchaseBillIds.toList();
         if (await _syncWrite(() => _supabase.deletePurchaseBillsBulk(ids))) {
@@ -4398,7 +4484,15 @@ class CollectionProvider extends ChangeNotifier {
             _keyDeletedPurchaseBills,
             _locallyDeletedPurchaseBillIds,
           );
+          pTombstonesDirty = true;
         }
+      }
+      if (pTombstonesDirty && _cloudDeletedPurchaseBillIds.isNotEmpty) {
+        await _syncWrite(
+          () => _supabase.saveDeletedPurchaseBillTombstones(
+            _cloudDeletedPurchaseBillIds.toList(),
+          ),
+        );
       }
       if (_dirtyPurchaseBillIds.isNotEmpty) {
         final pushedIds = _dirtyPurchaseBillIds.toList();
@@ -4414,16 +4508,30 @@ class CollectionProvider extends ChangeNotifier {
           );
         }
       }
-      if (wantScope(syncScopePurchaseBills)) {
+      if (pullPurchaseBills) {
         final pBillsRes = await _syncRead(
           () => _supabase.fetchPurchaseBillsWithStatus(),
         );
         if (pBillsRes.success) {
+          final effectivePurchaseTombstones = {
+            ..._locallyDeletedPurchaseBillIds,
+            ..._cloudDeletedPurchaseBillIds,
+            ..._sessionDeletedPurchaseBillIds,
+          };
+          final zombiePurchaseCloudIds = pBillsRes.items
+              .where((b) => effectivePurchaseTombstones.contains(b.id))
+              .map((b) => b.id)
+              .toList();
+          if (zombiePurchaseCloudIds.isNotEmpty) {
+            await _syncWrite(
+              () => _supabase.deletePurchaseBillsBulk(zombiePurchaseCloudIds),
+            );
+          }
           final merged = _mergeCloudEntity<PurchaseBillModel>(
             localItems: _purchaseBills,
             cloudItems: pBillsRes.items,
             dirtyIds: _dirtyPurchaseBillIds,
-            deletedIds: _locallyDeletedPurchaseBillIds,
+            deletedIds: effectivePurchaseTombstones,
             idOf: (b) => b.id,
             differs: _purchaseBillsDiffer,
             pruneMissingSynced: true,
@@ -4437,6 +4545,62 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      final pullSalesBills = wantScope(syncScopeSalesBills);
+      final sTombstoneRes = pullSalesBills
+          ? await _syncRead(
+              () => _supabase.fetchDeletedSalesBillTombstonesWithStatus(),
+            )
+          : const CloudFetchResult<String>(success: false, items: []);
+      bool sTombstonesDirty = false;
+      if (sTombstoneRes.success) {
+        final mergedSTombstones = {
+          ..._cloudDeletedSalesBillIds,
+          ...sTombstoneRes.items,
+          ..._locallyDeletedSalesBillIds,
+          ..._sessionDeletedSalesBillIds,
+        };
+        if (mergedSTombstones.length != _cloudDeletedSalesBillIds.length ||
+            !_cloudDeletedSalesBillIds.containsAll(mergedSTombstones)) {
+          _cloudDeletedSalesBillIds = mergedSTombstones;
+          await _storage.saveIdSet(
+            _keyCloudDeletedSalesBills,
+            _cloudDeletedSalesBillIds,
+          );
+        }
+        if (sTombstoneRes.items.length != _cloudDeletedSalesBillIds.length ||
+            !sTombstoneRes.items.toSet().containsAll(
+              _cloudDeletedSalesBillIds,
+            )) {
+          sTombstonesDirty = true;
+        }
+      } else {
+        _cloudDeletedSalesBillIds = {
+          ..._cloudDeletedSalesBillIds,
+          ..._locallyDeletedSalesBillIds,
+          ..._sessionDeletedSalesBillIds,
+        };
+      }
+      final allSalesTombstones = {
+        ..._locallyDeletedSalesBillIds,
+        ..._cloudDeletedSalesBillIds,
+        ..._sessionDeletedSalesBillIds,
+      };
+      if (allSalesTombstones.isNotEmpty) {
+        final removedLocalSb = _salesBills.any(
+          (b) => allSalesTombstones.contains(b.id),
+        );
+        _salesBills.removeWhere(
+          (b) => allSalesTombstones.contains(b.id),
+        );
+        if (_dirtySalesBillIds.any(allSalesTombstones.contains)) {
+          _dirtySalesBillIds.removeAll(allSalesTombstones);
+          await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+        }
+        if (removedLocalSb) {
+          await _storage.saveSalesBills(_salesBills);
+          hasDataChanged = true;
+        }
+      }
       if (_locallyDeletedSalesBillIds.isNotEmpty) {
         final ids = _locallyDeletedSalesBillIds.toList();
         if (await _syncWrite(() => _supabase.deleteSalesBillsBulk(ids))) {
@@ -4445,7 +4609,15 @@ class CollectionProvider extends ChangeNotifier {
             _keyDeletedSalesBills,
             _locallyDeletedSalesBillIds,
           );
+          sTombstonesDirty = true;
         }
+      }
+      if (sTombstonesDirty && _cloudDeletedSalesBillIds.isNotEmpty) {
+        await _syncWrite(
+          () => _supabase.saveDeletedSalesBillTombstones(
+            _cloudDeletedSalesBillIds.toList(),
+          ),
+        );
       }
       if (_dirtySalesBillIds.isNotEmpty) {
         final pushedIds = _dirtySalesBillIds.toList();
@@ -4459,17 +4631,31 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
       CloudFetchResult<SalesBillModel>? sBillsRes;
-      if (wantScope(syncScopeSalesBills)) {
+      if (pullSalesBills) {
         final res = await _syncRead(
           () => _supabase.fetchSalesBillsWithStatus(),
         );
         sBillsRes = res;
         if (res.success) {
+          final effectiveSalesTombstones = {
+            ..._locallyDeletedSalesBillIds,
+            ..._cloudDeletedSalesBillIds,
+            ..._sessionDeletedSalesBillIds,
+          };
+          final zombieSalesCloudIds = res.items
+              .where((b) => effectiveSalesTombstones.contains(b.id))
+              .map((b) => b.id)
+              .toList();
+          if (zombieSalesCloudIds.isNotEmpty) {
+            await _syncWrite(
+              () => _supabase.deleteSalesBillsBulk(zombieSalesCloudIds),
+            );
+          }
           final merged = _mergeCloudEntity<SalesBillModel>(
             localItems: _salesBills,
             cloudItems: res.items,
             dirtyIds: _dirtySalesBillIds,
-            deletedIds: _locallyDeletedSalesBillIds,
+            deletedIds: effectiveSalesTombstones,
             idOf: (b) => b.id,
             differs: _salesBillsDiffer,
             pruneMissingSynced: true,
@@ -7243,45 +7429,326 @@ class CollectionProvider extends ChangeNotifier {
     await _reconcileOutletAdvanceDeductions();
   });
 
-  Future<void> deleteBillSummary(BillSummary bill) => _businessWrite(() async {
-    final targetBillNum = bill.billNumber.trim().toLowerCase();
-    if (_collections.any(
-      (c) =>
-          c.hasBillAllocations &&
-          c.shopId == bill.shopId &&
-          c.billAllocations.any(
-            (a) =>
-                (a.businessName ?? c.businessName) == bill.businessName &&
-                a.billNumber.trim().toLowerCase() == targetBillNum,
-          ),
-    )) {
-      throw StateError(
-        'Delete the shared payment receipt before deleting this bill.',
-      );
+  static String _normDeleteKey(String value) => value.trim().toLowerCase();
+
+  bool _allocationMatchesTarget(
+    BillPaymentAllocation alloc, {
+    required String receiptShopId,
+    required String receiptBusinessName,
+    required Set<String> pendingIds,
+    String? shopId,
+    String? businessName,
+    String? billNumber,
+    BillingType? billingType,
+  }) {
+    final allocPbId = alloc.pendingBillId.trim();
+    if (allocPbId.isNotEmpty && pendingIds.contains(allocPbId)) {
+      return true;
+    }
+    if (billNumber == null || billNumber.trim().isEmpty) return false;
+    final targetBill = _normDeleteKey(billNumber);
+    if (_normDeleteKey(alloc.billNumber) != targetBill) return false;
+    final targetFirm = businessName == null ? '' : _normDeleteKey(businessName);
+    final allocFirm = _normDeleteKey(alloc.businessName ?? receiptBusinessName);
+    if (targetFirm.isNotEmpty && allocFirm != targetFirm) return false;
+    if (billingType != null && alloc.billingType != billingType) return false;
+    final targetShop = shopId == null ? '' : _normDeleteKey(shopId);
+    final cleanReceiptShop = _normDeleteKey(receiptShopId);
+    if (targetShop.isNotEmpty &&
+        cleanReceiptShop.isNotEmpty &&
+        cleanReceiptShop != targetShop) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _hasSharedReceiptForTarget({
+    Set<String> pendingIds = const {},
+    String? shopId,
+    String? businessName,
+    String? billNumber,
+    BillingType? billingType,
+  }) {
+    for (final c in _collections) {
+      if (!c.hasBillAllocations) continue;
+      final kept = <BillPaymentAllocation>[];
+      var matched = false;
+      for (final alloc in c.billAllocations) {
+        if (_allocationMatchesTarget(
+          alloc,
+          receiptShopId: c.shopId,
+          receiptBusinessName: c.businessName,
+          pendingIds: pendingIds,
+          shopId: shopId,
+          businessName: businessName,
+          billNumber: billNumber,
+          billingType: billingType,
+        )) {
+          matched = true;
+        } else {
+          kept.add(alloc);
+        }
+      }
+      if (matched && (kept.isNotEmpty || c.advanceCredited > 0.005)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// True when deleting [pendingBillId] would affect a receipt shared with
+  /// other invoices or carry-forward advance balance.
+  bool hasSharedReceiptForPendingBill(String pendingBillId) {
+    final pb = getPendingBillById(pendingBillId);
+    return _hasSharedReceiptForTarget(
+      pendingIds: {pendingBillId.trim()},
+      shopId: pb?.shopId,
+      businessName: pb?.businessName,
+      billNumber: pb?.billNumber,
+      billingType: pb?.billingType,
+    );
+  }
+
+  /// True when deleting [bill] would affect a receipt shared with other bills
+  /// or carry-forward advance balance.
+  bool hasSharedReceiptForBillSummary(BillSummary bill) {
+    final normShop = _normDeleteKey(bill.shopId);
+    final normFirm = _normDeleteKey(bill.businessName);
+    final normBillNo = _normDeleteKey(bill.billNumber);
+    final matchingPendingIds = <String>{
+      for (final pb in _pendingBills)
+        if (_normDeleteKey(pb.shopId) == normShop &&
+            _normDeleteKey(pb.businessName) == normFirm &&
+            _normDeleteKey(pb.billNumber) == normBillNo &&
+            pb.billingType == bill.billingType)
+          pb.id,
+    };
+    return _hasSharedReceiptForTarget(
+      pendingIds: matchingPendingIds,
+      shopId: bill.shopId,
+      businessName: bill.businessName,
+      billNumber: bill.billNumber,
+      billingType: bill.billingType,
+    );
+  }
+
+  /// True when deleting [sb] would affect a receipt shared with other bills
+  /// or carry-forward advance balance.
+  bool hasSharedReceiptForSalesBill(SalesBillModel sb) {
+    return _hasSharedReceiptForTarget(
+      pendingIds: _matchingPendingIdsForSalesBill(sb),
+      shopId: sb.shopId,
+      businessName: sb.firm,
+      billNumber: sb.billNumber,
+      billingType: sb.billingType,
+    );
+  }
+
+  ({
+    List<CollectionModel> collectionsToDelete,
+    List<CollectionModel> collectionsToUpdate,
+  })
+  _planReceiptChangesForDeletedBill({
+    Set<String> pendingIds = const {},
+    String? shopId,
+    String? businessName,
+    String? billNumber,
+    BillingType? billingType,
+    bool detachSharedReceipts = false,
+  }) {
+    final normShop = shopId == null ? '' : _normDeleteKey(shopId);
+    final normFirm = businessName == null ? '' : _normDeleteKey(businessName);
+    final normBillNo = billNumber == null ? '' : _normDeleteKey(billNumber);
+
+    final toDelete = <CollectionModel>[];
+    final toUpdate = <CollectionModel>[];
+
+    for (final c in _collections) {
+      if (c.hasBillAllocations) {
+        final removed = <BillPaymentAllocation>[];
+        final kept = <BillPaymentAllocation>[];
+        for (final alloc in c.billAllocations) {
+          if (_allocationMatchesTarget(
+            alloc,
+            receiptShopId: c.shopId,
+            receiptBusinessName: c.businessName,
+            pendingIds: pendingIds,
+            shopId: shopId,
+            businessName: businessName,
+            billNumber: billNumber,
+            billingType: billingType,
+          )) {
+            removed.add(alloc);
+          } else {
+            kept.add(alloc);
+          }
+        }
+        if (removed.isEmpty) continue;
+
+        final isShared = kept.isNotEmpty || c.advanceCredited > 0.005;
+        if (!isShared) {
+          toDelete.add(c);
+          continue;
+        }
+        if (!detachSharedReceipts) {
+          throw StateError(
+            'Delete the shared payment receipt before deleting this bill.',
+          );
+        }
+
+        if (kept.isEmpty) {
+          toUpdate.add(
+            c.copyWith(
+              billNumber: '',
+              billAmount: 0.0,
+              collectedAmount: c.advanceCredited,
+              discountAmount: 0.0,
+              balanceRemaining: 0.0,
+              billAllocations: const [],
+              interFirmJournals: const [],
+              clearCashDenominations: true,
+              clearCashReturnedDenominations: true,
+            ),
+          );
+        } else {
+          final keptCash = kept.fold<double>(0.0, (s, a) => s + a.amount);
+          final keptBillAmt = {
+            for (final a in kept) a.pendingBillId: a.billAmount,
+          }.values.fold<double>(0.0, (s, v) => s + v);
+          final keptDisc = kept.fold<double>(
+            0.0,
+            (s, a) => s + a.discountAmount,
+          );
+          final keptBalance = {
+            for (final a in kept) a.pendingBillId: a.balanceRemaining,
+          }.values.fold<double>(0.0, (s, v) => s + v);
+          final keptJournalIds = kept
+              .map((a) => a.journalId)
+              .whereType<String>()
+              .toSet();
+          final keptJournals = c.interFirmJournals
+              .where((j) => keptJournalIds.contains(j.id))
+              .toList();
+          final nextBusinessName = c.isAccountingReceipt
+              ? c.businessName
+              : (kept
+                      .map((a) => (a.businessName ?? c.businessName).trim())
+                      .where((s) => s.isNotEmpty)
+                      .toSet()
+                      .join(' / ')
+                      .trim()
+                      .isEmpty
+                  ? c.businessName
+                  : kept
+                        .map((a) => (a.businessName ?? c.businessName).trim())
+                        .where((s) => s.isNotEmpty)
+                        .toSet()
+                        .join(' / '));
+          final nextTotal = ((keptCash + c.advanceCredited) * 100).round() / 100.0;
+          toUpdate.add(
+            c.copyWith(
+              businessName: nextBusinessName,
+              billNumber: kept.map((a) => a.billNumber).toSet().join(', '),
+              billAmount: keptBillAmt,
+              collectedAmount: nextTotal,
+              discountAmount: keptDisc,
+              balanceRemaining: keptBalance,
+              billAllocations: kept,
+              interFirmJournals: keptJournals,
+              clearCashDenominations: true,
+              clearCashReturnedDenominations: true,
+            ),
+          );
+        }
+        continue;
+      }
+
+      if (normBillNo.isNotEmpty &&
+          _normDeleteKey(c.billNumber) == normBillNo &&
+          (normFirm.isEmpty || _normDeleteKey(c.businessName) == normFirm) &&
+          (billingType == null || c.billingType == billingType) &&
+          (normShop.isEmpty ||
+              _normDeleteKey(c.shopId).isEmpty ||
+              _normDeleteKey(c.shopId) == normShop)) {
+        toDelete.add(c);
+      }
     }
 
-    final matchingCollections = _collections
-        .where(
-          (c) =>
-              c.shopId == bill.shopId &&
-              c.businessName.trim().toLowerCase() ==
-                  bill.businessName.trim().toLowerCase() &&
-              c.billNumber.trim().toLowerCase() == targetBillNum,
-        )
-        .toList();
+    return (collectionsToDelete: toDelete, collectionsToUpdate: toUpdate);
+  }
 
-    final collIdsToDelete = <String>{
-      for (final c in matchingCollections) c.id,
-      for (final c in bill.collections) c.id,
-    };
+  Future<void> _applyAndSyncReceiptMutations({
+    required Iterable<String> deleteCollIds,
+    required List<CollectionModel> updatedColls,
+    required List<String?> candidateDeletedPhotoUrls,
+  }) async {
+    final updatedById = {for (final c in updatedColls) c.id: c};
+    final finalDeleteIds = deleteCollIds
+        .where((id) => !updatedById.containsKey(id))
+        .toSet();
+
+    for (final id in finalDeleteIds) {
+      _dirtyCollectionIds.remove(id);
+      _locallyDeletedCollectionIds.add(id);
+      _collections.removeWhere((c) => c.id == id);
+    }
+
+    for (final updated in updatedColls) {
+      final idx = _collections.indexWhere((c) => c.id == updated.id);
+      if (idx != -1) {
+        _collections[idx] = updated;
+        _dirtyCollectionIds.add(updated.id);
+      }
+    }
+
+    if (finalDeleteIds.isNotEmpty || updatedColls.isNotEmpty) {
+      try {
+        await _storage.saveCollections(_collections);
+        await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
+        if (finalDeleteIds.isNotEmpty) {
+          await _storage.saveDeletedCollectionIds(
+            _locallyDeletedCollectionIds,
+          );
+        }
+      } catch (e) {
+        debugPrint('Storage receipt mutation error: $e');
+      }
+    }
+
+    if (finalDeleteIds.isNotEmpty &&
+        await _supabase.deleteCollectionsBulk(finalDeleteIds.toList())) {
+      _locallyDeletedCollectionIds.removeAll(finalDeleteIds);
+      await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
+    }
+    if (updatedColls.isNotEmpty &&
+        await _supabase.saveCollectionsBulk(updatedColls)) {
+      await _clearDirty(
+        _dirtyCollectionIds,
+        _keyDirtyCollections,
+        updatedColls.map((c) => c.id),
+      );
+    }
+    await _deleteUnreferencedCloudPhotos(candidateDeletedPhotoUrls);
+  }
+
+  Future<void> deleteBillSummary(
+    BillSummary bill, {
+    bool detachSharedReceipts = false,
+    bool deleteLinkedSalesBill = true,
+  }) => _businessWrite(() async {
+    final normBillNum = _normDeleteKey(bill.billNumber);
+    final normFirm = _normDeleteKey(bill.businessName);
+    final normShop = _normDeleteKey(bill.shopId);
 
     final matchingPendingBills = _pendingBills
         .where(
           (pb) =>
-              pb.shopId == bill.shopId &&
-              pb.businessName.trim().toLowerCase() ==
-                  bill.businessName.trim().toLowerCase() &&
-              pb.billNumber.trim().toLowerCase() == targetBillNum,
+              _normDeleteKey(pb.billNumber) == normBillNum &&
+              _normDeleteKey(pb.businessName) == normFirm &&
+              pb.billingType == bill.billingType &&
+              (normShop.isEmpty ||
+                  _normDeleteKey(pb.shopId).isEmpty ||
+                  _normDeleteKey(pb.shopId) == normShop),
         )
         .toList();
 
@@ -7289,17 +7756,29 @@ class CollectionProvider extends ChangeNotifier {
       for (final pb in matchingPendingBills) pb.id,
     };
 
+    final plan = _planReceiptChangesForDeletedBill(
+      pendingIds: pendingBillIdsToDelete,
+      shopId: bill.shopId,
+      businessName: bill.businessName,
+      billNumber: bill.billNumber,
+      billingType: bill.billingType,
+      detachSharedReceipts: detachSharedReceipts,
+    );
+
+    final collIdsToDelete = <String>{
+      for (final c in plan.collectionsToDelete) c.id,
+      for (final c in bill.collections) c.id,
+    };
+    final updatedById = {
+      for (final c in plan.collectionsToUpdate) c.id: c,
+    };
+    collIdsToDelete.removeWhere(updatedById.containsKey);
+
     final candidateDeletedUrls = <String?>[
-      for (final c in matchingCollections) ...c.allPhotoSources,
-      for (final c in matchingCollections) c.photoUrl,
+      for (final c in plan.collectionsToDelete) ...c.allPhotoSources,
+      for (final c in plan.collectionsToDelete) c.photoUrl,
       for (final pb in matchingPendingBills) ...pb.allPhotos,
     ];
-
-    for (final id in collIdsToDelete) {
-      _dirtyCollectionIds.remove(id);
-      _locallyDeletedCollectionIds.add(id);
-      _collections.removeWhere((c) => c.id == id);
-    }
 
     for (final id in pendingBillIdsToDelete) {
       _dirtyBillIds.remove(id);
@@ -7314,6 +7793,20 @@ class CollectionProvider extends ChangeNotifier {
       }
     }
 
+    for (final id in collIdsToDelete) {
+      _dirtyCollectionIds.remove(id);
+      _locallyDeletedCollectionIds.add(id);
+      _collections.removeWhere((c) => c.id == id);
+    }
+    for (final updated in plan.collectionsToUpdate) {
+      final idx = _collections.indexWhere((c) => c.id == updated.id);
+      if (idx != -1) {
+        _collections[idx] = updated;
+        _dirtyCollectionIds.add(updated.id);
+      }
+    }
+
+    _invalidateCaches();
     notifyListeners();
 
     try {
@@ -7342,6 +7835,14 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedCollectionIds.removeAll(collIdsToDelete);
       await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
     }
+    if (plan.collectionsToUpdate.isNotEmpty &&
+        await _supabase.saveCollectionsBulk(plan.collectionsToUpdate)) {
+      await _clearDirty(
+        _dirtyCollectionIds,
+        _keyDirtyCollections,
+        plan.collectionsToUpdate.map((c) => c.id),
+      );
+    }
     if (pendingBillIdsToDelete.isNotEmpty) {
       final dispDeleteIds = _locallyDeletedDispatchIds
           .where((id) => pendingBillIdsToDelete.contains(id))
@@ -7364,7 +7865,34 @@ class CollectionProvider extends ChangeNotifier {
         );
       }
     }
+
+    if (deleteLinkedSalesBill) {
+      final linkedSalesIds = _salesBills
+          .where(
+            (sb) =>
+                pendingBillIdsToDelete.contains(sb.pendingBillId.trim()) ||
+                (matchingPendingBills.any((pb) => pb.id.startsWith('pb_sb_')) &&
+                    _normDeleteKey(sb.billNumber) == normBillNum &&
+                    _normDeleteKey(sb.firm) == normFirm &&
+                    sb.billingType == bill.billingType &&
+                    (normShop.isEmpty ||
+                        _normDeleteKey(sb.shopId) == normShop)),
+          )
+          .map((sb) => sb.id)
+          .toList();
+      for (final sbId in linkedSalesIds) {
+        await _deleteSalesBillCore(
+          sbId,
+          reverseStock: true,
+          detachSharedReceipts: detachSharedReceipts,
+          cascadePendingBills: false,
+          skipAdvanceReconcile: true,
+        );
+      }
+    }
+
     await _deleteUnreferencedCloudPhotos(candidateDeletedUrls);
+    await _reconcileOutletAdvanceDeductions();
   });
 
   List<CollectionModel> getCollectionsForShop(String shopId) {
@@ -7694,19 +8222,38 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> deletePendingBill(String id) => _businessWrite(() async {
+  Future<void> deletePendingBill(
+    String id, {
+    bool detachSharedReceipts = false,
+    bool deleteLinkedSalesBill = true,
+  }) => _businessWrite(
+    () => _deletePendingBillCore(
+      id,
+      detachSharedReceipts: detachSharedReceipts,
+      deleteLinkedSalesBill: deleteLinkedSalesBill,
+      skipAdvanceReconcile: false,
+    ),
+  );
+
+  Future<void> _deletePendingBillCore(
+    String id, {
+    required bool detachSharedReceipts,
+    required bool deleteLinkedSalesBill,
+    required bool skipAdvanceReconcile,
+  }) async {
     final idx = _pendingBills.indexWhere((b) => b.id == id);
     if (idx == -1) return;
     final pb = _pendingBills[idx];
-    if (_collections.any(
-      (c) => c.billAllocations.any((a) => a.pendingBillId == id),
-    )) {
-      throw StateError(
-        'Delete the shared payment receipt before deleting this bill.',
-      );
-    }
-    final cleanBill = pb.billNumber.trim().toLowerCase();
-    final cleanShop = pb.shopId.trim().toLowerCase();
+    final plan = _planReceiptChangesForDeletedBill(
+      pendingIds: {id.trim()},
+      shopId: pb.shopId,
+      businessName: pb.businessName,
+      billNumber: pb.billNumber,
+      billingType: pb.billingType,
+      detachSharedReceipts: detachSharedReceipts,
+    );
+    final deletedCollIds = plan.collectionsToDelete.map((c) => c.id).toList();
+    final updatedColls = plan.collectionsToUpdate;
 
     // 1. Mark pending bill as deleted FIRST (before unassignDispatch or any
     // async Supabase call) so realtime/re-sync cannot resurrect it.
@@ -7720,22 +8267,10 @@ class CollectionProvider extends ChangeNotifier {
       await unassignDispatch(id, updatePendingStatus: false);
     }
 
-    // 2. Also remove and tombstone any collections associated with this bill
-    final collsToDelete = _collections
-        .where(
-          (c) =>
-              c.businessName.trim().toLowerCase() ==
-                  pb.businessName.trim().toLowerCase() &&
-              c.billNumber.trim().toLowerCase() == cleanBill &&
-              (cleanShop.isEmpty || c.shopId.trim().toLowerCase() == cleanShop),
-        )
-        .toList();
-    final deletedCollIds = collsToDelete.map((c) => c.id).toList();
-
     final deletedPhotoUrls = <String?>[
       ...pb.allPhotos,
-      for (final c in collsToDelete) ...c.allPhotoSources,
-      for (final c in collsToDelete) c.photoUrl,
+      for (final c in plan.collectionsToDelete) ...c.allPhotoSources,
+      for (final c in plan.collectionsToDelete) c.photoUrl,
     ];
 
     for (final cid in deletedCollIds) {
@@ -7743,31 +8278,51 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedCollectionIds.add(cid);
       _collections.removeWhere((col) => col.id == cid);
     }
+    for (final updated in updatedColls) {
+      final cIdx = _collections.indexWhere((col) => col.id == updated.id);
+      if (cIdx != -1) {
+        _collections[cIdx] = updated;
+        _dirtyCollectionIds.add(updated.id);
+      }
+    }
 
+    _invalidateCaches();
     notifyListeners();
 
-    // 3. Save pending bills, collections, dirty & deleted ID sets locally + vault
+    // 2. Save pending bills, collections, dirty & deleted ID sets locally + vault
     try {
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
       await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
-      if (collsToDelete.isNotEmpty) {
+      if (deletedCollIds.isNotEmpty || updatedColls.isNotEmpty) {
         await _storage.saveCollections(_collections);
         await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
-        await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
+        if (deletedCollIds.isNotEmpty) {
+          await _storage.saveDeletedCollectionIds(
+            _locallyDeletedCollectionIds,
+          );
+        }
       }
       await _storage.flushDesktopVaultNow();
     } catch (e) {
       debugPrint('Storage deletePendingBill error: $e');
     }
 
-    // 4. Delete from Supabase and publish cross-device pending-bill tombstone
+    // 3. Delete/update receipts & pending bill in Supabase + publish tombstone
     if (deletedCollIds.isNotEmpty) {
       if (await _supabase.deleteCollectionsBulk(deletedCollIds)) {
         _locallyDeletedCollectionIds.removeAll(deletedCollIds);
         await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
       }
+    }
+    if (updatedColls.isNotEmpty &&
+        await _supabase.saveCollectionsBulk(updatedColls)) {
+      await _clearDirty(
+        _dirtyCollectionIds,
+        _keyDirtyCollections,
+        updatedColls.map((c) => c.id),
+      );
     }
     if (await _supabase.deletePendingBill(id)) {
       _locallyDeletedBillIds.remove(id);
@@ -7776,9 +8331,40 @@ class CollectionProvider extends ChangeNotifier {
         _cloudDeletedBillIds.toList(),
       );
     }
+
+    if (deleteLinkedSalesBill) {
+      final normBill = _normDeleteKey(pb.billNumber);
+      final normFirm = _normDeleteKey(pb.businessName);
+      final normShop = _normDeleteKey(pb.shopId);
+      final linkedSalesIds = _salesBills
+          .where(
+            (sb) =>
+                sb.pendingBillId.trim() == id.trim() ||
+                (id.startsWith('pb_sb_') &&
+                    _normDeleteKey(sb.billNumber) == normBill &&
+                    _normDeleteKey(sb.firm) == normFirm &&
+                    sb.billingType == pb.billingType &&
+                    (normShop.isEmpty ||
+                        _normDeleteKey(sb.shopId) == normShop)),
+          )
+          .map((sb) => sb.id)
+          .toList();
+      for (final sbId in linkedSalesIds) {
+        await _deleteSalesBillCore(
+          sbId,
+          reverseStock: true,
+          detachSharedReceipts: detachSharedReceipts,
+          cascadePendingBills: false,
+          skipAdvanceReconcile: true,
+        );
+      }
+    }
+
     await _deleteUnreferencedCloudPhotos(deletedPhotoUrls);
-    await _reconcileOutletAdvanceDeductions();
-  });
+    if (!skipAdvanceReconcile) {
+      await _reconcileOutletAdvanceDeductions();
+    }
+  }
 
   // --- Outlet Advance Balance & Auto-Deduction Helpers ---
   static bool _matchesFirmName(String a, String? b) {
@@ -11750,7 +12336,11 @@ _Daily Collection Pro Cash Verification_
     _cloudDeletedOrderIds.clear();
     _sessionDeletedOrderIds.clear();
     _locallyDeletedPurchaseBillIds.clear();
+    _cloudDeletedPurchaseBillIds.clear();
+    _sessionDeletedPurchaseBillIds.clear();
     _locallyDeletedSalesBillIds.clear();
+    _cloudDeletedSalesBillIds.clear();
+    _sessionDeletedSalesBillIds.clear();
     _locallyDeletedDispatchIds.clear();
     _locallyDeletedCreditNoteIds.clear();
     _locallyDeletedDebitNoteIds.clear();
@@ -11802,8 +12392,16 @@ _Daily Collection Pro Cash Verification_
       _locallyDeletedPurchaseBillIds,
     );
     await _storage.saveIdSet(
+      _keyCloudDeletedPurchaseBills,
+      _cloudDeletedPurchaseBillIds,
+    );
+    await _storage.saveIdSet(
       _keyDeletedSalesBills,
       _locallyDeletedSalesBillIds,
+    );
+    await _storage.saveIdSet(
+      _keyCloudDeletedSalesBills,
+      _cloudDeletedSalesBillIds,
     );
     await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
     await _storage.saveIdSet(
@@ -11863,7 +12461,11 @@ _Daily Collection Pro Cash Verification_
     _cloudDeletedOrderIds.clear();
     _sessionDeletedOrderIds.clear();
     _locallyDeletedPurchaseBillIds.clear();
+    _cloudDeletedPurchaseBillIds.clear();
+    _sessionDeletedPurchaseBillIds.clear();
     _locallyDeletedSalesBillIds.clear();
+    _cloudDeletedSalesBillIds.clear();
+    _sessionDeletedSalesBillIds.clear();
     _locallyDeletedDispatchIds.clear();
     _locallyDeletedCreditNoteIds.clear();
     _locallyDeletedDebitNoteIds.clear();
@@ -12158,7 +12760,7 @@ _Daily Collection Pro Cash Verification_
     }).toList();
 
     final savedBill = bill.copyWith(items: resolvedItems, stockPosted: true);
-    _locallyDeletedPurchaseBillIds.remove(savedBill.id);
+    await _clearPurchaseBillTombstones([savedBill.id]);
     if (oldIdx != -1) {
       _purchaseBills[oldIdx] = savedBill;
     } else {
@@ -12168,10 +12770,6 @@ _Daily Collection Pro Cash Verification_
     _dirtyPurchaseBillIds.add(savedBill.id);
 
     await _storage.savePurchaseBills(_purchaseBills);
-    await _storage.saveIdSet(
-      _keyDeletedPurchaseBills,
-      _locallyDeletedPurchaseBillIds,
-    );
     await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
     await _storage.flushDesktopVaultNow();
     notifyListeners();
@@ -12261,7 +12859,6 @@ _Daily Collection Pro Cash Verification_
         items: resolvedItems,
         stockPosted: true,
       );
-      _locallyDeletedPurchaseBillIds.remove(saved.id);
       if (oldIdx != -1) {
         _purchaseBills[oldIdx] = saved;
       } else {
@@ -12271,12 +12868,9 @@ _Daily Collection Pro Cash Verification_
       savedBills.add(saved);
     }
 
+    await _clearPurchaseBillTombstones(savedBills.map((b) => b.id));
     _purchaseBills.sort((a, b) => b.purchaseDate.compareTo(a.purchaseDate));
     await _storage.savePurchaseBills(_purchaseBills);
-    await _storage.saveIdSet(
-      _keyDeletedPurchaseBills,
-      _locallyDeletedPurchaseBillIds,
-    );
     await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
     await _storage.flushDesktopVaultNow();
     notifyListeners();
@@ -12292,6 +12886,28 @@ _Daily Collection Pro Cash Verification_
     }
     return savedBills;
   });
+
+  Future<void> _clearPurchaseBillTombstones(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) return;
+    final changedLocal = _locallyDeletedPurchaseBillIds.any(targetIds.contains);
+    final changedCloud = _cloudDeletedPurchaseBillIds.any(targetIds.contains);
+    _locallyDeletedPurchaseBillIds.removeAll(targetIds);
+    _cloudDeletedPurchaseBillIds.removeAll(targetIds);
+    _sessionDeletedPurchaseBillIds.removeAll(targetIds);
+    if (changedLocal) {
+      await _storage.saveIdSet(
+        _keyDeletedPurchaseBills,
+        _locallyDeletedPurchaseBillIds,
+      );
+    }
+    if (changedCloud) {
+      await _storage.saveIdSet(
+        _keyCloudDeletedPurchaseBills,
+        _cloudDeletedPurchaseBillIds,
+      );
+    }
+  }
 
   Future<void> deletePurchaseBill(String billId, {bool reverseStock = true}) =>
       _businessWrite(() async {
@@ -12318,12 +12934,19 @@ _Daily Collection Pro Cash Verification_
         _purchaseBills.removeAt(idx);
         _dirtyPurchaseBillIds.remove(billId);
         _locallyDeletedPurchaseBillIds.add(billId);
+        _cloudDeletedPurchaseBillIds.add(billId);
+        _sessionDeletedPurchaseBillIds.add(billId);
         await _storage.savePurchaseBills(_purchaseBills);
         await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
         await _storage.saveIdSet(
           _keyDeletedPurchaseBills,
           _locallyDeletedPurchaseBillIds,
         );
+        await _storage.saveIdSet(
+          _keyCloudDeletedPurchaseBills,
+          _cloudDeletedPurchaseBillIds,
+        );
+        await _storage.flushDesktopVaultNow();
         notifyListeners();
 
         await _flushDirtyCustomProducts(touchedProductIds);
@@ -12332,6 +12955,9 @@ _Daily Collection Pro Cash Verification_
           await _storage.saveIdSet(
             _keyDeletedPurchaseBills,
             _locallyDeletedPurchaseBillIds,
+          );
+          await _supabase.saveDeletedPurchaseBillTombstones(
+            _cloudDeletedPurchaseBillIds.toList(),
           );
         }
       });
@@ -13121,17 +13747,13 @@ _Daily Collection Pro Cash Verification_
         ? finalBill.copyWith(items: deductedItems)
         : finalBill;
 
-    _locallyDeletedSalesBillIds.remove(persistedBill.id);
+    await _clearSalesBillTombstones([persistedBill.id]);
     _salesBills.removeWhere((b) => b.id == persistedBill.id);
     _salesBills.insert(0, persistedBill);
     _salesBills.sort((a, b) => b.billDate.compareTo(a.billDate));
     _dirtySalesBillIds.add(persistedBill.id);
 
     await _storage.saveSalesBills(_salesBills);
-    await _storage.saveIdSet(
-      _keyDeletedSalesBills,
-      _locallyDeletedSalesBillIds,
-    );
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
     touchedProductIds.addAll(
       await _rememberCorrectedSalesRates(persistedBill, saleRateUpdateItemKeys),
@@ -13380,6 +14002,28 @@ _Daily Collection Pro Cash Verification_
     }
   });
 
+  Future<void> _clearSalesBillTombstones(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) return;
+    final changedLocal = _locallyDeletedSalesBillIds.any(targetIds.contains);
+    final changedCloud = _cloudDeletedSalesBillIds.any(targetIds.contains);
+    _locallyDeletedSalesBillIds.removeAll(targetIds);
+    _cloudDeletedSalesBillIds.removeAll(targetIds);
+    _sessionDeletedSalesBillIds.removeAll(targetIds);
+    if (changedLocal) {
+      await _storage.saveIdSet(
+        _keyDeletedSalesBills,
+        _locallyDeletedSalesBillIds,
+      );
+    }
+    if (changedCloud) {
+      await _storage.saveIdSet(
+        _keyCloudDeletedSalesBills,
+        _cloudDeletedSalesBillIds,
+      );
+    }
+  }
+
   /// Permanently deletes a Sales Bill, restores uncancelled billed stock,
   /// deletes linked pending-bill/dispatch/collection rows, reverts any billed
   /// source order back to Booked, and removes it from Supabase so it never
@@ -13387,103 +14031,176 @@ _Daily Collection Pro Cash Verification_
   Future<bool> deleteSalesBill(
     String salesBillId, {
     bool reverseStock = true,
-  }) => _businessWrite(() async {
-    final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
-    if (idx == -1) return false;
-    final sb = _salesBills[idx];
-    final wasCancelled = sb.status.trim().toLowerCase() == 'cancelled';
+    bool detachSharedReceipts = false,
+  }) => _businessWrite(
+    () => _deleteSalesBillCore(
+      salesBillId,
+      reverseStock: reverseStock,
+      detachSharedReceipts: detachSharedReceipts,
+      cascadePendingBills: true,
+      skipAdvanceReconcile: false,
+    ),
+  );
 
-    final touchedProductIds = <String>{};
-    var touchedLegacyStock = false;
-    if (reverseStock && !wasCancelled) {
-      for (final it in sb.items) {
-        if (it.restoreUnits <= 0) continue;
-        final updated = OrderCatalogService.applyStockAndRates(
-          productId: it.productId,
-          variantLabel: it.variantLabel,
-          batchId: it.batchId,
-          batchNo: it.batchNo,
-          stockDeltaUnits: it.restoreUnits.toDouble(),
+  Future<bool> _deleteSalesBillCore(
+    String salesBillId, {
+    required bool reverseStock,
+    required bool detachSharedReceipts,
+    required bool cascadePendingBills,
+    required bool skipAdvanceReconcile,
+  }) async {
+    if (!_deletingSalesBillIds.add(salesBillId)) return false;
+    try {
+      final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
+      if (idx == -1) return false;
+      final sb = _salesBills[idx];
+      final wasCancelled = sb.status.trim().toLowerCase() == 'cancelled';
+
+      if (cascadePendingBills) {
+        final matchingPendingIds = _matchingPendingIdsForSalesBill(sb);
+        // Clean receipts & pending bills FIRST so a blocked shared receipt never
+        // leaves stock or source orders half-reverted.
+        for (final pbId in matchingPendingIds) {
+          final hasLocalPending = _pendingBills.any((b) => b.id == pbId);
+          if (hasLocalPending) {
+            await _deletePendingBillCore(
+              pbId,
+              detachSharedReceipts: detachSharedReceipts,
+              deleteLinkedSalesBill: false,
+              skipAdvanceReconcile: true,
+            );
+          } else {
+            if (getDispatchForBill(pbId) != null) {
+              await unassignDispatch(pbId, updatePendingStatus: false);
+            }
+          }
+        }
+        // Also detach/delete any orphan receipt linked by allocation or billNo
+        // even if its PendingBill row was already removed earlier.
+        final orphanPlan = _planReceiptChangesForDeletedBill(
+          pendingIds: matchingPendingIds,
+          shopId: sb.shopId,
+          businessName: sb.firm,
+          billNumber: sb.billNumber,
+          billingType: sb.billingType,
+          detachSharedReceipts: detachSharedReceipts,
         );
-        if (updated != null) {
-          await _upsertUpdatedProductOverride(updated);
-          touchedProductIds.add(updated.id);
-        } else if ((it.deductedUnits ?? 0) > 0) {
-          OrderCatalogService.applyLegacyOrderStock(
+        if (orphanPlan.collectionsToDelete.isNotEmpty ||
+            orphanPlan.collectionsToUpdate.isNotEmpty) {
+          await _applyAndSyncReceiptMutations(
+            deleteCollIds: orphanPlan.collectionsToDelete.map((c) => c.id),
+            updatedColls: orphanPlan.collectionsToUpdate,
+            candidateDeletedPhotoUrls: [
+              for (final c in orphanPlan.collectionsToDelete)
+                ...c.allPhotoSources,
+              for (final c in orphanPlan.collectionsToDelete) c.photoUrl,
+            ],
+          );
+        }
+      }
+
+      final touchedProductIds = <String>{};
+      var touchedLegacyStock = false;
+      if (reverseStock && !wasCancelled) {
+        for (final it in sb.items) {
+          if (it.restoreUnits <= 0) continue;
+          final updated = OrderCatalogService.applyStockAndRates(
             productId: it.productId,
             variantLabel: it.variantLabel,
+            batchId: it.batchId,
+            batchNo: it.batchNo,
             stockDeltaUnits: it.restoreUnits.toDouble(),
           );
-          touchedLegacyStock = true;
+          if (updated != null) {
+            await _upsertUpdatedProductOverride(updated);
+            touchedProductIds.add(updated.id);
+          } else if ((it.deductedUnits ?? 0) > 0) {
+            OrderCatalogService.applyLegacyOrderStock(
+              productId: it.productId,
+              variantLabel: it.variantLabel,
+              stockDeltaUnits: it.restoreUnits.toDouble(),
+            );
+            touchedLegacyStock = true;
+          }
+        }
+        if (touchedLegacyStock) {
+          await _persistLegacyOrderStockState();
         }
       }
-      if (touchedLegacyStock) {
-        await _persistLegacyOrderStockState();
-      }
-    }
 
-    final matchingPendingIds = _matchingPendingIdsForSalesBill(sb);
-    for (final pbId in matchingPendingIds) {
-      await deletePendingBill(pbId);
-      if (getDispatchForBill(pbId) != null) {
-        await unassignDispatch(pbId, updatePendingStatus: false);
-      }
-    }
-
-    if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
-      final orderIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
-      if (orderIdx != -1 && _salesOrders[orderIdx].status == 'Billed') {
-        final revertedOrder = _salesOrders[orderIdx].copyWith(
-          status: 'Booked',
-          updatedAt: DateTime.now(),
-        );
-        _salesOrders[orderIdx] = revertedOrder;
-        _dirtyOrderIds.add(revertedOrder.id);
-        await _storage.saveSalesOrders(_salesOrders);
-        await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
-        if (await _supabase.saveSalesOrder(revertedOrder)) {
-          _dirtyOrderIds.remove(revertedOrder.id);
+      if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
+        final orderIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
+        if (orderIdx != -1 && _salesOrders[orderIdx].status == 'Billed') {
+          final revertedOrder = _salesOrders[orderIdx].copyWith(
+            status: 'Booked',
+            updatedAt: DateTime.now(),
+          );
+          _salesOrders[orderIdx] = revertedOrder;
+          _dirtyOrderIds.add(revertedOrder.id);
+          await _storage.saveSalesOrders(_salesOrders);
           await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+          if (await _supabase.saveSalesOrder(revertedOrder)) {
+            _dirtyOrderIds.remove(revertedOrder.id);
+            await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+          }
         }
       }
-    }
 
-    _salesBills.removeWhere((b) => b.id == salesBillId);
-    _dirtySalesBillIds.remove(salesBillId);
-    _locallyDeletedSalesBillIds.add(salesBillId);
-    _syncOpenOrderStockReservations();
-    _invalidateCaches();
-    await _storage.saveSalesBills(_salesBills);
-    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
-    await _storage.saveIdSet(
-      _keyDeletedSalesBills,
-      _locallyDeletedSalesBillIds,
-    );
-    await _storage.flushDesktopVaultNow();
-    notifyListeners();
-
-    await _flushDirtyCustomProducts(touchedProductIds);
-    if (touchedLegacyStock) {
-      await _flushLegacyOrderStockToCloud();
-    }
-    if (await _supabase.deleteSalesBillsBulk([salesBillId])) {
-      _locallyDeletedSalesBillIds.remove(salesBillId);
+      _salesBills.removeWhere((b) => b.id == salesBillId);
+      _dirtySalesBillIds.remove(salesBillId);
+      _locallyDeletedSalesBillIds.add(salesBillId);
+      _cloudDeletedSalesBillIds.add(salesBillId);
+      _sessionDeletedSalesBillIds.add(salesBillId);
+      _syncOpenOrderStockReservations();
+      _invalidateCaches();
+      await _storage.saveSalesBills(_salesBills);
+      await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
       await _storage.saveIdSet(
         _keyDeletedSalesBills,
         _locallyDeletedSalesBillIds,
       );
+      await _storage.saveIdSet(
+        _keyCloudDeletedSalesBills,
+        _cloudDeletedSalesBillIds,
+      );
+      await _storage.flushDesktopVaultNow();
+      notifyListeners();
+
+      await _flushDirtyCustomProducts(touchedProductIds);
+      if (touchedLegacyStock) {
+        await _flushLegacyOrderStockToCloud();
+      }
+      if (await _supabase.deleteSalesBillsBulk([salesBillId])) {
+        _locallyDeletedSalesBillIds.remove(salesBillId);
+        await _storage.saveIdSet(
+          _keyDeletedSalesBills,
+          _locallyDeletedSalesBillIds,
+        );
+        await _supabase.saveDeletedSalesBillTombstones(
+          _cloudDeletedSalesBillIds.toList(),
+        );
+      }
+      if (!skipAdvanceReconcile) {
+        await _reconcileOutletAdvanceDeductions();
+      }
+      return true;
+    } finally {
+      _deletingSalesBillIds.remove(salesBillId);
     }
-    await _reconcileOutletAdvanceDeductions();
-    return true;
-  });
+  }
 
   Future<int> deleteSalesBillsBulk(
     List<String> salesBillIds, {
     bool reverseStock = true,
+    bool detachSharedReceipts = false,
   }) async {
     var deleted = 0;
     for (final id in salesBillIds.toList()) {
-      if (await deleteSalesBill(id, reverseStock: reverseStock)) {
+      if (await deleteSalesBill(
+        id,
+        reverseStock: reverseStock,
+        detachSharedReceipts: detachSharedReceipts,
+      )) {
         deleted++;
       }
     }

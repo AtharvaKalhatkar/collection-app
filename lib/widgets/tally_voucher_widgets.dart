@@ -1657,7 +1657,9 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
           });
           return KeyEventResult.handled;
         }
-        if (key == LogicalKeyboardKey.keyY || key == LogicalKeyboardKey.keyS) {
+        if (key == LogicalKeyboardKey.keyY ||
+            (key == LogicalKeyboardKey.keyS &&
+                !HardwareKeyboard.instance.isControlPressed)) {
           Navigator.of(context).pop('save');
           return KeyEventResult.handled;
         }

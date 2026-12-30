@@ -3492,13 +3492,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final isCancelled = sb.status.trim().toLowerCase() == 'cancelled';
+    final hasSharedReceipt = provider.hasSharedReceiptForSalesBill(sb);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
         title: Text('Delete Sales Bill #${sb.billNumber}?'),
         content: Text(
           'Permanently delete Sales Bill #${sb.billNumber} for "${provider.formatBillingDisplay(sb.shopName)}"?\n\n'
-          '${isCancelled ? "This cancelled bill and its linked pending/dispatch records will be permanently removed." : "Its ${sb.totalUnits} UT stock will be restored (and any linked dispatch / pending bill / receipt entries removed) across synced devices."}',
+          '${isCancelled ? "This cancelled bill and its linked pending/dispatch records will be permanently removed." : "Its ${sb.totalUnits} UT stock will be restored (and any linked dispatch / pending bill / receipt entries removed) across synced devices."}'
+          '${hasSharedReceipt ? "\n\nNote: This bill shares a combined receipt with other bills; only this bill's portion will be removed from that receipt." : ""}',
         ),
         actions: [
           TextButton(
@@ -3516,24 +3518,38 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       ),
     );
     if (confirm != true || !mounted) return;
-    final deleted = await provider.deleteSalesBill(sb.id, reverseStock: true);
-    if (!mounted) return;
-    if (deleted) {
-      setState(() {
-        _selectedSalesRegIds.remove(sb.id);
-        if (_salesRegExpandedId == sb.id) _salesRegExpandedId = null;
-      });
-    }
-    messenger.showSnackBar(
-      SnackBar(
-        backgroundColor: const Color(0xFF991B1B),
-        content: Text(
-          deleted
-              ? 'Sales Bill #${sb.billNumber} permanently deleted.'
-              : 'Sales Bill #${sb.billNumber} was not found.',
+    try {
+      final deleted = await provider.deleteSalesBill(
+        sb.id,
+        reverseStock: true,
+        detachSharedReceipts: hasSharedReceipt,
+      );
+      if (!mounted) return;
+      if (deleted) {
+        setState(() {
+          _selectedSalesRegIds.remove(sb.id);
+          if (_salesRegExpandedId == sb.id) _salesRegExpandedId = null;
+        });
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF991B1B),
+          content: Text(
+            deleted
+                ? 'Sales Bill #${sb.billNumber} permanently deleted.'
+                : 'Sales Bill #${sb.billNumber} was not found.',
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF991B1B),
+          content: Text('Could not delete #${sb.billNumber}: $e'),
+        ),
+      );
+    }
   }
 
   Future<void> _openDivideSalesBillDialog(SalesBillModel sb) async {
@@ -6130,12 +6146,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   ) async {
     if (selected.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
+    final hasSharedReceipt = selected.any(provider.hasSharedReceiptForSalesBill);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
         title: Text('Delete ${selected.length} Sales Bills?'),
         content: Text(
-          'Permanently delete ${selected.length} selected sales bill(s), restore stock for non-cancelled bills, and remove linked pending/dispatch/collection records across synced devices?',
+          'Permanently delete ${selected.length} selected sales bill(s), restore stock for non-cancelled bills, and remove linked pending/dispatch/collection records across synced devices?'
+          '${hasSharedReceipt ? "\n\nNote: Combined payment receipts covering remaining bills will have only the deleted bill allocations removed." : ""}',
         ),
         actions: [
           TextButton(
@@ -6153,18 +6171,30 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       ),
     );
     if (confirm != true) return;
-    final deleted = await provider.deleteSalesBillsBulk(
-      selected.map((b) => b.id).toList(),
-      reverseStock: true,
-    );
-    if (mounted) {
-      setState(() => _selectedSalesRegIds.clear());
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF991B1B),
-          content: Text('Permanently deleted $deleted sales bill(s).'),
-        ),
+    try {
+      final deleted = await provider.deleteSalesBillsBulk(
+        selected.map((b) => b.id).toList(),
+        reverseStock: true,
+        detachSharedReceipts: hasSharedReceipt,
       );
+      if (mounted) {
+        setState(() => _selectedSalesRegIds.clear());
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF991B1B),
+            content: Text('Permanently deleted $deleted sales bill(s).'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF991B1B),
+            content: Text('Could not delete selected bills: $e'),
+          ),
+        );
+      }
     }
   }
 

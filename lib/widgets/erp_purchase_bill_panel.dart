@@ -3166,17 +3166,28 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       ),
     );
     if (confirm == true) {
-      await provider.deletePurchaseBill(pb.id, reverseStock: true);
-      if (mounted) {
-        _selectedPurchaseRegIds.remove(pb.id);
-        messenger.showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF15803D),
-            content: Text(
-              'Purchase #${pb.billNumber} deleted, stock reversed & synced.',
+      try {
+        await provider.deletePurchaseBill(pb.id, reverseStock: true);
+        if (mounted) {
+          _selectedPurchaseRegIds.remove(pb.id);
+          messenger.showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF15803D),
+              content: Text(
+                'Purchase #${pb.billNumber} deleted, stock reversed & synced.',
+              ),
             ),
-          ),
-        );
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF991B1B),
+              content: Text('Could not delete #${pb.billNumber}: $e'),
+            ),
+          );
+        }
       }
     }
   }
@@ -3212,19 +3223,30 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       ),
     );
     if (confirm != true) return;
-    for (final pb in selected) {
-      await provider.deletePurchaseBill(pb.id, reverseStock: true);
-    }
-    if (mounted) {
-      setState(() => _selectedPurchaseRegIds.clear());
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF15803D),
-          content: Text(
-            'Deleted ${selected.length} Purchase voucher(s) & reversed stock.',
+    try {
+      for (final pb in selected) {
+        await provider.deletePurchaseBill(pb.id, reverseStock: true);
+      }
+      if (mounted) {
+        setState(() => _selectedPurchaseRegIds.clear());
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF15803D),
+            content: Text(
+              'Deleted ${selected.length} Purchase voucher(s) & reversed stock.',
+            ),
           ),
-        ),
-      );
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF991B1B),
+            content: Text('Could not delete selected purchases: $e'),
+          ),
+        );
+      }
     }
   }
 

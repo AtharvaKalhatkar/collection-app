@@ -24,11 +24,13 @@ class MultiBillPaymentScreen extends StatefulWidget {
   final String? initialBusiness;
   final String? initialShopId;
   final String? initialBillId;
+  final bool erpMode;
   const MultiBillPaymentScreen({
     super.key,
     this.initialBusiness,
     this.initialShopId,
     this.initialBillId,
+    this.erpMode = false,
   });
 
   @override
@@ -1034,7 +1036,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                           .toList(),
                     ),
                     const SizedBox(height: 12),
-                    if (_mode == PaymentMode.cash)
+                    if (_mode == PaymentMode.cash && !widget.erpMode)
                       ExpansionTile(
                         title: const Text('Cash counter (optional)'),
                         children: [
@@ -1105,16 +1107,17 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                                 Wrap(
                                   spacing: 8,
                                   children: [
-                                    OutlinedButton.icon(
-                                      key: const ValueKey('multi_show_qr'),
-                                      icon: const Icon(Icons.qr_code),
-                                      label: const Text('Show QR'),
-                                      onPressed: () => PaymentQrDialog.show(
-                                        context,
-                                        initialFirm: firmForPaymentBank(bank),
-                                        initialBankHint: bank,
+                                    if (!widget.erpMode)
+                                      OutlinedButton.icon(
+                                        key: const ValueKey('multi_show_qr'),
+                                        icon: const Icon(Icons.qr_code),
+                                        label: const Text('Show QR'),
+                                        onPressed: () => PaymentQrDialog.show(
+                                          context,
+                                          initialFirm: firmForPaymentBank(bank),
+                                          initialBankHint: bank,
+                                        ),
                                       ),
-                                    ),
                                     OutlinedButton.icon(
                                       icon: const Icon(
                                         Icons.account_balance_outlined,
@@ -1146,30 +1149,32 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                       ],
                     ],
                     if (_mode == PaymentMode.cheque) ...[
-                      const SizedBox(height: 12),
-                      ChequePhotoButton(
-                        allowUpload: true,
-                        onBusyChanged: (busy) {
-                          if (mounted) setState(() => _readingCheque = busy);
-                        },
-                        onScanned: (photo, result) => setState(() {
-                          _chequePhoto = photo;
-                          if (result.chequeNumber != null)
-                            _cheque.text = result.chequeNumber!;
-                          if (result.bankName != null)
-                            _bank.text = result.bankName!;
-                          if (result.chequeDate != null)
-                            _chequeDate = result.chequeDate;
-                          if (result.amount != null && result.amount! > 0) {
-                            _amount.text = result.amount!.toStringAsFixed(2);
-                            _autoAllocate(bills);
-                          }
-                        }),
-                      ),
-                      if (_chequePhoto != null)
-                        const Text(
-                          'Cheque photo attached. Verify details before saving.',
+                      if (!widget.erpMode) ...[
+                        const SizedBox(height: 12),
+                        ChequePhotoButton(
+                          allowUpload: true,
+                          onBusyChanged: (busy) {
+                            if (mounted) setState(() => _readingCheque = busy);
+                          },
+                          onScanned: (photo, result) => setState(() {
+                            _chequePhoto = photo;
+                            if (result.chequeNumber != null)
+                              _cheque.text = result.chequeNumber!;
+                            if (result.bankName != null)
+                              _bank.text = result.bankName!;
+                            if (result.chequeDate != null)
+                              _chequeDate = result.chequeDate;
+                            if (result.amount != null && result.amount! > 0) {
+                              _amount.text = result.amount!.toStringAsFixed(2);
+                              _autoAllocate(bills);
+                            }
+                          }),
                         ),
+                        if (_chequePhoto != null)
+                          const Text(
+                            'Cheque photo attached. Verify details before saving.',
+                          ),
+                      ],
                       const SizedBox(height: 12),
                       TextFormField(
                         key: const ValueKey('multi_bank'),

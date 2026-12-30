@@ -845,9 +845,14 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () async {
                                         final sb = e.salesBill!;
+                                        final messenger = ScaffoldMessenger.of(
+                                          context,
+                                        );
                                         final isCancelled =
                                             sb.status.trim().toLowerCase() ==
                                             'cancelled';
+                                        final hasSharedReceipt = provider
+                                            .hasSharedReceiptForSalesBill(sb);
                                         final ok = await showDialog<bool>(
                                           context: context,
                                           builder: (dCtx) => AlertDialog(
@@ -856,7 +861,8 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                             ),
                                             content: Text(
                                               'Permanently delete Sales #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)})? '
-                                              '${isCancelled ? "This cancelled voucher and linked pending/dispatch records will be deleted." : "Its ${sb.totalUnits} UT stock will be restored and linked pending/dispatch/collection rows removed."}',
+                                              '${isCancelled ? "This cancelled voucher and linked pending/dispatch records will be deleted." : "Its ${sb.totalUnits} UT stock will be restored and linked pending/dispatch/collection rows removed."}'
+                                              '${hasSharedReceipt ? "\n\nNote: This bill shares a combined receipt; only this bill will be detached from it." : ""}',
                                             ),
                                             actions: [
                                               TextButton(
@@ -878,10 +884,27 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                           ),
                                         );
                                         if (ok == true) {
-                                          await provider.deleteSalesBill(
-                                            sb.id,
-                                            reverseStock: true,
-                                          );
+                                          try {
+                                            await provider.deleteSalesBill(
+                                              sb.id,
+                                              reverseStock: true,
+                                              detachSharedReceipts:
+                                                  hasSharedReceipt,
+                                            );
+                                          } catch (err) {
+                                            if (context.mounted) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  backgroundColor: const Color(
+                                                    0xFF991B1B,
+                                                  ),
+                                                  content: Text(
+                                                    'Could not delete #${sb.billNumber}: $err',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          }
                                         }
                                       },
                                     ),
@@ -1035,10 +1058,27 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                           ),
                                         );
                                         if (ok == true) {
-                                          await provider.deletePurchaseBill(
-                                            pb.id,
-                                            reverseStock: true,
-                                          );
+                                          try {
+                                            await provider.deletePurchaseBill(
+                                              pb.id,
+                                              reverseStock: true,
+                                            );
+                                          } catch (err) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  backgroundColor: const Color(
+                                                    0xFF991B1B,
+                                                  ),
+                                                  content: Text(
+                                                    'Could not delete #${pb.billNumber}: $err',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          }
                                         }
                                       },
                                     ),

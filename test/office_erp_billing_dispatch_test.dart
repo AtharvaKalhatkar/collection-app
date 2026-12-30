@@ -8934,8 +8934,14 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        // ArrowDown selects UPI in Payment Mode -> Enter opens Accept Receipt Voucher? -> Enter saves!
+        // ArrowDown selects UPI in Payment Mode -> Enter moves to Receiving Firm -> Bank Ledger -> Ref -> Accept Receipt Voucher? -> Enter saves!
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -8947,6 +8953,7 @@ void main() {
         expect(provider.collections.length, equals(1));
         expect(provider.collections.first.collectedAmount, equals(400.0));
         expect(provider.collections.first.paymentMode, equals(PaymentMode.upi));
+        expect(provider.collections.first.bankName, equals('Union Bank'));
         expect(provider.collections.first.collectedAt.year, equals(2026));
         expect(provider.collections.first.collectedAt.month, equals(5));
         expect(provider.collections.first.collectedAt.day, equals(1));

@@ -136,12 +136,16 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
   }
 
   Future<void> _confirmDelete(PendingBillModel bill) async {
+    final provider = context.read<CollectionProvider>();
+    final hasSharedReceipt = provider.hasSharedReceiptForPendingBill(bill.id);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Bill?'),
         content: Text(
-          'Delete Bill No: ${bill.billNumber} for "${bill.shopName}"?\nThis cannot be undone.',
+          hasSharedReceipt
+              ? 'Delete Bill No: ${bill.billNumber} for "${bill.shopName}"?\n\nNote: This bill shares a combined receipt with other bills. Its entry will be removed from that shared receipt.'
+              : 'Delete Bill No: ${bill.billNumber} for "${bill.shopName}"?\nThis cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -158,14 +162,29 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     );
 
     if (confirmed == true && mounted) {
-      await context.read<CollectionProvider>().deletePendingBill(bill.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Bill No: ${bill.billNumber} deleted'),
-            backgroundColor: AppTheme.error,
-          ),
+      final messenger = ScaffoldMessenger.of(context);
+      try {
+        await provider.deletePendingBill(
+          bill.id,
+          detachSharedReceipts: hasSharedReceipt,
         );
+        if (mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text('Bill No: ${bill.billNumber} deleted'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text('Could not delete ${bill.billNumber}: $e'),
+              backgroundColor: Colors.red.shade800,
+            ),
+          );
+        }
       }
     }
   }
@@ -1158,8 +1177,12 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                       size: 18,
                                                     ),
                                                     SizedBox(width: 8),
-                                                    Text(
-                                                      'Upload Signed Bill / Chitti',
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Upload Signed Bill / Chitti',
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
                                                     ),
                                                   ],
                                                 ),
@@ -1178,7 +1201,13 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                         size: 18,
                                                       ),
                                                       SizedBox(width: 8),
-                                                      Text('Edit Bill'),
+                                                      Flexible(
+                                                        child: Text(
+                                                          'Edit Bill',
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
                                                     ],
                                                   ),
                                                 ),
@@ -1192,10 +1221,14 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                       size: 18,
                                                     ),
                                                     SizedBox(width: 8),
-                                                    Text(
-                                                      'Delete Bill',
-                                                      style: TextStyle(
-                                                        color: AppTheme.error,
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Delete Bill',
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color: AppTheme.error,
+                                                        ),
                                                       ),
                                                     ),
                                                   ],

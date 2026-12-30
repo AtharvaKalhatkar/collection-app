@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
@@ -11,6 +12,7 @@ import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/payment_bank_options.dart';
 import '../utils/theme.dart';
 import '../screens/collection_details_dialog.dart';
 import 'cash_counter_card.dart';
@@ -209,32 +211,62 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     if (!mounted || res == null) return;
     setState(() => _saving = true);
     try {
-      await provider.recordSplitCollectionForPendingBill(
-        pendingBill: res.bill,
-        splits:
-            res.payment?.legs ??
-            [
-              (
-                mode: res.mode,
-                amount: res.amount,
-                bankName: null,
-                chequeNumber: null,
-                referenceNumber: res.reference.isEmpty ? null : res.reference,
-              ),
-            ],
-        collectionDate: res.receiptDate,
-        discountAmount: res.payment?.discountAmount ?? res.discountAmount,
-        advanceCredited: res.payment?.advanceCredited ?? res.advanceCredited,
-        chequeDate: res.payment?.chequeDate,
-        chequePhotoBase64: res.payment?.chequePhotoBase64,
-        remarks: res.payment?.note,
-        cashDenominations: res.payment?.cashDenominations,
-        cashReturnedDenominations: res.payment?.cashReturnedDenominations,
-        collectorName: auth.currentUser?.plainName ?? 'Office Staff',
-      );
+      final isCrossFirmBank =
+          res.mode != PaymentMode.cash &&
+          res.receivingFirm != res.bill.businessName &&
+          res.bankName != null &&
+          res.bankName!.trim().isNotEmpty;
+      if (isCrossFirmBank) {
+        final appliedCash = (res.amount - res.advanceCredited)
+            .clamp(0.0, res.bill.balanceDue)
+            .toDouble();
+        await provider.recordPaymentForBills(
+          receivingFirm: res.receivingFirm,
+          allocations: {res.bill.id: appliedCash},
+          amount: res.amount,
+          advanceCredited: res.advanceCredited,
+          billDiscounts: res.discountAmount > 0.001
+              ? {res.bill.id: res.discountAmount}
+              : const {},
+          paymentMode: res.mode,
+          collectionDate: res.receiptDate,
+          receiptId: 'RC-${const Uuid().v4()}',
+          chequeNumber: res.chequeNumber,
+          bankName: res.bankName,
+          referenceNumber: res.reference.isEmpty ? null : res.reference,
+          chequeDate: res.chequeDate,
+          remarks: res.remarks.isEmpty ? null : res.remarks,
+        );
+      } else {
+        await provider.recordSplitCollectionForPendingBill(
+          pendingBill: res.bill,
+          splits: [
+            (
+              mode: res.mode,
+              amount: res.amount,
+              bankName: res.mode == PaymentMode.cash ? null : res.bankName,
+              chequeNumber: res.mode == PaymentMode.cheque
+                  ? res.chequeNumber
+                  : null,
+              referenceNumber:
+                  (res.mode == PaymentMode.upi ||
+                          res.mode == PaymentMode.netBanking) &&
+                      res.reference.isNotEmpty
+                  ? res.reference
+                  : null,
+            ),
+          ],
+          collectionDate: res.receiptDate,
+          discountAmount: res.discountAmount,
+          advanceCredited: res.advanceCredited,
+          chequeDate: res.mode == PaymentMode.cheque ? res.chequeDate : null,
+          remarks: res.remarks.isEmpty ? null : res.remarks,
+          collectorName: auth.currentUser?.plainName ?? 'Office Staff',
+        );
+      }
       if (!mounted) return;
-      final discApplied = res.payment?.discountAmount ?? res.discountAmount;
-      final advAdded = res.payment?.advanceCredited ?? res.advanceCredited;
+      final discApplied = res.discountAmount;
+      final advAdded = res.advanceCredited;
       final appliedToBill = (res.amount - advAdded) + discApplied;
       final remAfter = (res.bill.balanceDue - appliedToBill) > 0
           ? (res.bill.balanceDue - appliedToBill)
@@ -243,7 +275,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         SnackBar(
           backgroundColor: const Color(0xFF15803D),
           content: Text(
-            'Saved ${CurrencyFormatter.format(res.amount)} (${res.mode.label}) for #${res.bill.billNumber} on ${TallyDateParser.formatDisplay(res.receiptDate)} • Balance Due: ${CurrencyFormatter.format(remAfter)}',
+            'Saved ${CurrencyFormatter.format(res.amount)} (${res.mode.label}${res.bankName != null ? " • ${res.bankName}" : ""}) for #${res.bill.billNumber} on ${TallyDateParser.formatDisplay(res.receiptDate)} • Balance Due: ${CurrencyFormatter.format(remAfter)}',
           ),
         ),
       );
@@ -253,7 +285,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
           context,
           customerName: provider.formatBillingDisplay(res.bill.shopName),
           customerMobile: shop?.mobileNumber ?? '',
-          firmName: res.bill.businessName,
+          firmName: res.receivingFirm,
           billNo: res.bill.billNumber,
           billTotal: res.bill.totalAmount,
           amountCollected: res.amount,
@@ -263,6 +295,15 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
           paymentMode: res.mode,
           salesmanName: auth.currentUser?.plainName ?? 'Office Staff',
           collectionDate: res.receiptDate,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF991B1B),
+            content: Text('Could not save receipt: $e'),
+          ),
         );
       }
     } finally {
@@ -427,6 +468,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                               ? null
                                               : _firmFilter),
                                       initialBillId: selectedBill?.id,
+                                      erpMode: true,
                                     ),
                                   ),
                                 ),
@@ -1061,6 +1103,26 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                     ),
                   ),
                 ),
+                if (selectedBill != null)
+                  TextButton.icon(
+                    key: const ValueKey('erp_inline_open_tally_voucher_btn'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFFACC15),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => _openKeyboardReceiptWizard(selectedBill),
+                    icon: const Icon(Icons.keyboard_alt_outlined, size: 15),
+                    label: const Text(
+                      'Tally F6 Entry (Ctrl+N)',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1092,7 +1154,9 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                           ),
                       allowZeroCredit: false,
                       prefillFullCash: false,
-                      showCashCounterOnCash: true,
+                      showCashCounter: false,
+                      showCashCounterOnCash: false,
+                      erpMode: true,
                       submitLabel: 'Update & Save Receipt',
                       onSubmit: (res) async {
                         final currentBill = selectedBill;
@@ -1105,21 +1169,48 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                             : 0.0;
                         setState(() => _saving = true);
                         try {
-                          await provider.recordSplitCollectionForPendingBill(
-                            pendingBill: currentBill,
-                            splits: res.legs,
-                            collectionDate: _receiptDate,
-                            discountAmount: res.discountAmount,
-                            advanceCredited: res.advanceCredited,
-                            chequeDate: res.chequeDate,
-                            chequePhotoBase64: res.chequePhotoBase64,
-                            cashDenominations: res.cashDenominations,
-                            cashReturnedDenominations:
-                                res.cashReturnedDenominations,
-                            remarks: res.note,
-                            collectorName:
-                                auth.currentUser?.plainName ?? 'Office Staff',
-                          );
+                          final isSingleCrossFirmLeg =
+                              res.legs.length == 1 &&
+                              res.legs.single.mode != PaymentMode.cash &&
+                              res.legs.single.bankName != null &&
+                              firmForPaymentBank(res.legs.single.bankName!) !=
+                                  currentBill.businessName;
+                          if (isSingleCrossFirmLeg) {
+                            final leg = res.legs.single;
+                            final appliedCash =
+                                (res.totalPaid - res.advanceCredited)
+                                    .clamp(0.0, currentBill.balanceDue)
+                                    .toDouble();
+                            await provider.recordPaymentForBills(
+                              receivingFirm: firmForPaymentBank(leg.bankName!),
+                              allocations: {currentBill.id: appliedCash},
+                              amount: res.totalPaid,
+                              advanceCredited: res.advanceCredited,
+                              billDiscounts: res.discountAmount > 0.001
+                                  ? {currentBill.id: res.discountAmount}
+                                  : const {},
+                              paymentMode: leg.mode,
+                              collectionDate: _receiptDate,
+                              receiptId: 'RC-${const Uuid().v4()}',
+                              chequeNumber: leg.chequeNumber,
+                              bankName: leg.bankName,
+                              referenceNumber: leg.referenceNumber,
+                              chequeDate: res.chequeDate,
+                              remarks: res.note,
+                            );
+                          } else {
+                            await provider.recordSplitCollectionForPendingBill(
+                              pendingBill: currentBill,
+                              splits: res.legs,
+                              collectionDate: _receiptDate,
+                              discountAmount: res.discountAmount,
+                              advanceCredited: res.advanceCredited,
+                              chequeDate: res.chequeDate,
+                              remarks: res.note,
+                              collectorName:
+                                  auth.currentUser?.plainName ?? 'Office Staff',
+                            );
+                          }
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -1129,11 +1220,19 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                               ),
                             ),
                           );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: const Color(0xFF991B1B),
+                              content: Text('Could not save payment: $e'),
+                            ),
+                          );
                         } finally {
                           if (mounted) setState(() => _saving = false);
                         }
                         if (shop != null && context.mounted) {
-                          // Receipt already persisted cleanly; optional WhatsApp preview stays available in Recent Receipts below!
+                          // Receipt already persisted cleanly.
                         }
                       },
                     ),
@@ -1354,29 +1453,39 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 class _ReceiptWizardResult {
   final PendingBillModel bill;
   final PaymentMode mode;
+  final String receivingFirm;
+  final String? bankName;
+  final String? chequeNumber;
+  final DateTime? chequeDate;
   final double amount;
   final DateTime receiptDate;
   final String reference;
+  final String remarks;
   final bool printAfterSave;
-  final SplitPaymentResult? payment;
   final double discountAmount;
   final double advanceCredited;
 
   const _ReceiptWizardResult({
     required this.bill,
     required this.mode,
+    required this.receivingFirm,
+    this.bankName,
+    this.chequeNumber,
+    this.chequeDate,
     required this.amount,
     required this.receiptDate,
     required this.reference,
+    required this.remarks,
     required this.printAfterSave,
-    this.payment,
     this.discountAmount = 0.0,
     this.advanceCredited = 0.0,
   });
 }
 
-/// Tally/Marg keyboard-driven Receipt Voucher dialog:
-/// Bill No or Store (Type & Enter) -> Receipt Date -> Amount (Default Balance Due) -> Payment Mode (Enter) -> Save / Save & Print.
+/// Tally F6 Keyboard-Driven Receipt Voucher dialog:
+/// Bill No / Party -> Date -> Amount -> Payment Mode -> Purva / Manas Account ->
+/// UTR or Cheque Details -> Narration -> Save (Enter / Ctrl+S).
+/// Intentionally excludes mobile QR, Cheque camera/photo, and Cash Counter.
 class _TallyReceiptVoucherDialog extends StatefulWidget {
   final CollectionProvider provider;
   final List<PendingBillModel> pendingBills;
@@ -1420,30 +1529,70 @@ class _TallyReceiptVoucherDialogState
   final FocusNode _dateFocus = FocusNode();
   final FocusNode _amtFocus = FocusNode();
   final FocusNode _modeFocus = FocusNode();
+  final FocusNode _firmFocus = FocusNode();
+  final FocusNode _bankFocus = FocusNode();
+  final FocusNode _refFocus = FocusNode();
+  final FocusNode _chequeNoFocus = FocusNode();
+  final FocusNode _chequeDateFocus = FocusNode();
+  final FocusNode _chequeBankFocus = FocusNode();
+  final FocusNode _noteFocus = FocusNode();
 
   final TextEditingController _billSearchCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController();
   final TextEditingController _amtCtrl = TextEditingController();
   final TextEditingController _discountCtrl = TextEditingController();
+  final TextEditingController _refCtrl = TextEditingController();
+  final TextEditingController _chequeNoCtrl = TextEditingController();
+  final TextEditingController _chequeDateCtrl = TextEditingController();
+  final TextEditingController _chequeBankCtrl = TextEditingController();
+  final TextEditingController _noteCtrl = TextEditingController();
   bool _excessAsAdvance = true;
 
   late PendingBillModel _selectedBill;
   late DateTime _receiptDate;
+  late DateTime _chequeDate;
   PaymentMode _mode = PaymentMode.cash;
+  late String _receivingFirm;
+  String? _selectedBank;
   String? _errorText;
+  String? _chequeNoError;
   bool _handledAmtEnter = false;
   bool _submitting = false;
   bool _closing = false;
   late String _initialDraft;
 
-  String get _draftSignature => '${_selectedBill.id}|${_dateCtrl.text}|'
-      '${_amtCtrl.text}|${_discountCtrl.text}|${_mode.name}|$_excessAsAdvance';
+  static const List<String> _firms = [
+    OrderCatalogService.purva,
+    OrderCatalogService.manas,
+  ];
+
+  String get _draftSignature =>
+      '${_selectedBill.id}|${_dateCtrl.text}|${_amtCtrl.text}|'
+      '${_discountCtrl.text}|${_mode.name}|$_receivingFirm|$_selectedBank|'
+      '${_refCtrl.text}|${_chequeNoCtrl.text}|${_chequeDateCtrl.text}|'
+      '${_chequeBankCtrl.text}|${_noteCtrl.text}|$_excessAsAdvance';
+
+  List<String> _bankOptionsFor(String firm, PaymentMode mode) =>
+      paymentBanksForFirm(firm, mode);
+
+  String? get _effectiveBank {
+    if (_mode == PaymentMode.cash) return null;
+    final opts = _bankOptionsFor(_receivingFirm, _mode);
+    if (opts.isEmpty) return null;
+    if (_selectedBank != null && opts.contains(_selectedBank)) {
+      return _selectedBank;
+    }
+    return opts.first;
+  }
 
   Future<void> _requestClose() async {
     if (_submitting || _closing) return;
     _closing = true;
     try {
-      if (_draftSignature != _initialDraft && !await confirmKeyboardDiscard(context)) return;
+      if (_draftSignature != _initialDraft &&
+          !await confirmKeyboardDiscard(context)) {
+        return;
+      }
       if (mounted) Navigator.of(context).pop();
     } finally {
       _closing = false;
@@ -1454,8 +1603,13 @@ class _TallyReceiptVoucherDialogState
   void initState() {
     super.initState();
     _selectedBill = widget.initialBill ?? widget.pendingBills.first;
+    _receivingFirm = _selectedBill.businessName == OrderCatalogService.manas
+        ? OrderCatalogService.manas
+        : OrderCatalogService.purva;
     _receiptDate = widget.initialDate;
+    _chequeDate = widget.initialDate;
     _dateCtrl.text = TallyDateParser.formatDisplay(_receiptDate);
+    _chequeDateCtrl.text = TallyDateParser.formatDisplay(_chequeDate);
     if (widget.initialBill != null) {
       _billSearchCtrl.text =
           '#${_selectedBill.billNumber} • ${widget.provider.formatBillingDisplay(_selectedBill.shopName)}';
@@ -1478,10 +1632,22 @@ class _TallyReceiptVoucherDialogState
     _dateFocus.dispose();
     _amtFocus.dispose();
     _modeFocus.dispose();
+    _firmFocus.dispose();
+    _bankFocus.dispose();
+    _refFocus.dispose();
+    _chequeNoFocus.dispose();
+    _chequeDateFocus.dispose();
+    _chequeBankFocus.dispose();
+    _noteFocus.dispose();
     _billSearchCtrl.dispose();
     _dateCtrl.dispose();
     _amtCtrl.dispose();
     _discountCtrl.dispose();
+    _refCtrl.dispose();
+    _chequeNoCtrl.dispose();
+    _chequeDateCtrl.dispose();
+    _chequeBankCtrl.dispose();
+    _noteCtrl.dispose();
     super.dispose();
   }
 
@@ -1537,6 +1703,14 @@ class _TallyReceiptVoucherDialogState
     _modeFocus.requestFocus();
   }
 
+  void _advanceFromMode() {
+    if (_mode == PaymentMode.cash) {
+      _noteFocus.requestFocus();
+      return;
+    }
+    _firmFocus.requestFocus();
+  }
+
   Future<void> _submitAccept() async {
     if (_submitting) return;
     _submitting = true;
@@ -1548,7 +1722,7 @@ class _TallyReceiptVoucherDialogState
   }
 
   Future<void> _submitAcceptOnce() async {
-    var amt = double.tryParse(_amtCtrl.text.trim()) ?? 0.0;
+    final amt = double.tryParse(_amtCtrl.text.trim()) ?? 0.0;
     final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
     final adj = computePaymentAdjustments(
       billDue: _selectedBill.balanceDue,
@@ -1569,36 +1743,42 @@ class _TallyReceiptVoucherDialogState
       _selectAllAndFocusAmt();
       return;
     }
-    SplitPaymentResult? payment;
-    if (_mode == PaymentMode.cheque || _mode == PaymentMode.cash) {
-      payment = await SplitPaymentBottomSheet.show(
-        context,
-        bill: _selectedBill,
-        shopDisplayName: widget.provider.formatBillingDisplay(
-          _selectedBill.shopName,
-        ),
-        title: _mode == PaymentMode.cash
-            ? 'Cash Counter & Receipt'
-            : 'Cheque Receipt',
-        prefillFullCash: false,
-        initialAmount: amt,
-        initialMode: _mode,
-        showCashCounter: true,
-        availableOutletAdvance: widget.provider.getAvailableAdvanceForShop(
-          _selectedBill.shopId,
-          firm: _selectedBill.businessName,
-          billingType: _selectedBill.billingType,
-        ),
-        submitLabel: 'Review Receipt',
-      );
-      if (!mounted || payment == null) return;
-      amt = payment.totalPaid;
+    if (_mode == PaymentMode.cheque && _chequeNoCtrl.text.trim().isEmpty) {
+      setState(() => _chequeNoError = 'Enter cheque number');
+      _chequeNoFocus.requestFocus();
+      return;
     }
+    final resolvedBank = _effectiveBank;
+    final partyBank = _chequeBankCtrl.text.trim();
+    final typedNote = _noteCtrl.text.trim();
+    final combinedRemarks = [
+      if (typedNote.isNotEmpty) typedNote,
+      if (_mode == PaymentMode.cheque && partyBank.isNotEmpty)
+        'Cheque issuing bank: $partyBank',
+    ].join(' | ');
+    final firmTarget = _mode == PaymentMode.cash
+        ? _selectedBill.businessName
+        : _receivingFirm;
+
+    final ledgerDesc = _mode == PaymentMode.cash
+        ? '$firmTarget • Cash Book'
+        : '$firmTarget • ${resolvedBank ?? _mode.label}';
+
+    final extraLine = _mode == PaymentMode.cheque
+        ? '\nCheque #${_chequeNoCtrl.text.trim()} • ${TallyDateParser.formatDisplay(_chequeDate)}${partyBank.isNotEmpty ? " ($partyBank)" : ""}'
+        : ((_mode == PaymentMode.upi || _mode == PaymentMode.netBanking) &&
+                  _refCtrl.text.trim().isNotEmpty
+              ? '\nRef / UTR: ${_refCtrl.text.trim()}'
+              : '');
+
     final action = await TallyAcceptVoucherDialog.show(
       context,
       title: 'Accept Receipt Voucher?',
       message:
-          '${widget.provider.formatBillingDisplay(_selectedBill.shopName)} • #${_selectedBill.billNumber}\nDate: ${TallyDateParser.formatDisplay(_receiptDate)}\nReceive ${CurrencyFormatter.format(amt)} via ${_mode.label}?',
+          '${widget.provider.formatBillingDisplay(_selectedBill.shopName)} • #${_selectedBill.billNumber}\n'
+          'Date: ${TallyDateParser.formatDisplay(_receiptDate)}\n'
+          'Account: $ledgerDesc$extraLine\n'
+          'Receive ${CurrencyFormatter.format(amt)}?',
     );
     if (!mounted || action == null || action == 'cancel') {
       _modeFocus.requestFocus();
@@ -1607,14 +1787,84 @@ class _TallyReceiptVoucherDialogState
     Navigator.of(context).pop(
       _ReceiptWizardResult(
         bill: _selectedBill,
-        mode: payment?.primaryMode ?? _mode,
+        mode: _mode,
+        receivingFirm: firmTarget,
+        bankName: resolvedBank,
+        chequeNumber: _mode == PaymentMode.cheque
+            ? _chequeNoCtrl.text.trim()
+            : null,
+        chequeDate: _mode == PaymentMode.cheque ? _chequeDate : null,
         amount: amt,
         receiptDate: _receiptDate,
-        reference: '',
+        reference: _refCtrl.text.trim(),
+        remarks: combinedRemarks,
         printAfterSave: action == 'save_print' || action == 'preview',
-        payment: payment,
-        discountAmount: payment?.discountAmount ?? adj.discount,
-        advanceCredited: payment?.advanceCredited ?? adj.advanceCredited,
+        discountAmount: adj.discount,
+        advanceCredited: adj.advanceCredited,
+      ),
+    );
+  }
+
+  Widget _tallyTextBox({
+    Key? fieldKey,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String label,
+    String? hintText,
+    String? errorText,
+    VoidCallback? onPreviousFocus,
+    VoidCallback? onSubmittedFocus,
+    ValueChanged<String>? onChanged,
+  }) {
+    var handledEnter = false;
+    return ListenableBuilder(
+      listenable: focusNode,
+      builder: (_, _) => Focus(
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final k = event.logicalKey;
+          if ((k == LogicalKeyboardKey.enter ||
+                  k == LogicalKeyboardKey.numpadEnter) &&
+              onSubmittedFocus != null) {
+            handledEnter = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              handledEnter = false;
+            });
+            onSubmittedFocus();
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.arrowUp && onPreviousFocus != null) {
+            onPreviousFocus();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          key: fieldKey,
+          controller: controller,
+          focusNode: focusNode,
+          textInputAction: TextInputAction.next,
+          onChanged: onChanged,
+          onSubmitted: (_) {
+            if (handledEnter) return;
+            onSubmittedFocus?.call();
+          },
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hintText,
+            errorText: errorText,
+            isDense: true,
+            filled: true,
+            fillColor: focusNode.hasFocus
+                ? const Color(0xFFF6CF7D)
+                : Colors.white,
+            border: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(2)),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1627,269 +1877,510 @@ class _TallyReceiptVoucherDialogState
       PaymentMode.netBanking,
       PaymentMode.cheque,
     ];
+    final bankOptions = _bankOptionsFor(_receivingFirm, _mode);
+    final effectiveBank = _effectiveBank;
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _requestClose,
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true, includeRepeats: false): _submitAccept,
+        const SingleActivator(
+          LogicalKeyboardKey.escape,
+          includeRepeats: false,
+        ): _requestClose,
+        const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          control: true,
+          includeRepeats: false,
+        ): _submitAccept,
       },
       child: Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 660),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F766E),
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: const Text(
-                      'F6 NEW RECEIPT',
-                      style: TextStyle(
-                        color: Color(0xFFFACC15),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
+              // Classic Tally F6 Receipt Voucher Banner
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                color: const Color(0xFF0F766E),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFACC15),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      child: const Text(
+                        'F6 : RECEIPT VOUCHER',
+                        style: TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Bill No / Store -> Date -> Amount -> Mode -> Save (Enter)',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Color(0xFF64748B),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Bill Firm: ${_selectedBill.businessName} • Enter: Next • Ctrl+S: Save • Esc: Cancel',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: _requestClose,
-                  ),
-                ],
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.close,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                      onPressed: _requestClose,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              TallyAutoDropdownAutocomplete<PendingBillModel>(
-                fieldKey: const ValueKey('receipt_wizard_bill_search'),
-                controller: _billSearchCtrl,
-                focusNode: _billSearchFocus,
-                labelText: '1. Enter Bill No or Select Store (Type & Enter)',
-                hintText: 'Type Bill # or Store Name...',
-                dropdownWidth: 460,
-                sharpAccountingStyle: true,
-                optionsBuilder: _matchingBills,
-                displayStringForOption: (b) =>
-                    '#${b.billNumber} • ${widget.provider.formatBillingDisplay(b.shopName)}',
-                onSelected: (bill) {
-                  setState(() {
-                    _selectedBill = bill;
-                    _amtCtrl.text = _formatEditableAmount(bill.balanceDue);
-                    _discountCtrl.clear();
-                    _excessAsAdvance = true;
-                    _errorText = null;
-                  });
-                },
-                onAdvanceFocus: () => _dateFocus.requestFocus(),
-                itemBuilder: (_, b, _) {
-                  final shopEn = widget.provider.formatBillingDisplay(
-                    b.shopName,
-                  );
-                  final routeEn = widget.provider.formatBillingDisplay(
-                    b.routeName,
-                  );
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '#${b.billNumber} • $shopEn',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TallyAutoDropdownAutocomplete<PendingBillModel>(
+                        fieldKey: const ValueKey('receipt_wizard_bill_search'),
+                        controller: _billSearchCtrl,
+                        focusNode: _billSearchFocus,
+                        labelText:
+                            '1. Against Bill / Party Store (Type & Enter)',
+                        hintText: 'Type Bill # or Store Name...',
+                        dropdownWidth: 560,
+                        sharpAccountingStyle: true,
+                        optionsBuilder: _matchingBills,
+                        displayStringForOption: (b) =>
+                            '#${b.billNumber} • ${widget.provider.formatBillingDisplay(b.shopName)}',
+                        onSelected: (bill) {
+                          setState(() {
+                            _selectedBill = bill;
+                            _receivingFirm =
+                                bill.businessName == OrderCatalogService.manas
+                                ? OrderCatalogService.manas
+                                : OrderCatalogService.purva;
+                            _selectedBank = null;
+                            _amtCtrl.text = _formatEditableAmount(
+                              bill.balanceDue,
+                            );
+                            _discountCtrl.clear();
+                            _excessAsAdvance = true;
+                            _errorText = null;
+                            _chequeNoError = null;
+                          });
+                        },
+                        onAdvanceFocus: () => _dateFocus.requestFocus(),
+                        itemBuilder: (_, b, _) {
+                          final shopEn = widget.provider.formatBillingDisplay(
+                            b.shopName,
+                          );
+                          final routeEn = widget.provider.formatBillingDisplay(
+                            b.routeName,
+                          );
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '#${b.billNumber} • $shopEn',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$routeEn • ${b.businessName}${widget.provider.isBillAwaitingDelivery(b) ? " • [Dispatch]" : ""}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  'Due ${CurrencyFormatter.format(b.balanceDue)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFFD97706),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TallyKeyboardDateField(
+                              fieldKey: const ValueKey(
+                                'receipt_wizard_date_field',
+                              ),
+                              controller: _dateCtrl,
+                              focusNode: _dateFocus,
+                              labelText: '2. Receipt Date (DD/MM/YY)',
+                              hintText: '01/05/26',
+                              allowEmpty: false,
+                              sharpAccountingStyle: true,
+                              pickerInitialDate: _receiptDate,
+                              onDateChanged: (d) {
+                                if (d != null) {
+                                  setState(() => _receiptDate = d);
+                                }
+                              },
+                              onPreviousFocus: () =>
+                                  _billSearchFocus.requestFocus(),
+                              onSubmittedFocus: _selectAllAndFocusAmt,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Focus(
+                              skipTraversal: true,
+                              onKeyEvent: (_, event) {
+                                if (event is! KeyDownEvent) {
+                                  return KeyEventResult.ignored;
+                                }
+                                final k = event.logicalKey;
+                                if (k == LogicalKeyboardKey.enter ||
+                                    k == LogicalKeyboardKey.numpadEnter) {
+                                  _handledAmtEnter = true;
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    _handledAmtEnter = false;
+                                  });
+                                  _advanceFromAmount();
+                                  return KeyEventResult.handled;
+                                }
+                                if (k == LogicalKeyboardKey.arrowUp) {
+                                  _dateFocus.requestFocus();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                              child: TextField(
+                                key: const ValueKey(
+                                  'receipt_wizard_amount_field',
+                                ),
+                                controller: _amtCtrl,
+                                focusNode: _amtFocus,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                textInputAction: TextInputAction.next,
+                                onChanged: (_) =>
+                                    setState(() => _errorText = null),
+                                onSubmitted: (_) {
+                                  if (_handledAmtEnter) return;
+                                  _advanceFromAmount();
+                                },
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
                                 ),
-                              ),
-                              Text(
-                                '$routeEn • ${b.businessName}${widget.provider.isBillAwaitingDelivery(b) ? " • [Dispatch]" : ""}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  color: Color(0xFF64748B),
+                                decoration: InputDecoration(
+                                  labelText:
+                                      '3. Amount ₹ (Due ${CurrencyFormatter.format(_selectedBill.balanceDue)})',
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: _amtFocus.hasFocus
+                                      ? const Color(0xFFF6CF7D)
+                                      : Colors.white,
+                                  border: const OutlineInputBorder(
+                                    borderRadius: BorderRadius.all(
+                                      Radius.circular(2),
+                                    ),
+                                  ),
+                                  errorText: _errorText,
                                 ),
                               ),
-                            ],
+                            ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      PaymentAdjustmentControls(
+                        billDue: _selectedBill.balanceDue,
+                        enteredAmount:
+                            double.tryParse(_amtCtrl.text.trim()) ?? 0.0,
+                        discountController: _discountCtrl,
+                        excessAsAdvance: _excessAsAdvance,
+                        availableOutletAdvance: widget.provider
+                            .getAvailableAdvanceForShop(
+                              _selectedBill.shopId,
+                              firm: _selectedBill.businessName,
+                              billingType: _selectedBill.billingType,
+                            ),
+                        compact: true,
+                        onExcessModeChanged: (asAdv) =>
+                            setState(() => _excessAsAdvance = asAdv),
+                        onChanged: () => setState(() => _errorText = null),
+                      ),
+                      const SizedBox(height: 10),
+                      TallyKeyboardDropdown<PaymentMode>(
+                        fieldKey: const ValueKey(
+                          'receipt_wizard_mode_dropdown',
                         ),
-                        Text(
-                          'Due ${CurrencyFormatter.format(b.balanceDue)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFFD97706),
-                          ),
+                        focusNode: _modeFocus,
+                        value: _mode,
+                        items: modeOptions,
+                        labelText: '4. Payment Mode (↑↓ Select • Enter Next)',
+                        compactAccountingStyle: true,
+                        showPopupOnFocus: true,
+                        popupWidth: 320,
+                        itemLabel: (m) => m.label,
+                        onChanged: (m) => setState(() {
+                          _mode = m;
+                          _selectedBank = null;
+                          _chequeNoError = null;
+                        }),
+                        onAdvanceFocus: _advanceFromMode,
+                        onPreviousFocus: _selectAllAndFocusAmt,
+                      ),
+                      if (_mode != PaymentMode.cash) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TallyKeyboardDropdown<String>(
+                                fieldKey: const ValueKey(
+                                  'receipt_wizard_firm_dropdown',
+                                ),
+                                focusNode: _firmFocus,
+                                value: _receivingFirm,
+                                items: _firms,
+                                labelText: '5. Receiving Firm (Purva / Manas)',
+                                compactAccountingStyle: true,
+                                showPopupOnFocus: true,
+                                popupWidth: 280,
+                                itemLabel: (f) => f,
+                                onChanged: (f) => setState(() {
+                                  _receivingFirm = f;
+                                  final opts = _bankOptionsFor(f, _mode);
+                                  _selectedBank = opts.isNotEmpty
+                                      ? opts.first
+                                      : null;
+                                }),
+                                onAdvanceFocus: () => _bankFocus.requestFocus(),
+                                onPreviousFocus: () => _modeFocus.requestFocus(),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            if (effectiveBank != null)
+                              Expanded(
+                                child: TallyKeyboardDropdown<String>(
+                                  fieldKey: const ValueKey(
+                                    'receipt_wizard_bank_dropdown',
+                                  ),
+                                  focusNode: _bankFocus,
+                                  value: effectiveBank,
+                                  items: bankOptions,
+                                  labelText: _mode == PaymentMode.cheque
+                                      ? '6. Deposit Bank Ledger'
+                                      : (_mode == PaymentMode.upi
+                                            ? '6. UPI Bank Ledger'
+                                            : '6. Bank / NEFT Ledger'),
+                                  compactAccountingStyle: true,
+                                  showPopupOnFocus: true,
+                                  popupWidth: 280,
+                                  itemLabel: (b) => b,
+                                  onChanged: (b) =>
+                                      setState(() => _selectedBank = b),
+                                  onAdvanceFocus: () {
+                                    if (_mode == PaymentMode.cheque) {
+                                      _chequeNoFocus.requestFocus();
+                                    } else {
+                                      _refFocus.requestFocus();
+                                    }
+                                  },
+                                  onPreviousFocus: () =>
+                                      _firmFocus.requestFocus(),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TallyKeyboardDateField(
-                      fieldKey: const ValueKey('receipt_wizard_date_field'),
-                      controller: _dateCtrl,
-                      focusNode: _dateFocus,
-                      labelText: '2. Receipt Date (e.g. 01/5/26)',
-                      hintText: '01/05/26',
-                      allowEmpty: false,
-                      sharpAccountingStyle: true,
-                      pickerInitialDate: _receiptDate,
-                      onDateChanged: (d) {
-                        if (d != null) setState(() => _receiptDate = d);
-                      },
-                      onPreviousFocus: () => _billSearchFocus.requestFocus(),
-                      onSubmittedFocus: _selectAllAndFocusAmt,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Focus(
-                      skipTraversal: true,
-                      onKeyEvent: (_, event) {
-                        if (event is! KeyDownEvent) {
-                          return KeyEventResult.ignored;
-                        }
-                        final k = event.logicalKey;
-                        if (k == LogicalKeyboardKey.enter ||
-                            k == LogicalKeyboardKey.numpadEnter) {
-                          _handledAmtEnter = true;
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            _handledAmtEnter = false;
-                          });
-                          _advanceFromAmount();
-                          return KeyEventResult.handled;
-                        }
-                        if (k == LogicalKeyboardKey.arrowUp) {
-                          _dateFocus.requestFocus();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
-                      child: TextField(
-                        key: const ValueKey('receipt_wizard_amount_field'),
-                        controller: _amtCtrl,
-                        focusNode: _amtFocus,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
+                      if (_mode == PaymentMode.upi ||
+                          _mode == PaymentMode.netBanking) ...[
+                        const SizedBox(height: 10),
+                        _tallyTextBox(
+                          fieldKey: const ValueKey('receipt_wizard_ref_field'),
+                          controller: _refCtrl,
+                          focusNode: _refFocus,
+                          label: '7. UTR / Transaction Ref No (Optional)',
+                          hintText: 'Enter UTR / Ref & press Enter',
+                          onPreviousFocus: () => _bankFocus.requestFocus(),
+                          onSubmittedFocus: _submitAccept,
                         ),
-                        textInputAction: TextInputAction.next,
-                        onChanged: (_) => setState(() => _errorText = null),
-                        onSubmitted: (_) {
-                          if (_handledAmtEnter) return;
-                          _advanceFromAmount();
+                      ],
+                      if (_mode == PaymentMode.cheque) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: _tallyTextBox(
+                                fieldKey: const ValueKey(
+                                  'receipt_wizard_cheque_no_field',
+                                ),
+                                controller: _chequeNoCtrl,
+                                focusNode: _chequeNoFocus,
+                                label: '7. Cheque Number *',
+                                errorText: _chequeNoError,
+                                onChanged: (_) =>
+                                    setState(() => _chequeNoError = null),
+                                onPreviousFocus: () =>
+                                    _bankFocus.requestFocus(),
+                                onSubmittedFocus: () =>
+                                    _chequeDateFocus.requestFocus(),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TallyKeyboardDateField(
+                                fieldKey: const ValueKey(
+                                  'receipt_wizard_cheque_date_field',
+                                ),
+                                controller: _chequeDateCtrl,
+                                focusNode: _chequeDateFocus,
+                                labelText: '8. Cheque Date (DD/MM/YY)',
+                                hintText: '30/12/26',
+                                allowEmpty: false,
+                                sharpAccountingStyle: true,
+                                pickerInitialDate: _chequeDate,
+                                onDateChanged: (d) {
+                                  if (d != null) {
+                                    setState(() => _chequeDate = d);
+                                  }
+                                },
+                                onPreviousFocus: () =>
+                                    _chequeNoFocus.requestFocus(),
+                                onSubmittedFocus: () =>
+                                    _chequeBankFocus.requestFocus(),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        _tallyTextBox(
+                          fieldKey: const ValueKey(
+                            'receipt_wizard_cheque_bank_field',
+                          ),
+                          controller: _chequeBankCtrl,
+                          focusNode: _chequeBankFocus,
+                          label: '9. Party Issuing Bank (Optional)',
+                          hintText: 'e.g. HDFC / SBI',
+                          onPreviousFocus: () =>
+                              _chequeDateFocus.requestFocus(),
+                          onSubmittedFocus: () => _noteFocus.requestFocus(),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      _tallyTextBox(
+                        fieldKey: const ValueKey('receipt_wizard_note_field'),
+                        controller: _noteCtrl,
+                        focusNode: _noteFocus,
+                        label: 'Narration (Optional • Enter saves)',
+                        onPreviousFocus: () {
+                          if (_mode == PaymentMode.cash) {
+                            _modeFocus.requestFocus();
+                          } else if (_mode == PaymentMode.cheque) {
+                            _chequeBankFocus.requestFocus();
+                          } else {
+                            _refFocus.requestFocus();
+                          }
                         },
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
+                        onSubmittedFocus: _submitAccept,
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
                         ),
-                        decoration: InputDecoration(
-                          labelText:
-                              '3. Amount ₹ (Due ${CurrencyFormatter.format(_selectedBill.balanceDue)})',
-                          isDense: true,
-                          filled: true,
-                          fillColor: _amtFocus.hasFocus
-                              ? const Color(0xFFF6CF7D)
-                              : Colors.white,
-                          border: const OutlineInputBorder(),
-                          errorText: _errorText,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDF4),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                        child: Text(
+                          _mode == PaymentMode.cash
+                              ? 'Ledger: ${_selectedBill.businessName} • Cash Book'
+                              : 'Ledger: $_receivingFirm • ${effectiveBank ?? _mode.label}${_receivingFirm != _selectedBill.businessName ? " (Auto Inter-Firm JV -> ${_selectedBill.businessName})" : ""}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF166534),
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: _requestClose,
+                            child: const Text('Cancel (Esc)'),
+                          ),
+                          FilledButton.icon(
+                            key: const ValueKey('receipt_wizard_accept_btn'),
+                            onPressed: _submitAccept,
+                            icon: const Icon(Icons.keyboard_return, size: 15),
+                            label: const Text('Save Receipt (Ctrl+S)'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F766E),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              PaymentAdjustmentControls(
-                billDue: _selectedBill.balanceDue,
-                enteredAmount: double.tryParse(_amtCtrl.text.trim()) ?? 0.0,
-                discountController: _discountCtrl,
-                excessAsAdvance: _excessAsAdvance,
-                availableOutletAdvance: widget.provider
-                    .getAvailableAdvanceForShop(
-                      _selectedBill.shopId,
-                      firm: _selectedBill.businessName,
-                      billingType: _selectedBill.billingType,
-                    ),
-                compact: true,
-                onExcessModeChanged: (asAdv) =>
-                    setState(() => _excessAsAdvance = asAdv),
-                onChanged: () => setState(() => _errorText = null),
-              ),
-              const SizedBox(height: 10),
-              TallyKeyboardDropdown<PaymentMode>(
-                fieldKey: const ValueKey('receipt_wizard_mode_dropdown'),
-                focusNode: _modeFocus,
-                value: _mode,
-                items: modeOptions,
-                labelText: '4. Payment Mode (↑↓ Select • Enter Save)',
-                compactAccountingStyle: true,
-                showPopupOnFocus: true,
-                popupWidth: 320,
-                itemLabel: (m) => m.label,
-                onChanged: (m) => setState(() => _mode = m),
-                onAdvanceFocus: _submitAccept,
-                onPreviousFocus: _selectAllAndFocusAmt,
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _requestClose,
-                    child: const Text('Cancel (Esc)'),
-                  ),
-                  FilledButton.icon(
-                    key: const ValueKey('receipt_wizard_accept_btn'),
-                    onPressed: _submitAccept,
-                    icon: const Icon(Icons.keyboard_return, size: 15),
-                    label: const Text('Save Receipt (Enter)'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F766E),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
         ),
-      ),
       ),
     );
   }

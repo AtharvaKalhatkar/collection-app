@@ -2391,6 +2391,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
     CollectionProvider provider,
     BillSummary bill,
   ) async {
+    final hasSharedReceipt = provider.hasSharedReceiptForBillSummary(bill);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2432,7 +2433,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              'This bill and its associated payment records will be permanently removed across all devices.',
+              hasSharedReceipt
+                  ? 'This bill shares a combined receipt with other bills. Deleting it will remove only this bill from that shared receipt and permanently delete this bill across all devices.'
+                  : 'This bill and its associated payment records will be permanently removed across all devices.',
               style: TextStyle(fontSize: 11, color: Colors.red.shade800),
             ),
           ],
@@ -2455,15 +2458,30 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
     );
 
     if (confirmed == true && context.mounted) {
-      await provider.deleteBillSummary(bill);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Bill No: ${bill.billNumber} deleted'),
-            backgroundColor: Colors.red.shade700,
-            duration: const Duration(seconds: 2),
-          ),
+      final messenger = ScaffoldMessenger.of(context);
+      try {
+        await provider.deleteBillSummary(
+          bill,
+          detachSharedReceipts: hasSharedReceipt,
         );
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text('Bill No: ${bill.billNumber} deleted'),
+              backgroundColor: Colors.red.shade700,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text('Could not delete ${bill.billNumber}: $e'),
+              backgroundColor: Colors.red.shade800,
+            ),
+          );
+        }
       }
     }
   }
