@@ -1328,6 +1328,161 @@ void main() {
     },
   );
 
+  Future<Map> historyFor(TallyReceiptDraft d) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(
+      'app_tally_receipt_history_v1:${TallyLedgerMappingService.scope(d.voucher.firm, company)}',
+    )!;
+    return (jsonDecode(raw) as Map)[d.id] as Map;
+  }
+
+  Future<void> makeUnconfirmed(
+    FakeReceiptTally fake,
+    List<TallyReceiptDraft> ds,
+  ) async {
+    fake
+      ..loseResponse = true
+      ..hideVouchers = true;
+    expect((await send(fake, ds)).single.status, 'uncertain');
+    fake
+      ..loseResponse = false
+      ..hideVouchers = false;
+  }
+
+  Future<TallyReceiptOutcome> recover(
+    FakeReceiptTally fake,
+    TallyReceiptDraft d,
+  ) => TallyReceiptSyncService(transport: fake.call).confirmMissingTransfer(
+    draft: d,
+    firm: d.voucher.firm,
+    company: company,
+    choices: choices([d]),
+  );
+
+  test(
+    'deleted uncertain cross-firm receipt recovers without posting and can send both firms once',
+    () async {
+      final fake = FakeReceiptTally();
+      final all = crossDrafts();
+      final source = all.where((d) => d.voucher.firm == purva).toList();
+      final target = all.where((d) => d.voucher.firm == manas).toList();
+      await makeUnconfirmed(fake, source);
+      fake.remote[company]!.clear();
+      final blocked = (await send(fake, source)).single;
+      expect(blocked.canConfirmMissing, isTrue);
+      expect(blocked.canSend, isFalse);
+      expect((await recover(fake, source.single)).status, 'ready');
+      expect(fake.writes.length, 1);
+      expect((await historyFor(source.single))['status'], 'verified_missing');
+      expect((await send(fake, source)).single.status, 'sent');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(fake.writes.length, 3);
+      final record = await historyFor(source.single);
+      expect(record['status'], 'sent');
+      expect(
+        (record['missingRecovery'] as List).single['previousStatus'],
+        'uncertain',
+      );
+    },
+  );
+
+  test(
+    'confirmation discovers an existing receipt instead of clearing its status',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('recover-existing'));
+      await makeUnconfirmed(fake, ds);
+      expect((await recover(fake, ds.single)).status, 'existing');
+      expect((await historyFor(ds.single))['status'], 'sent');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'reappearing voucher after missing confirmation is skipped on send',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('reappeared'));
+      await makeUnconfirmed(fake, ds);
+      final prior = fake.remote[company]!.remove(ds.single.id)!;
+      expect((await recover(fake, ds.single)).status, 'ready');
+      fake.remote[company]![ds.single.id] = prior;
+      expect((await send(fake, ds)).single.status, 'existing');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test(
+    'changed remote content cannot be bypassed by confirming deletion',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('recover-changed'));
+      await makeUnconfirmed(fake, ds);
+      fake.remote[company]!.values.single
+              .findAllElements('BILLALLOCATIONS.LIST')
+              .single
+              .getElement('NAME')!
+              .innerText =
+          'P2';
+      final result = await recover(fake, ds.single);
+      expect(result.status, 'review');
+      expect(result.canConfirmMissing, isFalse);
+      expect((await historyFor(ds.single))['status'], 'uncertain');
+      expect(fake.writes.length, 1);
+    },
+  );
+
+  test('settled bill cannot unlock a deleted uncertain transfer', () async {
+    final fake = FakeReceiptTally();
+    final ds = TallyReceiptSyncService.drafts(receipt('recover-settled'));
+    await makeUnconfirmed(fake, ds);
+    fake.remote[company]!.clear();
+    fake.opening['V Mart TALLY']!.remove('P1');
+    expect((await recover(fake, ds.single)).status, 'bill_missing');
+    expect((await historyFor(ds.single))['status'], 'uncertain');
+    expect(fake.writes.length, 1);
+  });
+
+  test(
+    'failed live read leaves missing recovery locked and history intact',
+    () async {
+      final fake = FakeReceiptTally();
+      final ds = TallyReceiptSyncService.drafts(receipt('recover-network'));
+      await makeUnconfirmed(fake, ds);
+      final before = await historyFor(ds.single);
+      final service = TallyReceiptSyncService(
+        transport: (body, readOnly) async {
+          if (body.contains('<TYPE>Voucher</TYPE>')) {
+            throw TimeoutException('Tally offline');
+          }
+          return fake.call(body, readOnly);
+        },
+      );
+      await expectLater(
+        service.confirmMissingTransfer(
+          draft: ds.single,
+          firm: purva,
+          company: company,
+          choices: choices(ds),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(await historyFor(ds.single), before);
+      expect(fake.writes.length, 1);
+      // The recovery lock is released even on a failed query.
+      expect((await recover(fake, ds.single)).status, 'existing');
+    },
+  );
+
   test(
     'date correction requires explicit update and alters the existing master ID',
     () async {
@@ -1730,6 +1885,77 @@ void main() {
       expect(ds.last.receipt.bankName, 'hdfc');
     },
   );
+
+  for (final width in [390.0, 1200.0]) {
+    testWidgets(
+      'missing transfer confirmation can cancel or unlock without posting at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final fake = FakeReceiptTally();
+        final c = receipt('missing-ui');
+        final ds = TallyReceiptSyncService.drafts(c);
+        await makeUnconfirmed(fake, ds);
+        fake.remote[company]!.clear();
+        final service = TallyReceiptSyncService(transport: fake.call);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TallyReceiptSyncDialog(
+              receipts: [c],
+              initialFirm: purva,
+              initialSelectedReceiptIds: {c.id},
+              service: service,
+              autoConnect: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('receipt_tally_connect')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.widgetWithText(SimpleDialogOption, company));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('receipt_tally_verify')));
+        await tester.pumpAndSettle();
+        final recoverButton = find.byKey(
+          ValueKey('receipt_recover_${ds.single.id}'),
+        );
+        await tester.scrollUntilVisible(
+          recoverButton,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await Scrollable.ensureVisible(
+          tester.element(recoverButton),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(recoverButton);
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm this entry is not in Tally'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect((await historyFor(ds.single))['status'], 'uncertain');
+        await tester.tap(recoverButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('receipt_confirm_missing')));
+        await tester.pumpAndSettle();
+        expect((await historyFor(ds.single))['status'], 'verified_missing');
+        expect(fake.writes.length, 1);
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.byKey(const ValueKey('receipt_tally_send')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final width in [390.0, 1200.0]) {
     testWidgets('cheque bank text remains editable at width $width', (

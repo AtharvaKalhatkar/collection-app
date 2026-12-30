@@ -112,7 +112,13 @@ class TallyReceiptOutcome {
   final String id;
   final String status;
   final String detail;
-  const TallyReceiptOutcome(this.id, this.status, this.detail);
+  final bool canConfirmMissing;
+  const TallyReceiptOutcome(
+    this.id,
+    this.status,
+    this.detail, {
+    this.canConfirmMissing = false,
+  });
   bool get accepted => {'sent', 'existing', 'updated'}.contains(status);
   bool get canSend => status == 'ready';
 }
@@ -670,6 +676,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     Set<String> remoteLedgers, {
     Map<String, List<TallyOutstandingBill>>? billCache,
     bool checkDependencies = true,
+    bool confirmedMissing = false,
   }) async {
     for (final entry in draft.voucher.entries) {
       final name = choices[draft.ledgerKey(entry)];
@@ -785,11 +792,13 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       );
     }
     if (previous is Map &&
-        {'sending', 'uncertain'}.contains(previous['status'])) {
+        {'sending', 'uncertain'}.contains(previous['status']) &&
+        !confirmedMissing) {
       return TallyReceiptOutcome(
         draft.id,
         'review',
-        'The previous transfer is still unconfirmed in $company. Check the ${draft.voucher.type} register for ${draft.receipt.shopName} on ${TallyIntegrationService.formatTallyDate(draft.voucher.date)} and the ERP receipt reference ${draft.receipt.id}. Then use Verify selected. No second entry will be sent while its result is unknown.',
+        'The earlier transfer was not confirmed, and the live lookup did not find its voucher in $company. Check the ${draft.voucher.type} register for ${draft.receipt.shopName} on ${TallyIntegrationService.formatTallyDate(draft.voucher.date)} (ERP reference ${draft.receipt.id}). If you deleted it or confirmed it is absent, choose Confirm deleted / not in Tally below. The ERP will recheck Tally before allowing a resend.',
+        canConfirmMissing: true,
       );
     }
     if (checkDependencies) {
@@ -837,6 +846,85 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
           ? 'Previously sent voucher is no longer in this Tally company. Ledgers and outstanding bills rechecked; ready to create it again.'
           : 'Ledgers and bill references verified. Ready to send.',
     );
+  }
+
+  /// An operator explicitly confirmed that a previously uncertain transfer is
+  /// absent. This only unlocks a retry after live checks; it never posts XML.
+  Future<TallyReceiptOutcome> confirmMissingTransfer({
+    required TallyReceiptDraft draft,
+    required String firm,
+    required String company,
+    required Map<String, String> choices,
+    Map<String, String> billChoices = const {},
+    void Function(TallyReceiptDraft)? validateBeforeRecovery,
+  }) async {
+    _validateScope([draft], firm, company);
+    final lock = company.trim().toLowerCase();
+    if (!_sending.add(lock)) {
+      throw StateError(
+        'A receipt transfer to this company is already running.',
+      );
+    }
+    try {
+      if (!(await ledgers.companies()).contains(company)) {
+        throw StateError('Open "$company" in Tally.');
+      }
+      final previous = (await _read('history', firm, company))[draft.id];
+      final remoteLedgers = await ledgers.ledgers(company);
+      final resolved = resolveChequeBanks([draft], choices, remoteLedgers);
+      final names = remoteLedgers.map((l) => l.name).toSet();
+      final uncertain =
+          previous is Map &&
+          {'sending', 'uncertain'}.contains(previous['status']);
+      final outcome = await _check(
+        draft,
+        company,
+        resolved,
+        billChoices,
+        names,
+        confirmedMissing: uncertain,
+      );
+      if (!uncertain || !outcome.canSend) {
+        await _recordCheck(draft, company, outcome);
+        return outcome;
+      }
+      validateBeforeRecovery?.call(draft);
+      final history = await _read('history', firm, company);
+      if (jsonEncode(history[draft.id]) != jsonEncode(previous)) {
+        throw StateError(
+          'Transfer history changed during review. Verify this entry again.',
+        );
+      }
+      final ready = TallyReceiptOutcome(
+        draft.id,
+        'ready',
+        'Confirmed absent in $company. Ledgers, bill balances and linked entries were rechecked. Ready to resend; nothing has been sent yet.',
+      );
+      history[draft.id] = {
+        ...Map<String, dynamic>.from(previous),
+        'status': 'verified_missing',
+        'displayStatus': ready.status,
+        'displayDetail': ready.detail,
+        'displayAt': DateTime.now().toIso8601String(),
+        'missingRecovery': [
+          if (previous['missingRecovery'] is List)
+            ...previous['missingRecovery'] as List,
+          {
+            'at': DateTime.now().toIso8601String(),
+            'previousStatus': previous['status'],
+            'company': company,
+            'confirmation':
+                'Operator confirmed deleted or absent; live lookup and bill checks passed',
+          },
+        ],
+      };
+      await saveMappings(firm, company, resolved, billChoices);
+      await _write('history', firm, company, history);
+      TallyTransferStatusService.invalidate();
+      return ready;
+    } finally {
+      _sending.remove(lock);
+    }
   }
 
   static bool _isDirectReceipt(TallyReceiptDraft draft) =>
@@ -970,7 +1058,12 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
     final prior = history[draft.id];
     history[draft.id] = {
       if (prior is Map)
-        for (final key in ['tallyMasterId', 'tallyGuid', 'tallyNumber'])
+        for (final key in [
+          'tallyMasterId',
+          'tallyGuid',
+          'tallyNumber',
+          'missingRecovery',
+        ])
           if (prior[key] != null) key: prior[key],
       'status': status,
       'signature': status == 'sent'

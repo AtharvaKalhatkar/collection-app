@@ -128,3 +128,19 @@ edits, different bill references and failed lookups also block conversion.
 After confirmed vouchers are deleted from Tally, live verification can allow
 recreation when no old source journal remains and bill references are valid.
 The destination journal requires live confirmation of the source receipt.
+
+## Deleted voucher after an unknown transfer
+
+If an earlier send lost its confirmation and a live lookup now finds no voucher,
+verification shows **Confirm deleted / not in Tally**. Check the displayed company,
+party, date, amount and receipt reference in Tally first. After confirming, the
+ERP rechecks the live company, ledgers, outstanding bills and dependencies. A
+successful check marks the entry Ready; it does not send anything. Choose
+**Send matched** to send, which checks Tally again before writing.
+
+The confirmation is recorded in the existing transfer history; voucher identity
+and earlier Tally IDs are preserved. An existing voucher is reconciled instead
+of unlocked. Failed reads, conflicting entries, invalid allocations and leftover
+source journals keep the transfer blocked. Cancel leaves the previous status
+unchanged. This recovery requires a live connection and cannot use imported
+ledger XML as proof of absence.

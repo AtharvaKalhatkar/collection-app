@@ -326,6 +326,58 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
     _issuesOnly = outcomes.any((r) => !r.accepted);
   });
 
+  Future<void> _confirmMissing(TallyReceiptDraft draft) async {
+    final target = _target;
+    final firm = _firm;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm this entry is not in Tally'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Company: $target\n${draft.voucher.type}: ${draft.voucher.number}\n'
+            '${draft.receipt.shopName} • ₹${draft.voucher.debit.toStringAsFixed(2)}\n'
+            'Date: ${DateFormat('dd MMM yyyy').format(draft.voucher.date)}\n\n'
+            'Continue only if you checked this company in Tally and deleted the entry or confirmed it is absent. '
+            'The ERP will check Tally again and validate the bill balances. '
+            'This step does not send an entry. If it becomes Ready, use Send matched.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('receipt_confirm_missing'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('I checked — recheck Tally'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _work(() async {
+      _ensureCurrent([draft]);
+      if (target != _target || firm != _firm || !_live) {
+        throw StateError(
+          'The selected Tally company changed. Load and verify it again.',
+        );
+      }
+      final outcome = await _service.confirmMissingTransfer(
+        draft: draft,
+        firm: firm,
+        company: target,
+        choices: _choices,
+        billChoices: _billChoices,
+        validateBeforeRecovery: (d) => _ensureCurrent([d]),
+      );
+      _results[draft.id] = outcome;
+      _message = outcome.detail;
+      if (outcome.canSend) _issuesOnly = false;
+    });
+  }
+
   Future<void> _update(TallyReceiptDraft draft) async {
     final yes = await showDialog<bool>(
       context: context,
@@ -880,6 +932,17 @@ class _TallyReceiptSyncDialogState extends State<TallyReceiptSyncDialog> {
                   child: OutlinedButton(
                     onPressed: _busy ? null : () => _update(draft),
                     child: const Text('Review update'),
+                  ),
+                ),
+              if (_results[draft.id]?.canConfirmMissing == true)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    key: ValueKey('receipt_recover_${draft.id}'),
+                    onPressed: _busy || !_live
+                        ? null
+                        : () => _confirmMissing(draft),
+                    child: const Text('Confirm deleted / not in Tally'),
                   ),
                 ),
               ExpansionTile(
