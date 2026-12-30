@@ -1114,6 +1114,50 @@ class CollectionProvider extends ChangeNotifier {
       )] ??
       '';
 
+  /// Live hot-selling counters computed from non-cancelled sales orders & bills
+  /// so order booking surfaces high-demand groups first across every company.
+  ({Map<String, int> orderCounts, Map<String, int> unitsSold})
+  get liveProductOrderHeat {
+    final orderCounts = <String, int>{};
+    final unitsSold = <String, int>{};
+    for (final o in _salesOrders) {
+      if (o.status.trim().toLowerCase() == 'cancelled') continue;
+      final seen = <String>{};
+      for (final it in o.items) {
+        final pid = it.productId.trim();
+        if (pid.isEmpty) continue;
+        if (seen.add(pid)) {
+          orderCounts[pid] = (orderCounts[pid] ?? 0) + 1;
+        }
+        unitsSold[pid] = (unitsSold[pid] ?? 0) + it.totalUnits;
+      }
+    }
+    for (final b in _salesBills) {
+      if (b.status.trim().toLowerCase() == 'cancelled') continue;
+      final seen = <String>{};
+      for (final it in b.items) {
+        final pid = it.productId.trim();
+        if (pid.isEmpty) continue;
+        if (seen.add(pid)) {
+          orderCounts[pid] = (orderCounts[pid] ?? 0) + 1;
+        }
+        unitsSold[pid] = (unitsSold[pid] ?? 0) + it.totalUnits;
+      }
+    }
+    return (orderCounts: orderCounts, unitsSold: unitsSold);
+  }
+
+  List<OrderProductGroup> groupProductsForOrderBooking(
+    List<CatalogProduct> products,
+  ) {
+    final heat = liveProductOrderHeat;
+    return OrderCatalogService.groupProductsForOrderBooking(
+      products,
+      orderCountsByProductId: heat.orderCounts,
+      unitsSoldByProductId: heat.unitsSold,
+    );
+  }
+
   Future<void> saveEnglishNameOverride({
     required String sourceName,
     required String englishName,

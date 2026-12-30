@@ -461,7 +461,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     >
     options;
     if (hasGroupedMultiVariants) {
-      options = [
+      final rawOptions = [
         for (final sku in group.skus)
           if (sku.hasMultiVariants)
             for (final v in ProductPackVariant.sortMrpWise(sku.variants))
@@ -484,6 +484,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               );
             }(),
       ];
+      if (!group.skus.any((s) => s.sortOrder != null)) {
+        rawOptions.sort(
+          (a, b) => OrderCatalogService.compareSerialProducts(
+            a.resolvedProduct,
+            b.resolvedProduct,
+          ),
+        );
+      }
+      options = rawOptions;
     } else if (isGroupedManas) {
       options = group.skus
           .map((sku) {
@@ -4328,6 +4337,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
+    final provider = context.watch<CollectionProvider>();
+    final orderHeat = provider.liveProductOrderHeat;
     final double screenWidth = MediaQuery.sizeOf(context).width;
     final bool isCompactScreen = screenWidth < 700;
     final bool useTwoColumnPairs = isCompactScreen || screenWidth >= 1024;
@@ -4339,6 +4350,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           productsByCompanyNorm[compNorm] ?? const <CatalogProduct>[];
       final compGroups = OrderCatalogService.groupProductsForOrderBooking(
         compProducts,
+        orderCountsByProductId: orderHeat.orderCounts,
+        unitsSoldByProductId: orderHeat.unitsSold,
       );
       if (compGroups.isEmpty) continue;
 
@@ -4395,7 +4408,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
-    final provider = context.watch<CollectionProvider>();
     final shopHistory = provider.getPreviousOrdersForShop(
       widget.shop.id,
       limit: 10,

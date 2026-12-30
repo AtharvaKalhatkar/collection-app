@@ -304,15 +304,72 @@ class ProductPackVariant {
         sortOrder: (json['sortOrder'] as num?)?.toInt(),
       );
 
+  static final RegExp _serialPriceRegex = RegExp(
+    r'(?:RS\.?|MRP\.?|₹)\s*(\d+(?:\.\d+)?)',
+    caseSensitive: false,
+  );
+  static final RegExp _serialComboMeasureRegex = RegExp(
+    r'(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*(KG|GMS?|GR|GM|G|LTR|L|ML|W|UN|PCS|U|S)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _serialMultiPackMeasureRegex = RegExp(
+    r'(\d+(?:\.\d+)?)\s*(KG|GMS?|GR|GM|G|LTR|L|ML|W|UN|PCS|U|S)?\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(KG|GMS?|GR|GM|G|LTR|L|ML|W|UN|PCS|U|S)?\b',
+    caseSensitive: false,
+  );
+  static final RegExp _serialSingleMeasureRegex = RegExp(
+    r'(\d+(?:\.\d+)?)\s*(KG|GMS?|GR|GM|G|LTR|L|ML|W|UN|PCS|U|S|HR|HRS|H)\b',
+    caseSensitive: false,
+  );
+
+  static double _unitScaleForMeasure(String unitUpper) {
+    if (unitUpper == 'KG' || unitUpper == 'LTR' || unitUpper == 'L') {
+      return 1000.0;
+    }
+    return 1.0;
+  }
+
+  /// Extracts explicit MRP/Rs price from a product or pack label (e.g. `Rs.35`).
+  static double extractSerialPrice(String text) {
+    final m = _serialPriceRegex.firstMatch(text);
+    if (m == null) return 0.0;
+    return double.tryParse(m.group(1)!) ?? 0.0;
+  }
+
+  /// Extracts comparable serial pack measure (ml / g / watts / count) ascending
+  /// so `100ml -> 200ml -> 300ml -> 1L` and `100g -> 100gx4 -> 150gx4` sort cleanly.
+  static double extractSerialPackMeasure(String text) {
+    final combo = _serialComboMeasureRegex.firstMatch(text);
+    if (combo != null) {
+      final a = double.tryParse(combo.group(1)!) ?? 0.0;
+      final b = double.tryParse(combo.group(2)!) ?? 0.0;
+      final scale = _unitScaleForMeasure(combo.group(3)!.toUpperCase());
+      if (a > 0 || b > 0) return (a + b) * scale;
+    }
+    final multi = _serialMultiPackMeasureRegex.firstMatch(text);
+    if (multi != null) {
+      final a = double.tryParse(multi.group(1)!) ?? 0.0;
+      final b = double.tryParse(multi.group(3)!) ?? 0.0;
+      final u1 = (multi.group(2) ?? '').toUpperCase();
+      final u2 = (multi.group(4) ?? '').toUpperCase();
+      final unit = u1.isNotEmpty ? u1 : u2;
+      if (unit.isNotEmpty && a > 0 && b > 0) {
+        return a * b * _unitScaleForMeasure(unit);
+      }
+    }
+    final single = _serialSingleMeasureRegex.firstMatch(text);
+    if (single == null) return 0.0;
+    final val = double.tryParse(single.group(1)!) ?? 0.0;
+    return val * _unitScaleForMeasure(single.group(2)!.toUpperCase());
+  }
+
   /// Sorts variants by custom [sortOrder] first when any variant is ranked,
-  /// otherwise MRP-wise ascending whenever at least one variant has MRP > 0
-  /// (preserving original relative order on ties or when no MRPs exist).
+  /// otherwise MRP-wise ascending and then serial pack size (ml/g/pcs) ascending
+  /// (preserving original relative order on ties).
   static List<ProductPackVariant> sortMrpWise(
     List<ProductPackVariant> variants,
   ) {
     if (variants.length <= 1) return variants;
     final hasCustomOrder = variants.any((v) => v.sortOrder != null);
-    if (!hasCustomOrder && !variants.any((v) => v.mrp > 0)) return variants;
     final indexed = variants.asMap().entries.toList();
     indexed.sort((a, b) {
       if (hasCustomOrder) {
@@ -321,10 +378,29 @@ class ProductPackVariant {
         final rCmp = ar.compareTo(br);
         if (rCmp != 0) return rCmp;
       }
-      final am = a.value.mrp > 0 ? a.value.mrp : double.infinity;
-      final bm = b.value.mrp > 0 ? b.value.mrp : double.infinity;
-      final cmp = am.compareTo(bm);
-      if (cmp != 0) return cmp;
+      final parsedA = extractSerialPrice(a.value.label);
+      final parsedB = extractSerialPrice(b.value.label);
+      final priceA = a.value.mrp > 0 ? a.value.mrp : parsedA;
+      final priceB = b.value.mrp > 0 ? b.value.mrp : parsedB;
+      if (priceA > 0 || priceB > 0) {
+        final am = priceA > 0 ? priceA : double.infinity;
+        final bm = priceB > 0 ? priceB : double.infinity;
+        final cmp = am.compareTo(bm);
+        if (cmp != 0) return cmp;
+      }
+      final sizeA = extractSerialPackMeasure(a.value.label);
+      final sizeB = extractSerialPackMeasure(b.value.label);
+      if (sizeA > 0 && sizeB > 0) {
+        final sCmp = sizeA.compareTo(sizeB);
+        if (sCmp != 0) return sCmp;
+      } else if ((sizeA > 0) != (sizeB > 0)) {
+        return sizeA > 0 ? -1 : 1;
+      }
+      if (a.value.unitsPerCase != b.value.unitsPerCase &&
+          a.value.unitsPerCase > 0 &&
+          b.value.unitsPerCase > 0) {
+        return b.value.unitsPerCase.compareTo(a.value.unitsPerCase);
+      }
       return a.key.compareTo(b.key);
     });
     return indexed.map((e) => e.value).toList(growable: false);

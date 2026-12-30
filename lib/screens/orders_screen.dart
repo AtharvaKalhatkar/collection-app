@@ -1179,7 +1179,7 @@ class _OrdersScreenState extends State<OrdersScreen>
       firm: _selectedFirm,
       company: _selectedCompany,
     );
-    final productGroups = OrderCatalogService.groupProductsForOrderBooking(
+    final productGroups = provider.groupProductsForOrderBooking(
       products,
     );
 

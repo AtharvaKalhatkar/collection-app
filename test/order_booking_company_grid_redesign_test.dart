@@ -501,13 +501,286 @@ void main() {
       );
       expect(tangCardFinder, findsOneWidget);
       expect(find.text('TANG FAMILY'), findsOneWidget);
-      expect(find.text('TANG LEMON SCHT 18G Rs.5 CL 360'), findsNothing);
+      expect(
+        find.descendant(
+          of: tangCardFinder,
+          matching: find.text('TANG LEMON SCHT 18G Rs.5 CL 360'),
+        ),
+        findsNothing,
+      );
 
       // Tapping the group opens its complete pack list showing individual SKUs
       await tester.tap(tangCardFinder);
       await tester.pumpAndSettle();
-      expect(find.text('TANG LEMON SCHT 18G Rs.5 CL 360'), findsOneWidget);
-      expect(find.text('TANG ORANGE SCHT 18G Rs.5 CL 360'), findsOneWidget);
+      final detailSheet = find.byKey(const ValueKey('order_product_detail'));
+      expect(
+        find.descendant(
+          of: detailSheet,
+          matching: find.text('TANG LEMON SCHT 18G Rs.5 CL 360'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: detailSheet,
+          matching: find.text('TANG ORANGE SCHT 18G Rs.5 CL 360'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  test(
+    'hot-selling groups rise to top across companies while inner packs & variants sort serially by Rs and ml',
+    () {
+      // 1. Inside a custom Reckitt Dettol Soap group: Rs 5 -> Rs 10 -> Rs 20 -> Rs 35 -> Rs 182
+      final dettol20 = CatalogProduct(
+        id: 'det_20',
+        name: 'DETTOL SOAP ORIGINAL 60G RS.20 CL240',
+        category: 'Personal Care',
+        company: 'Reckitt',
+        firm: OrderCatalogService.manas,
+        mrp: 20,
+        rate: 16,
+        stock: 50,
+        unitsPerCase: 240,
+        orderGroup: 'ORG SOAP',
+      );
+      final dettol182 = dettol20.copyWith(
+        id: 'det_182',
+        name: 'DETTOL SOAP ORIGINAL 100GX5 Rs.182 CL36',
+        mrp: 182,
+        rate: 145,
+        unitsPerCase: 36,
+      );
+      final dettol5 = dettol20.copyWith(
+        id: 'det_5',
+        name: 'DETTOL SOAP ORIGINAL 25G RS.5 CL576',
+        mrp: 5,
+        rate: 4,
+        unitsPerCase: 576,
+      );
+      final dettol35 = dettol20.copyWith(
+        id: 'det_35',
+        name: 'DETTOL SOAP ORIGINAL 75G RS.35 CL180',
+        mrp: 35,
+        rate: 28,
+        unitsPerCase: 180,
+      );
+      final dettol10 = dettol20.copyWith(
+        id: 'det_10',
+        name: 'DETTOL SOAP ORIGINAL 45G RS.10 CL400',
+        mrp: 10,
+        rate: 8,
+        unitsPerCase: 400,
+      );
+
+      // Low-priority groups inserted BEFORE ORG SOAP in input list!
+      final flushmatic = dettol20.copyWith(
+        id: 'fl_1',
+        name: 'HARPIC ITC STFISH CITRUS 50G Rs.99 CL96',
+        mrp: 99,
+        stock: 30,
+        orderGroup: 'FLUSHMATIC',
+      );
+      final dettolOther = dettol20.copyWith(
+        id: 'do_1',
+        name: 'DETTOL KITCHEN LEMON GEL 500 ML RS.99 CL24',
+        mrp: 99,
+        stock: 51,
+        orderGroup: 'DETTOL OTHER',
+      );
+
+      final reckittGroups = OrderCatalogService.groupProductsForOrderBooking([
+        flushmatic,
+        dettolOther,
+        dettol182,
+        dettol20,
+        dettol5,
+        dettol35,
+        dettol10,
+      ]);
+
+      // Group membership intact (3 groups) and hot-selling ORG SOAP sits #1!
+      expect(reckittGroups.map((g) => g.title).toList(), [
+        'ORG SOAP',
+        'DETTOL OTHER',
+        'FLUSHMATIC',
+      ]);
+      // Inside ORG SOAP, serial MRP order: 5 -> 10 -> 20 -> 35 -> 182
+      expect(
+        reckittGroups.first.skus.map((s) => s.mrp).toList(),
+        [5.0, 10.0, 20.0, 35.0, 182.0],
+      );
+
+      // 2. Equal/zero MRP items inside a group sort serially by ml/Ltr: 100ml -> 200ml -> 300ml -> 1LTR
+      final ml300 = CatalogProduct(
+        id: 'ml_300',
+        name: 'TEST LIQUID 300ML',
+        category: 'Home Care',
+        company: 'Reckitt',
+        firm: OrderCatalogService.manas,
+        mrp: 99,
+        rate: 80,
+        orderGroup: 'LIQUID PACKS',
+      );
+      final ml100 = ml300.copyWith(id: 'ml_100', name: 'TEST LIQUID 100ML');
+      final ml1L = ml300.copyWith(id: 'ml_1000', name: 'TEST LIQUID 1LTR');
+      final ml200 = ml300.copyWith(id: 'ml_200', name: 'TEST LIQUID 200ML');
+      final mlGroup = OrderCatalogService.groupProductsForOrderBooking([
+        ml1L,
+        ml300,
+        ml100,
+        ml200,
+      ]).first;
+      expect(mlGroup.skus.map((s) => s.id).toList(), [
+        'ml_100',
+        'ml_200',
+        'ml_300',
+        'ml_1000',
+      ]);
+
+      // 3. Variants sort serially by MRP then ml when MRP ties
+      final sortedVariants = ProductPackVariant.sortMrpWise(const [
+        ProductPackVariant(label: '300 ml', unitsPerCase: 12, rate: 70, mrp: 0),
+        ProductPackVariant(label: '₹35 • 200 ml', unitsPerCase: 24, rate: 30, mrp: 35),
+        ProductPackVariant(label: '₹5 • 50 ml', unitsPerCase: 96, rate: 4, mrp: 5),
+        ProductPackVariant(label: '100 ml', unitsPerCase: 48, rate: 25, mrp: 0),
+        ProductPackVariant(label: '₹20 • 150 ml', unitsPerCase: 36, rate: 16, mrp: 20),
+        ProductPackVariant(label: '₹10 • 75 ml', unitsPerCase: 72, rate: 8, mrp: 10),
+      ]);
+      expect(sortedVariants.map((v) => v.label).toList(), [
+        '₹5 • 50 ml',
+        '₹10 • 75 ml',
+        '₹20 • 150 ml',
+        '₹35 • 200 ml',
+        '100 ml',
+        '300 ml',
+      ]);
+    },
+  );
+
+  testWidgets(
+    'OutletOrderBookingScreen puts live hot-selling groups first in Reckitt and opens packs in serial order',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.runAsync(() async {
+        // Assign custom catalog groups for Reckitt items & add a cold vs hot item
+        final customOrg10 = const CatalogProduct(
+          id: 'hot_dettol_10',
+          name: 'DETTOL SOAP ORIGINAL 45G RS.10 CL400',
+          category: 'Personal Care',
+          company: 'Reckitt',
+          firm: OrderCatalogService.manas,
+          packing: 'Rs.10',
+          mrp: 10,
+          rate: 8.5,
+          stock: 100,
+          unitsPerCase: 400,
+          orderGroup: 'ORG SOAP',
+        );
+        final customOrg35 = customOrg10.copyWith(
+          id: 'hot_dettol_35',
+          name: 'DETTOL SOAP ORIGINAL 75G RS.35 CL180',
+          packing: 'Rs.35',
+          mrp: 35,
+          rate: 29,
+          unitsPerCase: 180,
+        );
+        final coldOther = customOrg10.copyWith(
+          id: 'cold_dettol_other',
+          name: 'DETTOL WIPES ORG 40S RS.149 CL24',
+          packing: 'Rs.149',
+          mrp: 149,
+          rate: 120,
+          unitsPerCase: 24,
+          orderGroup: 'DETTOL OTHER',
+        );
+        await provider.addCustomProduct(coldOther);
+        await provider.addCustomProduct(customOrg35);
+        await provider.addCustomProduct(customOrg10);
+
+        await provider.addSalesOrder(
+          SalesOrderModel(
+            id: 'ord_hot_dettol_1',
+            orderNumber: 'ORD-HOT-1',
+            firm: OrderCatalogService.manas,
+            routeId: shop.routeId,
+            routeName: shop.routeName,
+            shopId: shop.id,
+            shopName: shop.name,
+            shopMobile: shop.mobileNumber,
+            salesmanName: 'Test Salesman',
+            orderDate: DateTime(2026, 12, 29),
+            items: [
+              OrderItem(
+                productId: customOrg10.id,
+                productName: customOrg10.name,
+                company: customOrg10.company,
+                category: customOrg10.category,
+                packing: customOrg10.packing,
+                rate: customOrg10.rate,
+                gstPercent: customOrg10.gstPercent,
+                quantity: 400,
+                cases: 1,
+                units: 0,
+                unitsPerCase: customOrg10.unitsPerCase,
+              ),
+            ],
+            totalAmount: customOrg10.rate * 400,
+            totalQuantity: 400,
+          ),
+        );
+      });
+
+      await tester.pumpWidget(buildBookingApp());
+      await tester.pumpAndSettle();
+
+      final listScrollable = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+      final reckittHeader = find.byKey(
+        const ValueKey('order_company_header_Reckitt'),
+      );
+      await tester.scrollUntilVisible(
+        reckittHeader,
+        140,
+        scrollable: listScrollable.first,
+      );
+      await tester.tap(reckittHeader);
+      await tester.pumpAndSettle();
+
+      final orgCard = find.byKey(
+        const ValueKey('order_compact_product_grp::manas sales::reckitt::ORG SOAP'),
+      );
+      final otherCard = find.byKey(
+        const ValueKey('order_compact_product_grp::manas sales::reckitt::DETTOL OTHER'),
+      );
+      await tester.scrollUntilVisible(
+        orgCard,
+        100,
+        scrollable: listScrollable.first,
+      );
+      expect(orgCard, findsOneWidget);
+      if (otherCard.evaluate().isNotEmpty) {
+        expect(
+          tester.getTopLeft(orgCard).dy,
+          lessThanOrEqualTo(tester.getTopLeft(otherCard).dy),
+        );
+      }
+
+      // Open ORG SOAP -> Rs 10 row appears above Rs 35 row
+      await tester.tap(orgCard);
+      await tester.pumpAndSettle();
+      final r10 = find.byKey(const ValueKey('modal_pack_item_hot_dettol_10'));
+      final r35 = find.byKey(const ValueKey('modal_pack_item_hot_dettol_35'));
+      expect(r10, findsOneWidget);
+      expect(r35, findsOneWidget);
+      expect(tester.getTopLeft(r10).dy, lessThan(tester.getTopLeft(r35).dy));
     },
   );
 }

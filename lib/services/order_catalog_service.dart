@@ -3484,38 +3484,386 @@ class OrderCatalogService {
     return joined.isNotEmpty ? joined : product.name.trim().toUpperCase();
   }
 
-  static int _compareGroupedManasSkus(CatalogProduct a, CatalogProduct b) {
+  static double effectiveSerialMrp(CatalogProduct p) {
+    final parsed = ProductPackVariant.extractSerialPrice(
+      '${p.name} ${p.packing}',
+    );
+    if (p.mrp > 0) {
+      if (parsed >= 20 && p.mrp < 10 && parsed > p.mrp * 5) {
+        return parsed;
+      }
+      return p.mrp;
+    }
+    if (parsed > 0) return parsed;
+    return p.rate > 0 ? p.rate : 0.0;
+  }
+
+  static double effectiveSerialMeasure(CatalogProduct p) {
+    final fromName = ProductPackVariant.extractSerialPackMeasure(p.name);
+    if (fromName > 0) return fromName;
+    return ProductPackVariant.extractSerialPackMeasure(p.packing);
+  }
+
+  static int compareSerialProducts(CatalogProduct a, CatalogProduct b) {
     final rankA = a.sortOrder ?? 999999;
     final rankB = b.sortOrder ?? 999999;
     if (rankA != rankB) return rankA.compareTo(rankB);
-    final priceA = a.mrp > 0 ? a.mrp : a.rate;
-    final priceB = b.mrp > 0 ? b.mrp : b.rate;
+    final priceA = effectiveSerialMrp(a);
+    final priceB = effectiveSerialMrp(b);
     if (priceA > 0 && priceB > 0) {
       final pCmp = priceA.compareTo(priceB);
       if (pCmp != 0) return pCmp;
-    } else if (priceA > 0 != priceB > 0) {
+    } else if ((priceA > 0) != (priceB > 0)) {
       return priceA > 0 ? -1 : 1;
     }
-    final sizeA = _extractFirstPackMeasure(a.name);
-    final sizeB = _extractFirstPackMeasure(b.name);
-    if (sizeA != sizeB) return sizeA.compareTo(sizeB);
+    final sizeA = effectiveSerialMeasure(a);
+    final sizeB = effectiveSerialMeasure(b);
+    if (sizeA > 0 && sizeB > 0) {
+      final sCmp = sizeA.compareTo(sizeB);
+      if (sCmp != 0) return sCmp;
+    } else if ((sizeA > 0) != (sizeB > 0)) {
+      return sizeA > 0 ? -1 : 1;
+    }
     final upcCmp = b.unitsPerCase.compareTo(a.unitsPerCase);
     if (upcCmp != 0) return upcCmp;
     return a.name.toLowerCase().compareTo(b.name.toLowerCase());
   }
 
-  static double _extractFirstPackMeasure(String name) {
-    final m = RegExp(
-      r'(\d+(?:\.\d+)?)\s*(?:KG|GMS?|GR|GM|G|LTR|L|ML|U|S)\b',
-      caseSensitive: false,
-    ).firstMatch(name);
-    if (m == null) return 0.0;
-    final val = double.tryParse(m.group(1)!) ?? 0.0;
-    final full = m.group(0)!.toUpperCase();
-    if (full.endsWith('KG') || full.endsWith('LTR') || full.endsWith('L')) {
-      return val * 1000.0;
+  static int _compareGroupedManasSkus(CatalogProduct a, CatalogProduct b) =>
+      compareSerialProducts(a, b);
+
+  static bool _hasTokenAny(String text, List<String> needles) {
+    for (final n in needles) {
+      if (text.contains(n)) return true;
     }
-    return val;
+    return false;
+  }
+
+  /// Catalog hot-selling & serial priority rank per company (lower = higher at top).
+  /// Keeps all user-created catalog groups intact while promoting core hot sellers.
+  static int _catalogHotGroupRank(OrderProductGroup group) {
+    final first = group.primarySku;
+    final comp = first.company.trim().toLowerCase();
+    final keyText =
+        '${group.title} ${group.skus.map((s) => s.name).take(3).join(' ')}'
+            .toLowerCase();
+    final titleLower = group.title.trim().toLowerCase();
+
+    if (comp == 'reckitt') {
+      if (titleLower == 'flushmatic' ||
+          keyText.contains('flushmatic') ||
+          keyText.contains('stfish')) {
+        return 170;
+      }
+      if (titleLower == 'dettol other') return 150;
+      if (titleLower == 'dettol disinfectant liq' ||
+          keyText.contains('dettol disinfectant')) {
+        return 130;
+      }
+      if (titleLower == 'disprin' || keyText.contains('disprin')) return 200;
+      if (titleLower.contains('airwick') ||
+          _hasTokenAny(keyText, ['airwick', 'awick', 'arw '])) {
+        return 180;
+      }
+      if (titleLower == 'body wash' || keyText.contains('dettol bodywash')) {
+        return 160;
+      }
+      if (titleLower == 'org soap' ||
+          (keyText.contains('dettol soap') && keyText.contains('original'))) {
+        return 10;
+      }
+      if (titleLower.contains('cool/neem') ||
+          titleLower == 'skin care soap' ||
+          keyText.contains('dettol soap')) {
+        return 15;
+      }
+      if (titleLower == 'harpic org' ||
+          (titleLower.contains('harpic') && titleLower.contains('org')) ||
+          keyText.contains('pwr org') ||
+          keyText.contains('pwr plus')) {
+        return 20;
+      }
+      if (keyText.contains('dettol handwash original') ||
+          (keyText.contains('dettol lhw') && keyText.contains('org'))) {
+        return 25;
+      }
+      if (titleLower == 'anti liquid' ||
+          keyText.contains('dettol antiseptic')) {
+        return 30;
+      }
+      if (keyText.contains('mortein') &&
+          _hasTokenAny(keyText, ['liquid', 'machine', 'smart', 'inst'])) {
+        return 40;
+      }
+      if (titleLower.contains('lizol 500')) return 45;
+      if (keyText.contains('colin')) return 50;
+      if (titleLower.startsWith('lizol') ||
+          keyText.contains('lizol') ||
+          keyText.contains('lysol') ||
+          keyText.contains('lys ')) {
+        return 55;
+      }
+      if (keyText.contains('strepsils')) return 60;
+      if (keyText.contains('moov')) return 65;
+      if (titleLower == 'cherry' ||
+          keyText.contains('cherry') ||
+          keyText.contains('brass')) {
+        return 70;
+      }
+      if (titleLower.startsWith('red harpic') ||
+          titleLower == 'citrus/petal' ||
+          keyText.contains('hrp bcl')) {
+        return 75;
+      }
+      if (_hasTokenAny(keyText, [
+        'skincare handwash',
+        'sensitive handwash',
+        'foaming hw',
+      ])) {
+        return 80;
+      }
+      if (titleLower == 'bandage' ||
+          keyText.contains('plaster') ||
+          keyText.contains('plstr')) {
+        return 85;
+      }
+      if (keyText.contains('mortein')) return 90;
+      if (titleLower.startsWith('harpic') ||
+          keyText.contains('harpic') ||
+          keyText.contains('hrp ')) {
+        return 95;
+      }
+      if (keyText.contains('vanish')) return 100;
+      if (keyText.contains('veet')) return 110;
+      if (keyText.contains('durex 3')) return 120;
+      if (keyText.contains('durex')) return 125;
+      if (keyText.contains('ring guard') || keyText.contains('itch guard')) {
+        return 140;
+      }
+      if (keyText.contains('dettol')) return 150;
+      return 300;
+    }
+
+    if (comp == 'wipro') {
+      if (titleLower == 'santoor org' ||
+          keyText.contains('santoor sandal') ||
+          keyText.contains('t soap str org') ||
+          keyText.contains('t soap org')) {
+        return 10;
+      }
+      if (titleLower == 'white soap' ||
+          keyText.contains('santoor white') ||
+          keyText.contains('t soap white')) {
+        return 15;
+      }
+      if (keyText.contains('santoor alo') || keyText.contains('aloe fresh')) {
+        return 20;
+      }
+      if (keyText.contains('santoor hand wash') ||
+          (keyText.contains('santoor') && keyText.contains('hand wash'))) {
+        return 25;
+      }
+      if (keyText.contains('abhyang') ||
+          keyText.contains('santoor gold') ||
+          keyText.contains('royal sandal')) {
+        return 30;
+      }
+      if (keyText.contains('chandrika') ||
+          titleLower.contains('c.s') ||
+          keyText.contains('chk')) {
+        return 35;
+      }
+      if (keyText.contains('softouch')) return 40;
+      if (keyText.contains('giffy')) return 45;
+      if (keyText.contains('led bulb') || keyText.contains('garnet')) return 50;
+      if (_hasTokenAny(keyText, ['gls', '0 bulb', 'safelite', 'nite lamp'])) {
+        return 55;
+      }
+      if (keyText.contains('top/front') || keyText.contains('safewash')) {
+        return 60;
+      }
+      if (keyText.contains('maxkleen') || keyText.contains('max clean')) {
+        return 65;
+      }
+      if (keyText.contains('body wash') || keyText.contains('b wash')) {
+        return 70;
+      }
+      if (keyText.contains('body lotion') || keyText.contains('b lotion')) {
+        return 75;
+      }
+      if (keyText.contains('glucovita') || keyText.contains('talc')) return 80;
+      if (keyText.contains('jo soap') || keyText.contains('jo perfume')) {
+        return 90;
+      }
+      if (keyText.contains('agarbatti')) return 100;
+      return 300;
+    }
+
+    if (comp == 'fena') {
+      if (titleLower == 'test item') return 990;
+      if (keyText.contains('fena detergent powder') ||
+          keyText.contains('fena powermax')) {
+        return 10;
+      }
+      if (keyText.contains('fena detergent soap')) return 20;
+      if (keyText.contains('fena superwash') || keyText.contains('fena')) {
+        return 30;
+      }
+      if (keyText.contains('nip')) return 40;
+      return 300;
+    }
+
+    if (comp == 'emami') {
+      if (titleLower == 'z.b regular' ||
+          (keyText.contains('zandu balm') && !keyText.contains('ultra'))) {
+        return 10;
+      }
+      if (keyText.contains('z.b. ultra') || keyText.contains('ultra power')) {
+        return 15;
+      }
+      if (titleLower == 'b p cream' ||
+          keyText.contains('boroplus antiseptic')) {
+        return 20;
+      }
+      if (titleLower == 'n.o oil' || keyText.contains('navratna cool hair')) {
+        return 25;
+      }
+      if (titleLower == 'k k shampoo' || keyText.contains('anti-hairfall')) {
+        return 30;
+      }
+      if (keyText.contains('f & h cream') ||
+          keyText.contains('fairness cream')) {
+        return 35;
+      }
+      if (keyText.contains('b p bodylotion') ||
+          keyText.contains('body lotion')) {
+        return 40;
+      }
+      if (keyText.contains('navratna')) return 45;
+      if (keyText.contains('kesh king') || keyText.contains('k k ')) return 50;
+      if (keyText.contains('boroplus') || keyText.contains('b p ')) return 55;
+      if (keyText.contains('dermicool') || keyText.contains('dermi cool')) {
+        return 60;
+      }
+      if (keyText.contains('7 oils')) return 65;
+      if (keyText.contains('fair & handsome') || keyText.contains('f & h')) {
+        return 70;
+      }
+      if (keyText.contains('pure glow')) return 75;
+      if (keyText.contains('zendu') || keyText.contains('zandu')) return 80;
+      return 300;
+    }
+
+    if (comp == 'funfoods') {
+      if (titleLower == 'v m original' ||
+          keyText.contains('veg mayonnaise original')) {
+        return 10;
+      }
+      if (_hasTokenAny(keyText, [
+        'veg mayo',
+        'mayonnaise',
+        'delite mayo',
+        'mayo',
+      ])) {
+        return 20;
+      }
+      if (titleLower == 'cake' || keyText.contains('kuppies')) return 30;
+      if (keyText.contains('pizza') || keyText.contains('pasta')) return 40;
+      if (keyText.contains('sandwich spread')) return 50;
+      if (keyText.contains('peanut butter') ||
+          keyText.contains('chocolate milk spread')) {
+        return 60;
+      }
+      if (keyText.contains('custard')) return 70;
+      return 300;
+    }
+
+    if (comp == 'cadbury') {
+      if (titleLower == 'cdm') return 10;
+      if (keyText.contains('cadbury dairy milk') &&
+          !_hasTokenAny(keyText, ['crackle', 'lollyb', 'lick'])) {
+        return 12;
+      }
+      if (keyText.contains('silk')) return 15;
+      if (keyText.contains('crispello')) return 20;
+      if (keyText.contains('five star') || keyText.contains('5star')) {
+        return 25;
+      }
+      if (keyText.contains('oreo')) return 30;
+      if (keyText.contains('perk')) return 35;
+      if (titleLower == 'cdm 50/105' ||
+          _hasTokenAny(keyText, ['crackle', 'roast almond', 'fruit & nut'])) {
+        return 40;
+      }
+      if (keyText.contains('bournville')) return 45;
+      if (keyText.contains('gems')) return 50;
+      if (keyText.contains('fuse')) return 55;
+      if (keyText.contains('bournvita')) return 60;
+      if (keyText.contains('shot')) return 65;
+      if (keyText.contains('celebration')) return 70;
+      if (keyText.contains('chocobakes')) return 75;
+      if (keyText.contains('choclairs')) return 80;
+      if (keyText.contains('temptation')) return 85;
+      if (keyText.contains('lickables')) return 90;
+      if (keyText.contains('milkinis')) return 95;
+      if (keyText.contains('tang')) return 100;
+      return 300;
+    }
+
+    if (comp == 'dabur') {
+      if (keyText.contains('red paste') || keyText.contains('dabur red')) {
+        return 10;
+      }
+      if (keyText.contains('amla oil') || keyText.contains('amla hair oil')) {
+        return 15;
+      }
+      if (keyText.contains('vatika') && keyText.contains('sham')) return 20;
+      if (keyText.contains('honey')) return 25;
+      if (keyText.contains('meswak')) return 30;
+      if (keyText.contains('sarso')) return 35;
+      if (keyText.contains('dantmanjan')) return 40;
+      if (keyText.contains('hajmola')) return 45;
+      if (keyText.contains('gulabari')) return 50;
+      if (keyText.contains('chyawanprash') || keyText.contains('chawanprash')) {
+        return 55;
+      }
+      if (keyText.contains('lal tail')) return 60;
+      if (keyText.contains('almond')) return 65;
+      if (keyText.contains('vatika')) return 70;
+      if (keyText.contains('jasmin')) return 75;
+      if (keyText.contains('babool')) return 80;
+      if (keyText.contains('odonil')) return 85;
+      if (keyText.contains('odomos')) return 90;
+      if (keyText.contains('odopic')) return 95;
+      if (keyText.contains('coconut oil')) return 100;
+      if (keyText.contains('sanifresh')) return 110;
+      if (keyText.contains('dazzl')) return 120;
+      return 300;
+    }
+
+    if (comp == 'gowardhan') {
+      if (keyText.contains('ghee')) return 10;
+      if (keyText.contains('cheese')) return 20;
+      if (keyText.contains('paneer')) return 30;
+      if (keyText.contains('chikki')) return 40;
+      if (keyText.contains('gulab jamun')) return 50;
+      if (keyText.contains('avvatar')) return 60;
+      if (keyText.contains('sweets') ||
+          _hasTokenAny(keyText, ['kaju', 'pedha'])) {
+        return 70;
+      }
+      return 300;
+    }
+
+    if (comp == 'maha tea') {
+      if (keyText.contains('special tea')) return 10;
+      if (keyText.contains('bahana')) return 20;
+      if (keyText.contains('family mix')) return 30;
+      if (keyText.contains('maha gold')) return 40;
+      return 300;
+    }
+
+    return 300;
   }
 
   /// Returns the effective Order Booking group title for a product:
@@ -3540,11 +3888,14 @@ class OrderCatalogService {
   }
 
   /// Groups flat SKUs by their custom or auto-detected product family for
-  /// Order Booking dropdowns and ERP group-wise organization, while keeping
-  /// variant-native Purva products untouched.
+  /// Order Booking dropdowns and ERP group-wise organization, keeping user
+  /// catalog groups intact while sorting hot-selling groups first and products
+  /// inside every group serially (MRP ascending, then ml/g/pcs ascending).
   static List<OrderProductGroup> groupProductsForOrderBooking(
-    List<CatalogProduct> products,
-  ) {
+    List<CatalogProduct> products, {
+    Map<String, int>? orderCountsByProductId,
+    Map<String, int>? unitsSoldByProductId,
+  }) {
     final groupsByKey = <String, List<CatalogProduct>>{};
     final groupTitles = <String, String>{};
     final hasCustomTitle = <String>{};
@@ -3578,7 +3929,7 @@ class OrderCatalogService {
       groupsByKey[key]!.add(p);
     }
 
-    return orderedKeys
+    final builtGroups = orderedKeys
         .map((key) {
           final list = groupsByKey[key]!;
           if (list.length > 1) {
@@ -3594,6 +3945,87 @@ class OrderCatalogService {
           );
         })
         .toList(growable: false);
+
+    if (builtGroups.length <= 1) return builtGroups;
+
+    double groupStockSum(OrderProductGroup g) {
+      var sum = 0.0;
+      for (final s in g.skus) {
+        if (s.variants.isNotEmpty) {
+          for (final v in s.variants) {
+            sum += getLiveStock(s.id, variantLabel: v.label);
+          }
+        } else {
+          sum += getLiveStock(s.id);
+        }
+      }
+      return sum;
+    }
+
+    int groupOrdersCount(OrderProductGroup g) {
+      if (orderCountsByProductId == null || orderCountsByProductId.isEmpty) {
+        return 0;
+      }
+      var sum = 0;
+      for (final s in g.skus) {
+        sum += orderCountsByProductId[s.id] ?? 0;
+      }
+      return sum;
+    }
+
+    int groupUnitsSold(OrderProductGroup g) {
+      if (unitsSoldByProductId == null || unitsSoldByProductId.isEmpty) {
+        return 0;
+      }
+      var sum = 0;
+      for (final s in g.skus) {
+        sum += unitsSoldByProductId[s.id] ?? 0;
+      }
+      return sum;
+    }
+
+    final meta = <String, ({int orders, int units, double stock, int catRank})>{
+      for (final g in builtGroups)
+        g.groupKey: (
+          orders: groupOrdersCount(g),
+          units: groupUnitsSold(g),
+          stock: groupStockSum(g),
+          catRank: _catalogHotGroupRank(g),
+        ),
+    };
+
+    final indexed = builtGroups.asMap().entries.toList();
+    indexed.sort((ea, eb) {
+      final a = ea.value;
+      final b = eb.value;
+      final ma = meta[a.groupKey]!;
+      final mb = meta[b.groupKey]!;
+
+      final aIsTest = a.title.trim().toLowerCase() == 'test item';
+      final bIsTest = b.title.trim().toLowerCase() == 'test item';
+      if (aIsTest != bIsTest) return aIsTest ? 1 : -1;
+
+      final aActive = ma.orders > 0 || ma.stock > 0.0001;
+      final bActive = mb.orders > 0 || mb.stock > 0.0001;
+      if (aActive != bActive) return aActive ? -1 : 1;
+
+      if (ma.orders != mb.orders) return mb.orders.compareTo(ma.orders);
+      if (ma.catRank != mb.catRank) return ma.catRank.compareTo(mb.catRank);
+      if (ma.orders == 0 &&
+          a.primarySku.company.trim().toLowerCase() ==
+              b.primarySku.company.trim().toLowerCase() &&
+          ma.catRank < 300) {
+        // Within the same catalog family tier (e.g. standalone SKUs of same brand), keep serial price/ml order
+        final serialCmp = compareSerialProducts(a.primarySku, b.primarySku);
+        if (serialCmp != 0) return serialCmp;
+      }
+      if (ma.units != mb.units) return mb.units.compareTo(ma.units);
+      if (ma.stock != mb.stock) return mb.stock.compareTo(ma.stock);
+      final serialCmp = compareSerialProducts(a.primarySku, b.primarySku);
+      if (serialCmp != 0) return serialCmp;
+      return ea.key.compareTo(eb.key);
+    });
+    return indexed.map((e) => e.value).toList(growable: false);
   }
 }
 
