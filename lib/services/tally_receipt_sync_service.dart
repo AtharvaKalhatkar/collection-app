@@ -384,16 +384,31 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
   }
 
   static int _money(String s) {
-    final text = s.trim().replaceAll(',', '');
+    var text = s.trim().replaceAll(',', '');
+    if (text.isEmpty) return 0;
+    // Tally exports can append the balance type, currency symbol, unit text,
+    // or use accounting parentheses. Keep the numeric value and preserve its
+    // sign; the caller applies the Dr/Cr sign where Tally provides one.
+    final isParenthesized = text.startsWith('(') && text.endsWith(')');
+    text = text.replaceAll('₹', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final suffix = RegExp(
+      r'\s+(Dr|Cr)\s*$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final balanceType = suffix?.group(1)?.toLowerCase();
+    if (suffix != null) text = text.substring(0, suffix.start).trim();
+    text = text.replaceAll(RegExp(r'[^0-9.+-]'), '');
+    if (text.isEmpty) return 0;
     final match = RegExp(
-      r'^([+-]?\d+(?:\.\d+)?)(?:\s+(Dr|Cr))?$',
+      r'^([+-]?\d+(?:\.\d+)?)$',
       caseSensitive: false,
     ).firstMatch(text);
     if (match == null) throw FormatException('Unrecognised Tally amount: $s');
-    final value = (double.parse(match[1]!) * 100).round();
-    return match[2]?.toLowerCase() == 'dr'
+    var value = (double.parse(match[1]!) * 100).round();
+    if (isParenthesized) value = -value.abs();
+    return balanceType == 'dr'
         ? -value.abs()
-        : match[2]?.toLowerCase() == 'cr'
+        : balanceType == 'cr'
         ? value.abs()
         : value;
   }

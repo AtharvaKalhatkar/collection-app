@@ -222,12 +222,12 @@ void main() {
         final expectedPackCount = multiGroup.skus.length > 1
             ? multiGroup.skus.length
             : multiGroup.primarySku.variants.length;
-        // Modal shows All Packs in Group chips + modal_pack_dropdown for switching packs
+        // Multi-pack group opens directly into the complete pack list with NO dropdown
+        expect(find.byKey(const ValueKey('modal_pack_dropdown')), findsNothing);
         expect(
-          find.textContaining('All Packs in Group ($expectedPackCount)'),
+          find.textContaining('$expectedPackCount packs — tap item to enter qty'),
           findsOneWidget,
         );
-        expect(find.byKey(const ValueKey('modal_pack_dropdown')), findsOneWidget);
         final String secondPackValue;
         final String secondPackCartKey;
         if (multiGroup.skus.length > 1) {
@@ -249,23 +249,60 @@ void main() {
             secondVariant.label,
           );
         }
-        final secondSkuChip = find.byKey(
-          ValueKey('modal_pack_chip_$secondPackValue'),
+        final secondPackRow = find.byKey(
+          ValueKey('modal_pack_item_$secondPackValue'),
         );
-        expect(secondSkuChip, findsOneWidget);
-        await tester.ensureVisible(secondSkuChip);
-        await tester.tap(secondSkuChip);
+        await tester.scrollUntilVisible(
+          secondPackRow,
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const ValueKey('order_product_detail')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(secondPackRow, findsOneWidget);
+        await tester.tap(secondPackRow);
         await tester.pumpAndSettle();
 
+        // In entry mode: boxes appear and STILL no dropdown
+        expect(find.byKey(const ValueKey('modal_pack_dropdown')), findsNothing);
         final utField = find.byKey(
           ValueKey('modal_ut_input_$secondPackCartKey'),
         );
+        await tester.ensureVisible(utField);
         await tester.enterText(utField, '3');
         await tester.pumpAndSettle();
 
-        final doneBtn = find.byKey(const ValueKey('order_detail_done'));
-        await tester.ensureVisible(doneBtn);
-        await tester.tap(doneBtn);
+        // Tapping Done returns directly to the complete pack list with qty shown in front of name
+        final doneEntryBtn = find.byKey(const ValueKey('order_detail_done'));
+        await tester.ensureVisible(doneEntryBtn);
+        await tester.tap(doneEntryBtn);
+        await tester.pumpAndSettle();
+
+        final qtyBadge = find.byKey(
+          ValueKey('modal_pack_qty_$secondPackValue'),
+        );
+        await tester.scrollUntilVisible(
+          qtyBadge,
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const ValueKey('order_product_detail')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(qtyBadge, findsOneWidget);
+        expect(
+          find.descendant(of: qtyBadge, matching: find.text('3 UT')),
+          findsOneWidget,
+        );
+
+        // Tapping Done on the list closes back to the Wipro 2-col grid
+        final doneListBtn = find.byKey(const ValueKey('order_detail_done'));
+        await tester.tap(doneListBtn);
         await tester.pumpAndSettle();
 
         expect(
@@ -297,41 +334,58 @@ void main() {
         await tester.pumpWidget(buildBookingApp());
         await tester.pumpAndSettle();
 
-        // Search Fena (Purva) & add 1 unit
+        Future<void> bookFirstPackQty(String qty) async {
+          final packRows = find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'modal_pack_item_',
+                ),
+          );
+          final bool wasList = packRows.evaluate().isNotEmpty;
+          if (wasList) {
+            await tester.ensureVisible(packRows.first);
+            await tester.tap(packRows.first);
+            await tester.pumpAndSettle();
+          }
+          final utFinder = find
+              .byWidgetPredicate(
+                (w) =>
+                    w.key is ValueKey<String> &&
+                    (w.key! as ValueKey<String>).value.startsWith(
+                      'modal_ut_input_',
+                    ),
+              )
+              .first;
+          await tester.ensureVisible(utFinder);
+          await tester.enterText(utFinder, qty);
+          await tester.pumpAndSettle();
+          final doneBtn = find.byKey(const ValueKey('order_detail_done'));
+          await tester.ensureVisible(doneBtn);
+          await tester.tap(doneBtn);
+          await tester.pumpAndSettle();
+          if (wasList) {
+            await tester.tap(find.byKey(const ValueKey('order_detail_done')));
+            await tester.pumpAndSettle();
+          }
+        }
+
+        // Search Fena (Purva) & add 2 units
         final searchField = find.byKey(
           const ValueKey('order_catalog_search_input'),
         );
         await tester.enterText(searchField, 'Fena');
         await tester.pumpAndSettle();
-        final fenaProduct = OrderCatalogService.getProducts(
-          company: 'Fena',
-          query: 'Fena',
-        ).first;
-        final fenaGroup = OrderCatalogService.groupProductsForOrderBooking([
-          fenaProduct,
-        ]).first;
+        final fenaGroups = OrderCatalogService.groupProductsForOrderBooking(
+          OrderCatalogService.getProducts(company: 'Fena', query: 'Fena'),
+        );
         final fenaCard = find.byKey(
-          ValueKey('order_compact_product_${fenaGroup.groupKey}'),
+          ValueKey('order_compact_product_${fenaGroups.first.groupKey}'),
         );
         expect(fenaCard, findsOneWidget);
         await tester.tap(fenaCard);
         await tester.pumpAndSettle();
-        final fenaVariant = fenaProduct.hasVariants
-            ? ProductPackVariant.sortMrpWise(fenaProduct.variants).first
-            : null;
-        await tester.enterText(
-          find.byKey(
-            ValueKey(
-              'modal_ut_input_${OrderItem.cartKeyFor(fenaProduct.id, fenaVariant?.label)}',
-            ),
-          ),
-          '2',
-        );
-        await tester.pumpAndSettle();
-        final doneFenaBtn = find.byKey(const ValueKey('order_detail_done'));
-        await tester.ensureVisible(doneFenaBtn);
-        await tester.tap(doneFenaBtn);
-        await tester.pumpAndSettle();
+        await bookFirstPackQty('2');
 
         // Search Cadbury (Manas) without switching firm pills & add 1 unit
         await tester.enterText(searchField, 'Cadbury');
@@ -349,20 +403,7 @@ void main() {
         await tester.ensureVisible(cadburyCard);
         await tester.tap(cadburyCard);
         await tester.pumpAndSettle();
-        final activeCadburySku = cadburyGroups.first.primarySku;
-        final activeVariant = activeCadburySku.hasVariants
-            ? ProductPackVariant.sortMrpWise(activeCadburySku.variants).first
-            : null;
-        final cadburyUtKey =
-            'modal_ut_input_${OrderItem.cartKeyFor(activeCadburySku.id, activeVariant?.label)}';
-        final cadburyUtFinder = find.byKey(ValueKey(cadburyUtKey));
-        await tester.ensureVisible(cadburyUtFinder);
-        await tester.enterText(cadburyUtFinder, '1');
-        await tester.pumpAndSettle();
-        final doneCadburyBtn = find.byKey(const ValueKey('order_detail_done'));
-        await tester.ensureVisible(doneCadburyBtn);
-        await tester.tap(doneCadburyBtn);
-        await tester.pumpAndSettle();
+        await bookFirstPackQty('1');
 
         // Navigate to Submit Order tab and submit
         await tester.tap(find.text('Submit Order'));
@@ -384,6 +425,89 @@ void main() {
         FlutterError.onError = oldOnError;
       }
       expect(overflowErrors, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'displays user-given custom orderGroup names on 2-column group cards instead of raw SKU names',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.runAsync(() async {
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'custom_tang_1',
+            name: 'TANG LEMON SCHT 18G Rs.5 CL 360',
+            category: 'Food & Beverages',
+            subcategory: 'Beverages',
+            company: 'Cadbury',
+            firm: OrderCatalogService.manas,
+            packing: 'Rs.5',
+            mrp: 5,
+            rate: 4.54,
+            gstPercent: 5,
+            unitsPerCase: 360,
+            stock: 10,
+            orderGroup: 'TANG FAMILY',
+          ),
+        );
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'custom_tang_2',
+            name: 'TANG ORANGE SCHT 18G Rs.5 CL 360',
+            category: 'Food & Beverages',
+            subcategory: 'Beverages',
+            company: 'Cadbury',
+            firm: OrderCatalogService.manas,
+            packing: 'Rs.5',
+            mrp: 5,
+            rate: 4.54,
+            gstPercent: 5,
+            unitsPerCase: 360,
+            stock: 20,
+            orderGroup: 'TANG FAMILY',
+          ),
+        );
+      });
+
+      await tester.pumpWidget(buildBookingApp());
+      await tester.pumpAndSettle();
+
+      final listScrollable = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+      final cadburyHeader = find.byKey(
+        const ValueKey('order_company_header_Cadbury'),
+      );
+      await tester.scrollUntilVisible(
+        cadburyHeader,
+        120,
+        scrollable: listScrollable.first,
+      );
+      await tester.tap(cadburyHeader);
+      await tester.pumpAndSettle();
+
+      // Custom user-given group name appears directly on the 2-column card
+      final tangCardFinder = find.byKey(
+        const ValueKey('order_compact_product_grp::manas sales::cadbury::TANG FAMILY'),
+      );
+      await tester.scrollUntilVisible(
+        tangCardFinder,
+        120,
+        scrollable: listScrollable.first,
+      );
+      expect(tangCardFinder, findsOneWidget);
+      expect(find.text('TANG FAMILY'), findsOneWidget);
+      expect(find.text('TANG LEMON SCHT 18G Rs.5 CL 360'), findsNothing);
+
+      // Tapping the group opens its complete pack list showing individual SKUs
+      await tester.tap(tangCardFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('TANG LEMON SCHT 18G Rs.5 CL 360'), findsOneWidget);
+      expect(find.text('TANG ORANGE SCHT 18G Rs.5 CL 360'), findsOneWidget);
     },
   );
 }

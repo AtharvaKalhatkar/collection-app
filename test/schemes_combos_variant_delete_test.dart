@@ -429,6 +429,12 @@ void main() {
             .first,
       );
       await tester.pumpAndSettle();
+      final v100wPackRow = find.byKey(ValueKey('modal_pack_item_${v100w.label}'));
+      if (v100wPackRow.evaluate().isNotEmpty) {
+        await tester.ensureVisible(v100wPackRow);
+        await tester.tap(v100wPackRow);
+        await tester.pumpAndSettle();
+      }
       final utInputFinder = find.byKey(
         ValueKey('modal_ut_input_$parentCartKey'),
       );

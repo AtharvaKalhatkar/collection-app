@@ -408,31 +408,32 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ? product.tallyDisplayName(variant)
       : product.name;
 
-  static String _commonPackPrefix(List<String> labels) {
-    if (labels.length < 2) return '';
-    String prefix = labels.first;
-    for (final label in labels.skip(1)) {
-      int i = 0;
-      final limit = min(prefix.length, label.length);
-      while (i < limit && prefix.codeUnitAt(i) == label.codeUnitAt(i)) {
-        i++;
-      }
-      prefix = prefix.substring(0, i);
-      if (prefix.isEmpty) return '';
+  static String _formatCartQtyCompact(OrderItem item) {
+    if (item.hasMultiTierPacking && item.tierBreakdownLabel.isNotEmpty) {
+      return item.tierBreakdownLabel;
     }
-    final lastSpace = prefix.lastIndexOf(' ');
-    if (lastSpace < 7) return '';
-    final candidate = prefix.substring(0, lastSpace + 1);
-    final allRemainLongEnough = labels.every(
-      (l) => l.length - candidate.length >= 3,
-    );
-    return allRemainLongEnough ? candidate : '';
+    final parts = <String>[
+      if (item.cases > 0) '${item.cases} CS',
+      if (item.units > 0) '${item.units} UT',
+    ];
+    if (parts.isEmpty && item.totalUnits > 0) {
+      return '${item.totalUnits} UT';
+    }
+    return parts.join(' ');
   }
 
   ({
     bool isGroupedManas,
     bool hasGroupedMultiVariants,
-    List<({String value, String label, String shortLabel, OrderItem? cartItem})>
+    List<
+      ({
+        String value,
+        String label,
+        CatalogProduct resolvedProduct,
+        String? variantLabel,
+        OrderItem? cartItem,
+      })
+    >
     options,
     String selectedValue,
   })?
@@ -449,71 +450,68 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
     final bool hasGroupedMultiVariants =
         isGroupedManas && group.skus.any((s) => s.hasMultiVariants);
-    final List<({String value, String label, OrderItem? cartItem})> rawOptions;
+    final List<
+      ({
+        String value,
+        String label,
+        CatalogProduct resolvedProduct,
+        String? variantLabel,
+        OrderItem? cartItem,
+      })
+    >
+    options;
     if (hasGroupedMultiVariants) {
-      rawOptions = <({String value, String label, OrderItem? cartItem})>[
+      options = [
         for (final sku in group.skus)
           if (sku.hasMultiVariants)
             for (final v in ProductPackVariant.sortMrpWise(sku.variants))
               (
                 value: '${sku.id}\u0001${v.label}',
                 label: sku.tallyDisplayName(v),
+                resolvedProduct: sku.resolveVariant(v),
+                variantLabel: v.label,
                 cartItem: _cart[OrderItem.cartKeyFor(sku.id, v.label)],
               )
           else
-            (
-              value: sku.id,
-              label: sku.name,
-              cartItem:
-                  _cart[OrderItem.cartKeyFor(
-                    sku.id,
-                    sku.hasVariants ? _activeVariantFor(sku)?.label : null,
-                  )],
-            ),
+            () {
+              final av = sku.hasVariants ? _activeVariantFor(sku) : null;
+              return (
+                value: sku.id,
+                label: sku.name,
+                resolvedProduct: sku.resolveVariant(av),
+                variantLabel: av?.label,
+                cartItem: _cart[OrderItem.cartKeyFor(sku.id, av?.label)],
+              );
+            }(),
       ];
     } else if (isGroupedManas) {
-      rawOptions = group.skus
-          .map(
-            (sku) => (
+      options = group.skus
+          .map((sku) {
+            final av = sku.hasVariants ? _activeVariantFor(sku) : null;
+            return (
               value: sku.id,
               label: sku.name,
-              cartItem:
-                  _cart[OrderItem.cartKeyFor(
-                    sku.id,
-                    sku.hasVariants ? _activeVariantFor(sku)?.label : null,
-                  )],
-            ),
-          )
+              resolvedProduct: sku.resolveVariant(av),
+              variantLabel: av?.label,
+              cartItem: _cart[OrderItem.cartKeyFor(sku.id, av?.label)],
+            );
+          })
           .toList(growable: false);
     } else {
-      rawOptions = ProductPackVariant.sortMrpWise(baseProduct.variants)
+      options = ProductPackVariant.sortMrpWise(baseProduct.variants)
           .map(
             (v) => (
               value: v.label,
               label: baseProduct.hasMultiVariants
                   ? baseProduct.tallyDisplayName(v)
                   : baseProduct.name,
+              resolvedProduct: baseProduct.resolveVariant(v),
+              variantLabel: v.label,
               cartItem: _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)],
             ),
           )
           .toList(growable: false);
     }
-
-    final prefix = _commonPackPrefix(
-      rawOptions.map((o) => o.label).toList(growable: false),
-    );
-    final options = rawOptions
-        .map(
-          (o) => (
-            value: o.value,
-            label: o.label,
-            shortLabel: prefix.isNotEmpty
-                ? o.label.substring(prefix.length).trim()
-                : o.label,
-            cartItem: o.cartItem,
-          ),
-        )
-        .toList(growable: false);
 
     final String selectedValue = hasGroupedMultiVariants
         ? (baseProduct.hasMultiVariants && activeVariant != null
@@ -745,132 +743,166 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
-  Widget _buildModalPackSelectorSection({
+  Widget _buildModalCompletePackList({
     required BuildContext context,
     required OrderProductGroup group,
     required CatalogProduct baseProduct,
-    required ProductPackVariant? activeVariant,
-    required bool hasQtyInCurrentPack,
-    required VoidCallback onAfterSelect,
+    required List<
+      ({
+        String value,
+        String label,
+        CatalogProduct resolvedProduct,
+        String? variantLabel,
+        OrderItem? cartItem,
+      })
+    >
+    options,
+    required VoidCallback onSelectPack,
   }) {
-    final packData = _packSelectorData(
-      group: group,
-      baseProduct: baseProduct,
-      activeVariant: activeVariant,
-    );
-    if (packData == null) {
-      return const SizedBox.shrink();
-    }
-    final options = packData.options;
-    final selectedValue = packData.selectedValue;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (options.length > 1) ...[
-          const SizedBox(height: 8),
-          Text(
-            'All Packs in Group (${options.length})',
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF475569),
+    return ListView.separated(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(top: 10, bottom: 8),
+      itemCount: options.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (ctx, idx) {
+        final opt = options[idx];
+        final prod = opt.resolvedProduct;
+        final item = opt.cartItem;
+        final hasOrder = item != null && item.totalUnits > 0;
+        final stock = OrderCatalogService.getLiveStock(
+          prod.id,
+          variantLabel: opt.variantLabel,
+        );
+        final stockLabel = stock == stock.roundToDouble()
+            ? '${stock.toInt()}'
+            : stock.toStringAsFixed(2);
+        return Material(
+          key: ValueKey('modal_pack_item_${opt.value}'),
+          color: hasOrder ? const Color(0xFFF0FDF4) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: hasOrder
+                  ? const Color(0xFF86EFAC)
+                  : const Color(0xFFE2E8F0),
             ),
           ),
-          const SizedBox(height: 5),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 82),
-            child: SingleChildScrollView(
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: options
-                    .map((opt) {
-                      final isSelected = opt.value == selectedValue;
-                      final hasOrder = opt.cartItem != null;
-                      return InkWell(
-                        key: ValueKey('modal_pack_chip_${opt.value}'),
-                        onTap: isSelected
-                            ? null
-                            : () => _applyPackSelection(
-                                group: group,
-                                baseProduct: baseProduct,
-                                val: opt.value,
-                                onAfterSelect: onAfterSelect,
-                              ),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? _bookingBlue
-                                : (hasOrder
-                                      ? const Color(0xFFF0FDF4)
-                                      : const Color(0xFFF1F5F9)),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isSelected
-                                  ? _bookingBlue
-                                  : (hasOrder
-                                        ? const Color(0xFF86EFAC)
-                                        : const Color(0xFFCBD5E1)),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  opt.shortLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isSelected
-                                        ? Colors.white
-                                        : (hasOrder
-                                              ? const Color(0xFF15803D)
-                                              : const Color(0xFF1E293B)),
-                                  ),
-                                ),
-                              ),
-                              if (hasOrder) ...[
-                                const SizedBox(width: 4),
-                                Text(
-                                  '✓',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: isSelected
-                                        ? Colors.white
-                                        : const Color(0xFF15803D),
-                                  ),
-                                ),
-                              ],
-                            ],
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _applyPackSelection(
+              group: group,
+              baseProduct: baseProduct,
+              val: opt.value,
+              onAfterSelect: onSelectPack,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: _buildProductImage(
+                      prod,
+                      iconSize: 22,
+                      fit: BoxFit.contain,
+                      cacheWidth: 120,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          opt.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
                           ),
                         ),
-                      );
-                    })
-                    .toList(growable: false),
+                        const SizedBox(height: 3),
+                        Text(
+                          'MRP ${_formatRupeeCompact(prod.mrp)} · Sale ₹${prod.saleRateWithGst.toStringAsFixed(2)} · Stk $stockLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: stock > 0
+                                ? const Color(0xFF64748B)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (hasOrder)
+                    Container(
+                      key: ValueKey('modal_pack_qty_${opt.value}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF86EFAC)),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            _formatCartQtyCompact(item),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
+                          ),
+                          if (item.total > 0)
+                            Text(
+                              CurrencyFormatter.format(item.total),
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F766E),
+                              ),
+                            ),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        '+ Qty',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _bookingBlue,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
-        ],
-        const SizedBox(height: 8),
-        _buildPackSelectorDropdown(
-          context: context,
-          group: group,
-          baseProduct: baseProduct,
-          activeVariant: activeVariant,
-          isModal: true,
-          hasQtyInCurrentPack: hasQtyInCurrentPack,
-          onAfterSelect: onAfterSelect,
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -2361,16 +2393,33 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    _bookingName(base, variant),
+                    group.hasCustomOrderGroup
+                        ? group.title
+                        : _bookingName(base, variant),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
+                    style: TextStyle(
+                      fontSize: group.hasCustomOrderGroup ? 12.5 : 12,
                       height: 1.2,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                      fontWeight: group.hasCustomOrderGroup
+                          ? FontWeight.w800
+                          : FontWeight.w700,
+                      color: const Color(0xFF0F172A),
                     ),
                   ),
+                  if (group.hasCustomOrderGroup &&
+                      _searchQuery.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      _bookingName(base, variant),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
                 ],
               ),
               Column(
@@ -2591,6 +2640,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           : '';
     }
 
+    bool isMultiPackGroup(OrderProductGroup g) {
+      final sku = _activeSkuForGroup(g);
+      final av = _activeVariantFor(sku);
+      final data = _packSelectorData(
+        group: g,
+        baseProduct: sku,
+        activeVariant: av,
+      );
+      return data != null && data.options.length > 1;
+    }
+
+    bool showingPackList = isMultiPackGroup(currentGroup);
     double swipeDistance = 0;
     showModalBottomSheet(
       context: context,
@@ -2618,6 +2679,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               baseProd.id,
               activeVariant?.label,
             );
+            final packData = _packSelectorData(
+              group: currentGroup,
+              baseProduct: baseProd,
+              activeVariant: activeVariant,
+            );
+            final hasMultiplePacks =
+                packData != null && packData.options.length > 1;
+            final showListNow = showingPackList && hasMultiplePacks;
             void moveProduct(int direction) {
               final next = currentIndex + direction;
               if (next < 0 || next >= groupList.length) return;
@@ -2625,8 +2694,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               setModalState(() {
                 currentIndex = next;
                 loadGroup(groupList[currentIndex]);
+                showingPackList = isMultiPackGroup(groupList[currentIndex]);
               });
             }
+
+            final groupOrderedCount = hasMultiplePacks
+                ? packData.options
+                      .where((o) => (o.cartItem?.totalUnits ?? 0) > 0)
+                      .length
+                : 0;
+            final groupOrderedTotal = hasMultiplePacks
+                ? packData.options.fold<double>(
+                    0.0,
+                    (sum, o) => sum + (o.cartItem?.total ?? 0.0),
+                  )
+                : 0.0;
 
             return Padding(
               padding: EdgeInsets.only(
@@ -2648,135 +2730,244 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
                 ),
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Header with circular prev arrow, product name, and next arrow
-                      Row(
-                        children: [
-                          IconButton(
-                            key: const ValueKey('order_detail_previous'),
-                            tooltip: 'Previous product',
-                            onPressed: currentIndex > 0
-                                ? () => moveProduct(-1)
-                                : null,
-                            icon: const Icon(Icons.chevron_left_rounded),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Header with prev arrow, product/group name, next arrow, close
+                    Row(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('order_detail_previous'),
+                          tooltip: 'Previous product',
+                          onPressed: currentIndex > 0
+                              ? () => moveProduct(-1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left_rounded),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                showListNow || currentGroup.hasCustomOrderGroup
+                                    ? currentGroup.title
+                                    : _bookingName(baseProd, activeVariant),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14.5,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              if (!showListNow &&
+                                  (hasMultiplePacks ||
+                                      (currentGroup.hasCustomOrderGroup &&
+                                          !currentGroup.hasGroupedSkus)))
                                 Text(
-                                  currentGroup.hasCustomOrderGroup
-                                      ? currentGroup.title
-                                      : _bookingName(baseProd, activeVariant),
+                                  currentGroup.title,
                                   textAlign: TextAlign.center,
-                                  maxLines: 2,
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14.5,
-                                    color: Color(0xFF0F172A),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF475569),
                                   ),
                                 ),
-                                if (currentGroup.hasCustomOrderGroup &&
-                                    !currentGroup.hasGroupedSkus)
-                                  Text(
-                                    _bookingName(baseProd, activeVariant),
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF475569),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          IconButton(
-                            key: const ValueKey('order_detail_next'),
-                            tooltip: 'Next product',
-                            onPressed: currentIndex < groupList.length - 1
-                                ? () => moveProduct(1)
-                                : null,
-                            icon: const Icon(Icons.chevron_right_rounded),
-                          ),
-                          IconButton(
-                            key: const ValueKey('order_detail_close'),
-                            tooltip: 'Close product',
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () => Navigator.pop(ctx),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        '${currentIndex + 1} of ${groupList.length} · Swipe photo to browse',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-
-                      // Swiping is restricted to the photo, away from entry fields.
-                      GestureDetector(
-                        key: const ValueKey('order_detail_swipe_area'),
-                        behavior: HitTestBehavior.opaque,
-                        onHorizontalDragStart: (_) => swipeDistance = 0,
-                        onHorizontalDragUpdate: (details) =>
-                            swipeDistance += details.delta.dx,
-                        onHorizontalDragEnd: (_) {
-                          if (swipeDistance.abs() >= 56) {
-                            moveProduct(swipeDistance < 0 ? 1 : -1);
-                          }
-                          swipeDistance = 0;
-                        },
-                        onHorizontalDragCancel: () => swipeDistance = 0,
-                        child: Container(
-                          height: MediaQuery.viewInsetsOf(dlgCtx).bottom > 0
-                              ? 88
-                              : 160,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey.shade200),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: _buildProductImage(
-                              prod,
-                              iconSize: 72,
-                              fit: BoxFit.contain,
-                              cacheWidth: null,
-                            ),
+                            ],
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          key: const ValueKey('order_detail_next'),
+                          tooltip: 'Next product',
+                          onPressed: currentIndex < groupList.length - 1
+                              ? () => moveProduct(1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right_rounded),
+                        ),
+                        IconButton(
+                          key: const ValueKey('order_detail_close'),
+                          tooltip: 'Close product',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      showListNow
+                          ? '${currentIndex + 1} of ${groupList.length} · ${packData.options.length} packs — tap item to enter qty'
+                          : '${currentIndex + 1} of ${groupList.length} · Swipe photo to browse',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
                       ),
-                      if (currentGroup.hasGroupedSkus ||
-                          (baseProd.hasVariants && activeVariant != null))
-                        _buildModalPackSelectorSection(
+                    ),
+                    if (showListNow) ...[
+                      Flexible(
+                        child: _buildModalCompletePackList(
                           context: dlgCtx,
                           group: currentGroup,
                           baseProduct: baseProd,
-                          activeVariant: activeVariant,
-                          hasQtyInCurrentPack: _cart.containsKey(modalCartKey),
-                          onAfterSelect: () {
+                          options: packData.options,
+                          onSelectPack: () {
                             setModalState(() {
                               loadGroup(currentGroup);
+                              showingPackList = false;
                             });
                           },
                         ),
-                      const SizedBox(height: 12),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        key: const ValueKey('order_detail_total'),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDF4),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '$groupOrderedCount of ${packData.options.length} packs ordered',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Total ₹${groupOrderedTotal.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF15803D),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ElevatedButton(
+                        key: const ValueKey('order_detail_done'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _bookingBlue,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text(
+                          'Done',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ] else
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (hasMultiplePacks) ...[
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: InkWell(
+                                    key: const ValueKey(
+                                      'modal_back_to_pack_list',
+                                    ),
+                                    onTap: () {
+                                      FocusScope.of(dlgCtx).unfocus();
+                                      setModalState(() {
+                                        showingPackList = true;
+                                      });
+                                    },
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEFF6FF),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: const Color(0xFFBFDBFE),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.arrow_back_rounded,
+                                            size: 15,
+                                            color: _bookingBlue,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            'All ${packData.options.length} Packs',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: _bookingBlue,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 8),
 
-                      // Optional MRP, Sale Rate, Net Rate, Active Scheme / Margin & Stock
+                              // Swiping is restricted to the photo, away from entry fields.
+                              GestureDetector(
+                                key: const ValueKey('order_detail_swipe_area'),
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragStart: (_) => swipeDistance = 0,
+                                onHorizontalDragUpdate: (details) =>
+                                    swipeDistance += details.delta.dx,
+                                onHorizontalDragEnd: (_) {
+                                  if (swipeDistance.abs() >= 56) {
+                                    moveProduct(swipeDistance < 0 ? 1 : -1);
+                                  }
+                                  swipeDistance = 0;
+                                },
+                                onHorizontalDragCancel: () => swipeDistance = 0,
+                                child: Container(
+                                  height: MediaQuery.viewInsetsOf(dlgCtx).bottom > 0
+                                      ? 88
+                                      : 160,
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: Colors.grey.shade200,
+                                    ),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: _buildProductImage(
+                                      prod,
+                                      iconSize: 72,
+                                      fit: BoxFit.contain,
+                                      cacheWidth: null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+
+                              // Optional MRP, Sale Rate, Net Rate, Active Scheme / Margin & Stock
                       _buildOrderPriceBadges(
                         prod,
                         dense: false,
@@ -3322,7 +3513,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onPressed: () => Navigator.pop(ctx),
+                        onPressed: () {
+                          FocusScope.of(dlgCtx).unfocus();
+                          if (hasMultiplePacks) {
+                            setModalState(() {
+                              showingPackList = true;
+                            });
+                          } else {
+                            Navigator.pop(ctx);
+                          }
+                        },
                         child: const Text(
                           'Done',
                           style: TextStyle(fontWeight: FontWeight.w700),
@@ -3330,6 +3530,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       ),
                     ],
                   ),
+                ),
+              ),
+                  ],
                 ),
               ),
             );

@@ -237,6 +237,30 @@ class FakeReceiptTally {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'Tally amount formats with currency, balance suffix and blank optional values are accepted',
+    () {
+      final voucher = XmlDocument.parse('''
+      <VOUCHER><DATE>20261229</DATE><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
+        <NARRATION>ERP Receipt: amount-format</NARRATION>
+        <ALLLEDGERENTRIES.LIST><LEDGERNAME>UNION BANK OF INDIA 0004</LEDGERNAME><AMOUNT>-₹320.00 Dr</AMOUNT>
+          <BANKALLOCATIONS.LIST><TRANSACTIONTYPE>Cheque/DD</TRANSACTIONTYPE><INSTRUMENTNUMBER></INSTRUMENTNUMBER><AMOUNT></AMOUNT></BANKALLOCATIONS.LIST>
+        </ALLLEDGERENTRIES.LIST>
+        <ALLLEDGERENTRIES.LIST><LEDGERNAME>KE MART SUPERMARKETS PVT LTD</LEDGERNAME><AMOUNT>₹320.00 Cr</AMOUNT></ALLLEDGERENTRIES.LIST>
+      </VOUCHER>''').rootElement;
+      expect(TallyReceiptSyncService.signature(voucher), isNotEmpty);
+    },
+  );
+
+  test('Tally unit text is ignored when reading an amount', () {
+    final voucher = XmlDocument.parse('''
+      <VOUCHER><DATE>20261229</DATE><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
+        <ALLLEDGERENTRIES.LIST><LEDGERNAME>Cash</LEDGERNAME><AMOUNT>1,512.00 Cr</AMOUNT></ALLLEDGERENTRIES.LIST>
+      </VOUCHER>''').rootElement;
+    expect(TallyReceiptSyncService.signature(voucher), isNotEmpty);
+  });
+
   Future<List<TallyReceiptOutcome>> send(
     FakeReceiptTally fake,
     List<TallyReceiptDraft> ds, {

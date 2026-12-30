@@ -261,9 +261,9 @@ void main() {
             .first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('modal_pack_dropdown')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('210+210').last);
+      final pack210 = find.textContaining('210+210').first;
+      await tester.ensureVisible(pack210);
+      await tester.tap(pack210);
       await tester.pumpAndSettle();
 
       final schField = find.byKey(
