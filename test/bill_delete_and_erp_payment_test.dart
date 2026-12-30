@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
+import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
@@ -10,6 +11,7 @@ import 'package:daily_collection_app/screens/multi_bill_payment_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/utils/theme.dart';
+import 'package:daily_collection_app/widgets/erp_order_billing_sheet_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_receipt_collection_panel.dart';
 import 'package:daily_collection_app/widgets/split_payment_sheet.dart';
 import 'package:flutter/material.dart';
@@ -872,6 +874,115 @@ void main() {
         expect(chqReceipt.remarks, contains('Cheque issuing bank: SBI Chakan'));
         expect(chqReceipt.collectedAmount, 600);
         expect(provider.getPendingBillById('pb_wiz_1')!.isPaid, isTrue);
+      },
+    );
+
+    testWidgets(
+      'SFA Auto Order Billing & Load Sheet shows Delete button in front of every product row and saves deletion',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 950);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final provider = CollectionProvider(autoInitialize: false);
+        await provider.initialize();
+        provider.setCurrentUser(officeUser);
+        final auth = _TestOfficeAuth(officeUser);
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        final route = await provider.addRoute(name: 'Chakan');
+        final shop = await provider.addShop(
+          name: 'Trimurti Super Market',
+          address: 'Main',
+          mobileNumber: '9800000005',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final item1 = OrderItem(
+          productId: 'prod_del_1',
+          productName: 'T SOAP GLOW S&T 100gx4',
+          company: 'Wipro',
+          category: 'Soaps',
+          packing: 'Rs.150',
+          cases: 1,
+          units: 0,
+          pcsPerOuter: 10,
+          rate: 100,
+          quantity: 10,
+        );
+        final item2 = OrderItem(
+          productId: 'prod_del_2',
+          productName: 'FENA SOAP 210GM',
+          company: 'Fena',
+          category: 'Detergent',
+          packing: 'Rs.10',
+          cases: 1,
+          units: 0,
+          pcsPerOuter: 5,
+          rate: 10,
+          quantity: 5,
+        );
+        final order = SalesOrderModel(
+          id: 'ord_del_line_1',
+          orderNumber: 'ORD-261230-7747-P',
+          firm: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: date,
+          items: [item1, item2],
+          totalAmount: 1050,
+          totalQuantity: 15,
+        );
+        await provider.addSalesOrder(order);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpOrderBillingSheetDialog(
+                  firmName: 'Purva Enterprises',
+                  orders: [order],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final del1 = find.byKey(
+          ValueKey('sfa_order_line_delete_${order.id}__${item1.cartKey}'),
+        );
+        expect(del1, findsOneWidget);
+        await tester.tap(del1);
+        await tester.pumpAndSettle();
+        expect(del1, findsNothing);
+
+        await tester.tap(find.byKey(const ValueKey('sfa_save_edits_btn')));
+        await tester.pumpAndSettle();
+
+        final savedOrder = provider.salesOrders.singleWhere(
+          (o) => o.id == order.id,
+        );
+        expect(savedOrder.items.length, 1);
+        expect(savedOrder.items.single.productId, 'prod_del_2');
+
+        // Also switch to 2. Products tab and verify delete button exists there too!
+        await tester.tap(find.byKey(const ValueKey('sfa_continue_products_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('sfa_sku_delete_${item2.cartKey}')),
+          findsOneWidget,
+        );
       },
     );
   });

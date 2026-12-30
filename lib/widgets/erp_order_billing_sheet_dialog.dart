@@ -818,25 +818,44 @@ class _ErpOrderBillingSheetDialogState
     _syncQtyText(line, derived);
   }
 
-  void _removeZeroStockOrQty() {
-    int removed = 0;
-    for (final ord in _selectedOrders) {
-      final lineMap = _linesByOrder[ord.id];
-      if (lineMap == null) continue;
-      final keysToRemove = <String>[];
-      for (final entry in lineMap.entries) {
-        final stk = _resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock;
-        if (stk <= 0.0001 || entry.value.toBeBilledQty <= 0) {
-          keysToRemove.add(entry.key);
+  void _deleteOrderLines(
+    List<_MutableLineState> targets, {
+    String? feedbackLabel,
+  }) {
+    if (targets.isEmpty) return;
+    final removeByOrder = <String, Set<String>>{};
+    for (final t in targets) {
+      final orderMap = _linesByOrder[t.order.id];
+      if (orderMap == null || !orderMap.containsKey(t.itemKey)) continue;
+      final set = removeByOrder.putIfAbsent(t.order.id, () => <String>{});
+      set.add(t.itemKey);
+      // Also remove combo-grant children tied to a deleted parent item.
+      final pCombo = t.sourceItem.comboParentKey?.trim() ?? '';
+      if (pCombo.isEmpty) {
+        final parentBaseKey = t.sourceItem.baseCartKey;
+        for (final other in orderMap.values) {
+          if (other.sourceItem.comboParentKey?.trim() == parentBaseKey) {
+            set.add(other.itemKey);
+          }
         }
       }
-      for (final k in keysToRemove) {
-        lineMap[k]?.dispose();
-        lineMap.remove(k);
-        _removedLineKeys.add('${ord.id}::$k');
-        removed++;
+    }
+
+    var removedCount = 0;
+    for (final entry in removeByOrder.entries) {
+      final orderMap = _linesByOrder[entry.key];
+      if (orderMap == null) continue;
+      for (final key in entry.value) {
+        final removedLine = orderMap.remove(key);
+        if (removedLine != null) {
+          removedLine.dispose();
+          _removedLineKeys.add('${entry.key}::$key');
+          removedCount++;
+        }
       }
     }
+    if (removedCount == 0) return;
+
     _invalidateSkuCache();
     final skus = _buildSkuGroups();
     if (skus.isNotEmpty && !skus.any((s) => s.itemKey == _selectedSkuKey)) {
@@ -845,10 +864,34 @@ class _ErpOrderBillingSheetDialogState
       _selectedSkuKey = null;
     }
     setState(() {
-      if (removed > 0) {
-        _hasUnsavedEdits = true;
-      }
+      _hasUnsavedEdits = true;
     });
+    if (mounted && feedbackLabel != null && feedbackLabel.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            'Removed $feedbackLabel ($removedCount line${removedCount == 1 ? "" : "s"}). Press Save or Continue to Billing.',
+          ),
+        ),
+      );
+    }
+  }
+
+  void _removeZeroStockOrQty() {
+    final zeroLines = <_MutableLineState>[
+      for (final ord in _selectedOrders)
+        for (final entry
+            in (_linesByOrder[ord.id] ?? const <String, _MutableLineState>{})
+                .entries)
+          if (_resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock <=
+                  0.0001 ||
+              entry.value.toBeBilledQty <= 0)
+            entry.value,
+    ];
+    final before = _removedLineKeys.length;
+    _deleteOrderLines(zeroLines);
+    final removed = _removedLineKeys.length - before;
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1528,6 +1571,7 @@ class _ErpOrderBillingSheetDialogState
       _GridCol('Returns', 72, align: TextAlign.center),
       _GridCol('Disc%', 66, align: TextAlign.center),
       _GridCol('NetAmt', 90, align: TextAlign.right),
+      _GridCol('Del', 48, align: TextAlign.center),
     ];
 
     return Column(
@@ -1849,7 +1893,34 @@ class _ErpOrderBillingSheetDialogState
                               height: 36,
                               align: TextAlign.right,
                               bold: true,
+                            ),
+                            _gridWidgetCell(
+                              widths[11],
+                              height: 36,
+                              align: Alignment.center,
                               isLast: true,
+                              child: IconButton(
+                                key: ValueKey(
+                                  'sfa_order_line_delete_${line.order.id}__${line.itemKey}',
+                                ),
+                                tooltip: 'Delete product',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 28,
+                                  height: 28,
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                  color: Color(0xFFDC2626),
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _deleteOrderLines(
+                                        [line],
+                                        feedbackLabel: line.displayName,
+                                      ),
+                              ),
                             ),
                           ],
                         ),
@@ -1885,6 +1956,7 @@ class _ErpOrderBillingSheetDialogState
       _GridCol('LiveStk', 74, align: TextAlign.right),
       _GridCol('Set Stock', 136, align: TextAlign.center),
       _GridCol('CS / UT', 102, align: TextAlign.right),
+      _GridCol('Del', 48, align: TextAlign.center),
     ];
 
     const skuOutletCols = <_GridCol>[
@@ -1899,6 +1971,7 @@ class _ErpOrderBillingSheetDialogState
       _GridCol('Returns', 72, align: TextAlign.center),
       _GridCol('OrgQty', 68, align: TextAlign.right),
       _GridCol('Unit', 56, align: TextAlign.center),
+      _GridCol('Del', 48, align: TextAlign.center),
     ];
 
     return Column(
@@ -2083,7 +2156,34 @@ class _ErpOrderBillingSheetDialogState
                                 widths[7],
                                 height: 36,
                                 align: TextAlign.right,
+                              ),
+                              _gridWidgetCell(
+                                widths[8],
+                                height: 36,
+                                align: Alignment.center,
                                 isLast: true,
+                                child: IconButton(
+                                  key: ValueKey(
+                                    'sfa_sku_delete_${sku.itemKey}',
+                                  ),
+                                  tooltip: 'Delete product from selected orders',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints.tightFor(
+                                    width: 28,
+                                    height: 28,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: Color(0xFFDC2626),
+                                  ),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _deleteOrderLines(
+                                          sku.lines,
+                                          feedbackLabel: sku.displayName,
+                                        ),
+                                ),
                               ),
                             ],
                           ),
@@ -2265,7 +2365,35 @@ class _ErpOrderBillingSheetDialogState
                               widths[10],
                               height: 36,
                               align: TextAlign.center,
+                            ),
+                            _gridWidgetCell(
+                              widths[11],
+                              height: 36,
+                              align: Alignment.center,
                               isLast: true,
+                              child: IconButton(
+                                key: ValueKey(
+                                  'sfa_sku_outlet_delete_${line.order.id}__${activeSku.itemKey}',
+                                ),
+                                tooltip: 'Delete product for this outlet',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 28,
+                                  height: 28,
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                  color: Color(0xFFDC2626),
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _deleteOrderLines(
+                                        [line],
+                                        feedbackLabel:
+                                            '${line.order.shopName} • ${activeSku.displayName}',
+                                      ),
+                              ),
                             ),
                           ],
                         ),
