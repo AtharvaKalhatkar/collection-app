@@ -5103,7 +5103,7 @@ void main() {
     );
 
     testWidgets(
-      'Purchase Invoice Date starts blank, blocks save until entered manually, parses typed keyboard date, and Day Book hides Payment Receipts',
+      'Purchase Inv No and Invoice Date start blank, block save until entered manually, parse typed keyboard date, and Day Book hides Payment Receipts',
       (tester) async {
         final office = UserModel.getInitialUsers().firstWhere(
           (u) => u.isOffice,
@@ -5197,10 +5197,14 @@ void main() {
         await tester.pumpAndSettle();
         await switchErpFirm(tester, OrderCatalogService.manas);
 
-        // 1. Switch to F9 Purchase: Invoice Date MUST start completely empty
+        // 1. Switch to F9 Purchase: Purchase Inv No & Invoice Date MUST start completely empty
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
 
+        final billNoField = tester.widget<TextField>(
+          find.byKey(const ValueKey('purchase_invoice_no_field')),
+        );
+        expect(billNoField.controller!.text, isEmpty);
         final dateField = tester.widget<TextField>(
           find.byKey(const ValueKey('purchase_invoice_date_field')),
         );
@@ -5220,7 +5224,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
-        // Saving without entering Invoice Date must be blocked (no default today date used!)
+        // Saving without Purchase Inv No or Invoice Date must be blocked
         await tester.ensureVisible(
           find.byKey(const ValueKey('save_purchase_bill_button')),
         );
@@ -5231,7 +5235,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(provider.purchaseBills, isEmpty);
 
-        // Type Purchase Invoice Date manually via keyboard & submit Enter -> formats cleanly
+        // Enter Date only -> still blocked while Purchase Inv No is empty
         await tester.ensureVisible(
           find.byKey(const ValueKey('purchase_invoice_date_field')),
         );
@@ -5244,7 +5248,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(dateField.controller!.text, '06-Dec-2026');
 
-        // Press Empty Enter on item search -> Accept Purchase Voucher? -> Yes, Save (Enter)
+        await tester.tap(
+          find.byKey(const ValueKey('save_purchase_bill_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(provider.purchaseBills, isEmpty);
+
+        // Enter Purchase Inv No manually, then press Empty Enter on item search -> Accept -> Save
+        await tester.enterText(
+          find.byKey(const ValueKey('purchase_invoice_no_field')),
+          'SUP-8842',
+        );
+        await tester.pumpAndSettle();
+
         final purSearchBar = find.byKey(
           const ValueKey('tally_purchase_item_search'),
         );
@@ -5259,10 +5275,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(provider.purchaseBills.length, 1);
+        expect(provider.purchaseBills.first.billNumber, 'SUP-8842');
         expect(
           provider.purchaseBills.first.purchaseDate,
           DateTime(2026, 12, 6),
         );
+        // After save, Purchase Inv No clears back to empty for the next supplier bill
+        expect(billNoField.controller!.text, isEmpty);
         // After save, Invoice Date resets back to empty for the next bill
         expect(dateField.controller!.text, isEmpty);
 

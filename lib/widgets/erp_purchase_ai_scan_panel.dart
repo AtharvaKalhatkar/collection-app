@@ -1,7 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -221,6 +220,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
 
   late String _firm;
   final TextEditingController _billNoCtrl = TextEditingController();
+  final FocusNode _billNoFocus = FocusNode();
   final TextEditingController _dateCtrl = TextEditingController();
   final FocusNode _dateFocus = FocusNode();
   DateTime? _invoiceDate; // Populated only if extracted cleanly from uploaded bill
@@ -277,6 +277,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   void dispose() {
     widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _billNoCtrl.dispose();
+    _billNoFocus.dispose();
     _dateCtrl.dispose();
     _dateFocus.dispose();
     _supplierCtrl.dispose();
@@ -429,8 +430,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       );
 
       _firm = aiResult.firmHint ?? _firm;
-      _billNoCtrl.text = aiResult.billNumber ??
-          'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+      _billNoCtrl.text = (aiResult.billNumber ?? '').trim();
       _invoiceDate = aiResult.billDate;
       _dateCtrl.text = aiResult.billDate != null
           ? TallyIntegrationService.formatDisplayDate(aiResult.billDate!)
@@ -793,6 +793,15 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   }
 
   bool _validateBeforeProceeding() {
+    if (_billNoCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Invoice No first before proceeding.'),
+        ),
+      );
+      _billNoFocus.requestFocus();
+      return false;
+    }
     final parsed = TallyDateParser.parse(_dateCtrl.text);
     if (parsed != null) _invoiceDate = parsed;
     if (_invoiceDate == null) {
@@ -917,9 +926,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       final saved = await provider.savePurchaseBill(
         PurchaseBillModel(
           id: 'pb_ai_${const Uuid().v4()}',
-          billNumber: _billNoCtrl.text.trim().isEmpty
-              ? 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}'
-              : _billNoCtrl.text.trim(),
+          billNumber: _billNoCtrl.text.trim(),
           firm: _firm,
           supplierName: _supplierCtrl.text.trim().isEmpty
               ? 'Supplier Purchase'
@@ -1670,9 +1677,11 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             child: TextField(
               key: const ValueKey('ai_pur_bill_no'),
               controller: _billNoCtrl,
+              focusNode: _billNoFocus,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
               decoration: const InputDecoration(
-                labelText: 'Invoice No',
+                labelText: 'Invoice No *',
+                hintText: 'Enter Inv No',
                 isDense: true,
                 filled: true,
                 fillColor: Colors.white,

@@ -103,8 +103,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _firm = initialFirm;
       _importFirm = initialFirm;
     }
-    _billNoController.text =
-        'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+    // Leave Purchase Inv No blank by default so operator enters supplier's bill number.
     widget.editBillNotifier?.addListener(_onExternalEditRequested);
     widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
     widget.modeTriggerNotifier?.addListener(_onExternalModeRequested);
@@ -134,7 +133,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     if (_mode != _PurchaseMode.manual) {
       setState(() => _mode = _PurchaseMode.manual);
     }
-    if (_purchaseDate == null) {
+    if (_billNoController.text.trim().isEmpty) {
+      _focusAndSelect(_billNoFocus, _billNoController);
+    } else if (_purchaseDate == null) {
       _focusAndSelect(_dateFocus, _dateController);
     } else {
       _focusAndSelect(_itemSearchFocus);
@@ -606,8 +607,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
     _lines.clear();
     _editingBill = null;
-    _billNoController.text =
-        'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+    _billNoController.clear();
     _supplierController.clear();
     _gstinController.clear();
     _notesController.clear();
@@ -683,6 +683,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
   Future<void> _promptAcceptPurchaseVoucher() async {
     if (_saving || _acceptDialogOpen || _lines.isEmpty) return;
+    if (_billNoController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Inv No before saving.'),
+        ),
+      );
+      _focusAndSelect(_billNoFocus, _billNoController);
+      return;
+    }
     if (_resolveEnteredPurchaseDate() == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -723,6 +732,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   }
 
   Future<void> _saveManualPurchaseBill({bool printAfterSave = false}) async {
+    final enteredBillNo = _billNoController.text.trim();
+    if (enteredBillNo.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Inv No first.'),
+        ),
+      );
+      _focusAndSelect(_billNoFocus, _billNoController);
+      return;
+    }
     final resolvedDate = _resolveEnteredPurchaseDate();
     if (resolvedDate == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -763,9 +782,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         if (mrpVal > 0) mrpOverrides[row.itemKey] = mrpVal;
       }
 
-      final billNo = _billNoController.text.trim().isEmpty
-          ? 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}'
-          : _billNoController.text.trim();
+      final billNo = enteredBillNo;
       final supplier = _supplierController.text.trim().isEmpty
           ? 'Supplier Purchase'
           : _supplierController.text.trim();
@@ -808,8 +825,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       }
       _lines.clear();
       _editingBill = null;
-      _billNoController.text =
-          'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+      _billNoController.clear();
       _supplierController.clear();
       _gstinController.clear();
       _notesController.clear();
@@ -822,7 +838,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           if (printAfterSave) {
             await SalesInvoicePdfService.printPurchaseVoucher(context, saved);
           }
-          if (mounted) _focusAndSelect(_dateFocus, _dateController);
+          if (mounted) _focusAndSelect(_billNoFocus, _billNoController);
         }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -839,7 +855,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             if (wasEditing) _mode = _PurchaseMode.register;
           });
           if (!wasEditing) {
-            _focusAndSelect(_supplierFocus);
+            _focusAndSelect(_billNoFocus, _billNoController);
           }
         }
       }
@@ -1085,6 +1101,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       _importFirm = firm;
                       if (billNumber.isNotEmpty) {
                         _billNoController.text = billNumber;
+                      } else {
+                        _billNoController.clear();
                       }
                       _purchaseDate = invoiceDate;
                       _dateController.text = invoiceDate != null
@@ -1423,14 +1441,18 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       ),
                     );
                     final billNoField = SizedBox(
-                      width: 106,
+                      width: 112,
                       child: TallyHeaderTextField(
+                        fieldKey: const ValueKey('purchase_invoice_no_field'),
                         controller: _billNoController,
                         focusNode: _billNoFocus,
                         sharpAccountingStyle: true,
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                         onFocusGained: () => _setSideContext('items'),
-                        decoration: _fieldDecoration('Purchase Inv No'),
+                        decoration: _fieldDecoration(
+                          'Purchase Inv No *',
+                          hintText: 'Enter Inv No',
+                        ),
                         onAdvanceFocus: () =>
                             _focusAndSelect(_dateFocus, _dateController),
                         onPreviousFocus: () => _focusAndSelect(_firmFocus),
@@ -2984,8 +3006,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
-  InputDecoration _fieldDecoration(String label) => InputDecoration(
+  InputDecoration _fieldDecoration(String label, {String? hintText}) =>
+      InputDecoration(
         labelText: label,
+        hintText: hintText,
+        hintStyle: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
         labelStyle: const TextStyle(fontSize: 10.5),
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
