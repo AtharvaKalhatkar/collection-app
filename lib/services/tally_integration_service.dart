@@ -15,6 +15,7 @@ import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
 import '../models/route_model.dart';
 import 'order_catalog_service.dart';
+import 'purchase_item_mapping_store.dart';
 import 'receipt_accounting_service.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/marathi_search_helper.dart';
@@ -3306,9 +3307,19 @@ class TallyIntegrationService {
         );
         final rowTotalAmt = totalCell > 0 ? totalCell : (taxable + rowGstRs);
 
-        // Resolve or create SKU
+        // Resolve or create SKU (checking exact catalog slug, then saved AI bill choices)
         final itemSlug = _slugifySku(itemName);
-        final existing = catalogLookup[itemSlug];
+        final savedMapping = PurchaseItemMappingStore.lookup(
+          rawName: itemName,
+          firm: defaultFirm,
+        );
+        final existing = catalogLookup[itemSlug] ??
+            (savedMapping != null
+                ? (
+                    product: savedMapping.product,
+                    variantLabel: savedMapping.variant?.label,
+                  )
+                : null);
         String productId;
         String? variantLabel;
         String company;

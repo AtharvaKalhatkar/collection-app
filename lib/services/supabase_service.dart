@@ -2781,6 +2781,40 @@ using (bucket_id = 'product-images');
     [jsonEncode(details)],
   );
 
+  Future<CloudFetchResult<Map<String, dynamic>>>
+  fetchPurchaseAiItemMappingsWithStatus() async {
+    final res = await fetchStringListConfigWithStatus(
+      'cfg_purchase_ai_item_mappings',
+    );
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final map = <String, dynamic>{};
+    if (res.items.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(res.items.first);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            if (entry.key is String && entry.value is Map) {
+              map[entry.key as String] = Map<String, dynamic>.from(
+                entry.value as Map,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: [map]);
+  }
+
+  Future<bool> savePurchaseAiItemMappings(
+    Map<String, dynamic> mappings,
+  ) => saveStringListConfig(
+    'cfg_purchase_ai_item_mappings',
+    'Purchase Bill AI Item Choices',
+    [jsonEncode(mappings)],
+  );
+
   // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
   Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({
     required String prefix,

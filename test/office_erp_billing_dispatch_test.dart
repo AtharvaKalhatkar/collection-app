@@ -4881,6 +4881,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -5014,6 +5015,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -5132,6 +5134,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         // Seed 1 Sales Bill + 1 F6 Receipt collection
         await provider.createSalesBill(
@@ -5316,6 +5319,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         OrderCatalogService.setCustomProducts([
           const CatalogProduct(
@@ -5538,6 +5542,262 @@ void main() {
     );
 
     testWidgets(
+      'AI Purchase Bill Scan saves selected suggestion choices and auto-applies them on future bills across restarts',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+        await PurchaseBillAiService.clearSavedItemChoicesForTest();
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        OrderCatalogService.setCustomProducts([
+          const CatalogProduct(
+            id: 'ai_save_classic',
+            name: 'Santoor Soap Classic',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 32.0,
+            purchaseRate: 28.0,
+            mrp: 36.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+          const CatalogProduct(
+            id: 'ai_save_sandal',
+            name: 'Santoor Soap Sandal',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 34.0,
+            purchaseRate: 30.0,
+            mrp: 38.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+        ]);
+
+        // Initially confusing without a saved choice
+        final beforeSave = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'Santoor Soap Special Offer',
+          brandHint: 'Wipro',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(beforeSave.status, AiPurchaseMatchStatus.confusing);
+
+        ErpPurchaseAiScanPanel.testFilePickerOverride = () async => (
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'wipro_bill_1.jpg',
+          mimeType: 'image/jpeg',
+        );
+        PurchaseBillAiService.testExtractor = ({
+          required Uint8List bytes,
+          required String fileName,
+          required String mimeType,
+          String? preferredFirm,
+        }) async {
+          return PurchaseBillAiService.parseAndMatchStructuredJson(
+            preferredFirm: preferredFirm,
+            rawJsonText: jsonEncode({
+              'bill_number': 'SUP-REM-101',
+              'bill_date': '2026-12-30',
+              'supplier_name': 'Wipro Consumer Care',
+              'firm_hint': OrderCatalogService.purva,
+              'grand_total': 672.0,
+              'items': [
+                {
+                  'raw_name': 'Santoor Soap Special Offer',
+                  'brand_hint': 'Wipro',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 24,
+                  'purchase_rate': 28.0,
+                  'gst_percent': 18.0,
+                  'mrp': 36.0,
+                  'line_total': 672.0,
+                },
+              ],
+            }),
+          );
+        };
+        addTearDown(() {
+          ErpPurchaseAiScanPanel.testFilePickerOverride = null;
+          PurchaseBillAiService.testExtractor = null;
+        });
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AI Bill Scan'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Action Needed (1)'), findsOneWidget);
+        final candChip = find.textContaining(
+          'Use: SANTOOR SOAP CLASSIC Rs.36 CL24',
+        );
+        await tester.ensureVisible(candChip);
+        await tester.pumpAndSettle();
+        await tester.tap(candChip);
+        await tester.pumpAndSettle();
+
+        expect(find.text('All Items Verified'), findsOneWidget);
+        // Verify SharedPreferences stored the selected mapping
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getString('app_purchase_ai_item_mappings_v1'),
+          contains('ai_save_classic'),
+        );
+
+        // Scan a second bill with the same raw name -> auto-matched immediately via saved choice!
+        await tester.tap(find.text('Scan Another Bill'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('All Items Verified'), findsOneWidget);
+        expect(find.text('Action Needed (0)'), findsOneWidget);
+        expect(
+          find.textContaining('Santoor Soap Special Offer • Saved'),
+          findsOneWidget,
+        );
+
+        final afterSave = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'Santoor Soap Special Offer',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(afterSave.status, AiPurchaseMatchStatus.matched);
+        expect(afterSave.bestMatch?.product.id, 'ai_save_classic');
+        expect(afterSave.bestMatch?.reason, 'Saved choice');
+
+        // Overwrite with Santoor Soap Sandal -> subsequent match resolves to the new choice!
+        await PurchaseBillAiService.saveItemChoice(
+          rawName: 'Santoor Soap Special Offer',
+          firm: OrderCatalogService.purva,
+          product: OrderCatalogService.allProducts.firstWhere(
+            (p) => p.id == 'ai_save_sandal',
+          ),
+        );
+        final updatedMatch = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'Santoor Soap Special Offer',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(updatedMatch.status, AiPurchaseMatchStatus.matched);
+        expect(updatedMatch.bestMatch?.product.id, 'ai_save_sandal');
+
+        // Verify Manual Purchase Map & Save Bill Name works for completely different names across Manual, Excel, and AI!
+        await tester.tap(find.text('Manual Entry'));
+        await tester.pumpAndSettle();
+        final purSearchBar = find.byKey(
+          const ValueKey('tally_purchase_item_search'),
+        );
+        await tester.ensureVisible(purSearchBar);
+        await tester.pumpAndSettle();
+        await tester.enterText(purSearchBar, 'WPR X9 PROMO BUNDLE 24');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('tally_map_bill_name_btn')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('tally_map_bill_name_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('map_bill_sku_search_field')),
+          'Santoor Soap Classic',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('SANTOOR SOAP CLASSIC').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
+
+        // 1) Autocomplete search now finds Santoor Soap Classic when searching the unrelated bill alias
+        final manualAliasHits = TallyStockItemOption.filterAndSort(
+          options: TallyStockItemOption.buildOptions(
+            preferredFirm: OrderCatalogService.purva,
+          ),
+          rawQuery: 'WPR X9 PROMO',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(manualAliasHits, isNotEmpty);
+        expect(manualAliasHits.first.product.id, 'ai_save_classic');
+
+        // 2) AI Bill Scan matches 'WPR X9 PROMO BUNDLE 24' to ai_save_classic
+        final aiAliasHit = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'WPR X9 PROMO BUNDLE 24',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(aiAliasHit.status, AiPurchaseMatchStatus.matched);
+        expect(aiAliasHit.bestMatch?.product.id, 'ai_save_classic');
+
+        // 3) Purchase Excel Import reuses the saved alias without creating a duplicate new SKU
+        final wb = xl.Excel.createExcel();
+        final sheet = wb['Purchase'];
+        sheet.appendRow([
+          xl.TextCellValue('INVOICE DATE'),
+          xl.TextCellValue('Voucher No'),
+          xl.TextCellValue('PARTY A/C NAME'),
+          xl.TextCellValue('NAME OF ITEM'),
+          xl.TextCellValue('QUANTITY'),
+          xl.TextCellValue('RATE'),
+        ]);
+        sheet.appendRow([
+          xl.TextCellValue('30-12-2026'),
+          xl.TextCellValue('EXCEL-ALIAS-1'),
+          xl.TextCellValue('Wipro Care'),
+          xl.TextCellValue('WPR X9 PROMO BUNDLE 24'),
+          xl.IntCellValue(24),
+          xl.DoubleCellValue(28.0),
+        ]);
+        final excelBytes = Uint8List.fromList(wb.encode()!);
+        final excelRes = TallyIntegrationService.parsePurchaseBillsFromExcel(
+          bytes: excelBytes,
+          defaultFirm: OrderCatalogService.purva,
+          createdBy: 'Office Staff',
+        );
+        expect(excelRes.success, isTrue);
+        expect(excelRes.newCreatedSkus, 0);
+        expect(excelRes.matchedExistingSkus, 1);
+        expect(excelRes.bills.first.items.first.productId, 'ai_save_classic');
+      },
+    );
+
+    testWidgets(
       'Tally Ledger Creation (AddPartyDialog): Enter and ArrowUp/ArrowDown navigate every field, cycle right selection panel, and save on Accept',
       (tester) async {
         SharedPreferences.setMockInitialValues({
@@ -5550,6 +5810,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -5708,6 +5969,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -5872,6 +6134,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -6124,6 +6387,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -6275,6 +6539,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         OrderCatalogService.setCustomProducts(const [
           CatalogProduct(
@@ -6660,6 +6925,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         final route = await provider.addRoute(name: 'Sync Market');
         final shop = await provider.addShop(
@@ -6878,6 +7144,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         await provider.addCustomProduct(
           const CatalogProduct(
@@ -7107,6 +7374,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
         await provider.saveEnglishNameOverride(
           sourceName: route.name,
@@ -7470,6 +7738,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         tester.view.physicalSize = const Size(1280, 800);
@@ -7615,6 +7884,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         tester.view.physicalSize = const Size(1280, 800);
@@ -8136,6 +8406,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
         await provider.addCustomProduct(
           const CatalogProduct(
@@ -8285,6 +8556,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         await provider.addCustomProduct(
@@ -8577,6 +8849,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         tester.view.physicalSize = const Size(1280, 800);
@@ -8708,6 +8981,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         await provider.addCustomProduct(
@@ -9075,6 +9349,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         tester.view.physicalSize = const Size(1280, 820);
@@ -9551,6 +9826,7 @@ Grand Total: 3613.63
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
 
         OrderCatalogService.setCustomProducts([
           const CatalogProduct(
@@ -10494,6 +10770,7 @@ Grand Total: 3613.63
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         const delProd = CatalogProduct(
@@ -10779,6 +11056,7 @@ Grand Total: 3613.63
         await provider.initialize();
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
+        addTearDown(() => PurchaseBillAiService.clearSavedItemChoicesForTest());
         provider.setCurrentUser(office);
 
         await tester.pumpWidget(

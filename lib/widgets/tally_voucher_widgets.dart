@@ -5,6 +5,7 @@ import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/purchase_item_mapping_store.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/rate_precision.dart';
@@ -146,9 +147,22 @@ class TallyStockItemOption {
     final q = rawQuery.trim().toLowerCase();
     if (q.isEmpty) return List<TallyStockItemOption>.from(scopedOptions);
 
+    final exactSavedChoice = PurchaseItemMappingStore.lookup(
+      rawName: rawQuery,
+      firm: preferredFirm,
+    );
+    final savedHitKey = exactSavedChoice != null
+        ? OrderItem.cartKeyFor(
+            exactSavedChoice.product.id,
+            exactSavedChoice.variant?.label,
+          )
+        : null;
+
     final tokens = OrderCatalogService.tokenizeProductQuery(rawQuery);
     if (tokens.isEmpty) {
-      return scopedOptions.where((o) => MarathiSearchHelper.matches(o.displayName, rawQuery)).toList();
+      return scopedOptions
+          .where((o) => MarathiSearchHelper.matches(o.displayName, rawQuery))
+          .toList();
     }
 
     final customIds = OrderCatalogService.customProducts
@@ -174,6 +188,11 @@ class TallyStockItemOption {
       bool usedMarathiFallback,
     ) {
       var score = searchRelevanceScore(opt, q, customIds: customIds) * 100;
+      if (savedHitKey != null &&
+          OrderItem.cartKeyFor(opt.product.id, opt.variant?.label) ==
+              savedHitKey) {
+        score -= 800;
+      }
 
       if (queryNumbers.isNotEmpty) {
         final optMrp = opt.mrp;
@@ -245,6 +264,23 @@ class TallyStockItemOption {
         opt.product,
         variant: opt.variant,
       );
+      final savedAliases = PurchaseItemMappingStore.aliasesForProduct(
+        opt.product.id,
+        variantLabel: opt.variant?.label,
+        firm: preferredFirm,
+      );
+      if (savedAliases.isNotEmpty) {
+        final joinedAliases = savedAliases.join(' ').toLowerCase();
+        final compactAliases = joinedAliases.replaceAll(
+          RegExp(r'[^a-z0-9]'),
+          '',
+        );
+        corpus = (
+          spaced: '${corpus.spaced} $joinedAliases',
+          compact: '${corpus.compact}$compactAliases',
+          coreText: '${corpus.coreText} $joinedAliases',
+        );
+      }
       if (includeStockStatusTags) {
         final stk = opt.liveStock;
         final stkTag = stk <= 0.0001 ? 'out of stock zero 0' : 'in stock';
@@ -447,6 +483,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
   final VoidCallback? onFocusGained;
   final VoidCallback? onPreviousFocus;
   final VoidCallback? onOpenStockList;
+  final void Function(String rawQuery)? onMapBillName;
   final String accentLabel;
 
   const TallyStockItemAutocompleteBar({
@@ -465,6 +502,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     this.onFocusGained,
     this.onPreviousFocus,
     this.onOpenStockList,
+    this.onMapBillName,
     this.accentLabel = 'Name of Item (Type & Enter)',
   });
 
@@ -735,11 +773,16 @@ class _TallyStockItemAutocompleteBarState
                       controller: _overlayCtrl,
                       overlayChildBuilder: (overlayCtx) {
                         final list = _matchingOptions(_controller.text);
-                        if (list.isEmpty) return const SizedBox.shrink();
-                        final safeIdx = _highlightedIndex.clamp(
-                          0,
-                          list.length - 1,
-                        );
+                        final rawTrimmed = _controller.text.trim();
+                        final canMapAlias =
+                            widget.onMapBillName != null &&
+                            rawTrimmed.length >= 2;
+                        if (list.isEmpty && !canMapAlias) {
+                          return const SizedBox.shrink();
+                        }
+                        final safeIdx = list.isEmpty
+                            ? 0
+                            : _highlightedIndex.clamp(0, list.length - 1);
                         double shiftX = 0;
                         final targetBox =
                             context.findRenderObject() as RenderBox?;
@@ -848,56 +891,130 @@ class _TallyStockItemAutocompleteBarState
                                             ],
                                           ),
                                         ),
-                                        Flexible(
-                                          child: ListView.separated(
-                                            controller: _listScrollCtrl,
-                                            padding: EdgeInsets.zero,
-                                            shrinkWrap: true,
-                                            itemCount: list.length,
-                                            separatorBuilder: (_, _) =>
-                                                const Divider(
-                                                  height: 1,
-                                                  color: Color(0xFFE2E8F0),
-                                                ),
-                                            itemBuilder: (context, idx) {
-                                              final opt = list[idx];
-                                              final isHighlighted =
-                                                  safeIdx == idx;
-                                              final stk = opt.liveStock;
-                                              final rate = widget.isSales
-                                                  ? opt.saleRate
-                                                  : opt.purchaseRate;
-                                              return InkWell(
-                                                onTap: () =>
-                                                    _commitSelection(opt),
-                                                child: Container(
-                                                  color: isHighlighted
-                                                      ? const Color(0xFFF6CF7D)
-                                                      : Colors.white,
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 7,
-                                                      ),
-                                                  child: Row(
-                                                    children: [
-                                                      Expanded(
-                                                        flex: 4,
-                                                        child: Column(
-                                                          crossAxisAlignment:
-                                                              CrossAxisAlignment
-                                                                  .start,
-                                                          mainAxisSize:
-                                                              MainAxisSize.min,
-                                                          children: [
-                                                            Text(
-                                                              opt.displayName,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
+                                        if (list.isNotEmpty)
+                                          Flexible(
+                                            child: ListView.separated(
+                                              controller: _listScrollCtrl,
+                                              padding: EdgeInsets.zero,
+                                              shrinkWrap: true,
+                                              itemCount: list.length,
+                                              separatorBuilder: (_, _) =>
+                                                  const Divider(
+                                                    height: 1,
+                                                    color: Color(0xFFE2E8F0),
+                                                  ),
+                                              itemBuilder: (context, idx) {
+                                                final opt = list[idx];
+                                                final isHighlighted =
+                                                    safeIdx == idx;
+                                                final stk = opt.liveStock;
+                                                final rate = widget.isSales
+                                                    ? opt.saleRate
+                                                    : opt.purchaseRate;
+                                                final matchedAliases =
+                                                    PurchaseItemMappingStore
+                                                        .aliasesForProduct(
+                                                          opt.product.id,
+                                                          variantLabel:
+                                                              opt.variant?.label,
+                                                          firm: widget
+                                                              .preferredFirm,
+                                                        );
+                                                return InkWell(
+                                                  onTap: () =>
+                                                      _commitSelection(opt),
+                                                  child: Container(
+                                                    color: isHighlighted
+                                                        ? const Color(
+                                                            0xFFF6CF7D,
+                                                          )
+                                                        : Colors.white,
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 10,
+                                                          vertical: 7,
+                                                        ),
+                                                    child: Row(
+                                                      children: [
+                                                        Expanded(
+                                                          flex: 4,
+                                                          child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Text(
+                                                                opt.displayName,
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: const TextStyle(
+                                                                  fontSize: 12,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w700,
+                                                                  color: Color(
+                                                                    0xFF0F172A,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              Text(
+                                                                '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}${matchedAliases.isNotEmpty ? " • Bill: ${matchedAliases.first}" : ""}',
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: const TextStyle(
+                                                                  fontSize:
+                                                                      10.5,
+                                                                  color: Color(
+                                                                    0xFF64748B,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        if (boxWidth >= 260) ...[
+                                                          SizedBox(
+                                                            width: 78,
+                                                            child: Text(
+                                                              widget.isSales &&
+                                                                      stk <=
+                                                                          0.0001
+                                                                  ? 'OUT (0 ${opt.unit})'
+                                                                  : '${stk.toInt()} ${opt.unit}',
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .right,
+                                                              style: TextStyle(
+                                                                fontSize: 11.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: stk > 0
+                                                                    ? const Color(
+                                                                        0xFF15803D,
+                                                                      )
+                                                                    : const Color(
+                                                                        0xFFDC2626,
+                                                                      ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          SizedBox(
+                                                            width: 74,
+                                                            child: Text(
+                                                              '₹${rate.toStringAsFixed(2)}',
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .right,
                                                               style: const TextStyle(
-                                                                fontSize: 12,
+                                                                fontSize: 11.5,
                                                                 fontWeight:
                                                                     FontWeight
                                                                         .w700,
@@ -906,77 +1023,74 @@ class _TallyStockItemAutocompleteBarState
                                                                 ),
                                                               ),
                                                             ),
-                                                            Text(
-                                                              '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style:
-                                                                  const TextStyle(
-                                                                    fontSize:
-                                                                        10.5,
-                                                                    color: Color(
-                                                                      0xFF64748B,
-                                                                    ),
-                                                                  ),
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                      if (boxWidth >= 260) ...[
-                                                        SizedBox(
-                                                          width: 78,
-                                                          child: Text(
-                                                            widget.isSales &&
-                                                                    stk <=
-                                                                        0.0001
-                                                                ? 'OUT (0 ${opt.unit})'
-                                                                : '${stk.toInt()} ${opt.unit}',
-                                                            textAlign:
-                                                                TextAlign.right,
-                                                            style: TextStyle(
-                                                              fontSize: 11.5,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w700,
-                                                              color: stk > 0
-                                                                  ? const Color(
-                                                                      0xFF15803D,
-                                                                    )
-                                                                  : const Color(
-                                                                      0xFFDC2626,
-                                                                    ),
-                                                            ),
                                                           ),
-                                                        ),
-                                                        SizedBox(
-                                                          width: 74,
-                                                          child: Text(
-                                                            '₹${rate.toStringAsFixed(2)}',
-                                                            textAlign:
-                                                                TextAlign.right,
-                                                            style:
-                                                                const TextStyle(
-                                                                  fontSize:
-                                                                      11.5,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w700,
-                                                                  color: Color(
-                                                                    0xFF0F172A,
-                                                                  ),
-                                                                ),
-                                                          ),
-                                                        ),
+                                                        ],
                                                       ],
-                                                    ],
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        if (canMapAlias)
+                                          InkWell(
+                                            key: const ValueKey(
+                                              'tally_map_bill_name_btn',
+                                            ),
+                                            onTap: () {
+                                              final raw = rawTrimmed;
+                                              _closePopup(clearText: true);
+                                              widget.onMapBillName?.call(raw);
+                                            },
+                                            child: Container(
+                                              width: double.infinity,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 8,
+                                                  ),
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFFF0FDFA),
+                                                border: Border(
+                                                  top: BorderSide(
+                                                    color: Color(0xFF99F6E4),
                                                   ),
                                                 ),
-                                              );
-                                            },
+                                                borderRadius:
+                                                    BorderRadius.vertical(
+                                                      bottom: Radius.circular(
+                                                        7,
+                                                      ),
+                                                    ),
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.link_rounded,
+                                                    size: 15,
+                                                    color: Color(0xFF0F766E),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'Map & Save Bill Name "$rawTrimmed" -> System SKU',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: Color(
+                                                          0xFF0F766E,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
                                           ),
-                                        ),
                                       ],
                                     ),
                                   ),

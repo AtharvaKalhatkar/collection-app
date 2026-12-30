@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +37,7 @@ class _AiReviewRow {
   final AiPurchaseMatchStatus originalStatus;
   bool included;
   bool userConfirmed;
+  bool resolvedFromSavedChoice;
   CatalogProduct? resolvedProduct;
   ProductPackVariant? resolvedVariant;
 
@@ -53,6 +55,7 @@ class _AiReviewRow {
     required this.originalStatus,
     this.included = true,
     required this.userConfirmed,
+    this.resolvedFromSavedChoice = false,
     this.resolvedProduct,
     this.resolvedVariant,
     required int cases,
@@ -252,6 +255,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     super.initState();
     _firm = widget.firmNotifier?.value ?? widget.defaultFirm;
     widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    unawaited(PurchaseBillAiService.loadSavedItemChoices());
   }
 
   @override
@@ -388,6 +392,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     });
 
     try {
+      await PurchaseBillAiService.loadSavedItemChoices();
       final aiResult =
           await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
         files: List<AiBillInputFile>.from(_selectedFiles),
@@ -443,10 +448,23 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
 
       _reviewFilterIndex = 0;
       for (final item in aiResult.items) {
-        final isClear = item.status == AiPurchaseMatchStatus.matched &&
-            item.bestMatch != null;
-        final matchedProd = isClear ? item.bestMatch!.product : null;
-        final matchedVar = isClear ? item.bestMatch!.variant : null;
+        final savedPick = PurchaseBillAiService.lookupSavedItemChoice(
+          rawName: item.rawName,
+          firm: _firm,
+        );
+        final bool isSavedMatch = savedPick != null;
+        final isClear =
+            isSavedMatch ||
+            (item.status == AiPurchaseMatchStatus.matched &&
+                item.bestMatch != null);
+        final matchedProd = savedPick?.product ??
+            (item.status == AiPurchaseMatchStatus.matched
+                ? item.bestMatch?.product
+                : null);
+        final matchedVar = savedPick?.variant ??
+            (item.status == AiPurchaseMatchStatus.matched
+                ? item.bestMatch?.variant
+                : null);
         final effective = matchedProd != null
             ? (matchedVar != null
                 ? matchedProd.resolveVariant(matchedVar)
@@ -472,9 +490,12 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         _rows.add(
           _AiReviewRow(
             source: item,
-            originalStatus: item.status,
+            originalStatus:
+                isSavedMatch ? AiPurchaseMatchStatus.matched : item.status,
             included: true,
             userConfirmed: isClear,
+            resolvedFromSavedChoice:
+                isSavedMatch || item.bestMatch?.reason == 'Saved choice',
             resolvedProduct: matchedProd,
             resolvedVariant: matchedVar,
             cases: initCs,
@@ -764,10 +785,26 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     );
     searchCtrl.dispose();
     if (picked != null && mounted) {
-      setState(() {
-        row.applyCatalogSelection(picked.product, picked.variant);
-      });
+      _selectCatalogForRow(row, picked.product, picked.variant);
     }
+  }
+
+  void _selectCatalogForRow(
+    _AiReviewRow row,
+    CatalogProduct product,
+    ProductPackVariant? variant,
+  ) {
+    setState(() {
+      row.applyCatalogSelection(product, variant);
+    });
+    unawaited(
+      PurchaseBillAiService.saveItemChoice(
+        rawName: row.source.rawName,
+        firm: _firm,
+        product: product,
+        variant: variant,
+      ),
+    );
   }
 
   Future<void> _createNewSkuForRow(_AiReviewRow row) async {
@@ -779,9 +816,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       ),
     );
     if (created != null && mounted) {
-      setState(() {
-        row.applyCatalogSelection(created, null);
-      });
+      _selectCatalogForRow(row, created, null);
     }
   }
 
@@ -1864,6 +1899,14 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 for (final r in quickResolvable) {
                   final top = r.source.candidates.first;
                   r.applyCatalogSelection(top.product, top.variant);
+                  unawaited(
+                    PurchaseBillAiService.saveItemChoice(
+                      rawName: r.source.rawName,
+                      firm: _firm,
+                      product: top.product,
+                      variant: top.variant,
+                    ),
+                  );
                 }
               });
             },
@@ -1984,12 +2027,19 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                                       ),
                                     ),
                                     Text(
-                                      'Bill: ${row.source.rawName}',
+                                      row.resolvedFromSavedChoice
+                                          ? 'Bill: ${row.source.rawName} • Saved'
+                                          : 'Bill: ${row.source.rawName}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 10,
-                                        color: AppTheme.textSecondary,
+                                        color: row.resolvedFromSavedChoice
+                                            ? const Color(0xFF0F766E)
+                                            : AppTheme.textSecondary,
+                                        fontWeight: row.resolvedFromSavedChoice
+                                            ? FontWeight.w700
+                                            : FontWeight.normal,
                                       ),
                                     ),
                                   ],
@@ -2257,22 +2307,20 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                                   color: Color(0xFF0F766E),
                                 ),
                               ),
-                              onPressed: () => setState(() {
-                                row.applyCatalogSelection(
-                                  cand.product,
-                                  cand.variant,
-                                );
-                              }),
+                              onPressed: () => _selectCatalogForRow(
+                                row,
+                                cand.product,
+                                cand.variant,
+                              ),
                             ),
                           if (extraCands.isNotEmpty)
                             PopupMenuButton<AiSkuMatchCandidate>(
                               tooltip: 'More catalog suggestions',
-                              onSelected: (cand) => setState(() {
-                                row.applyCatalogSelection(
-                                  cand.product,
-                                  cand.variant,
-                                );
-                              }),
+                              onSelected: (cand) => _selectCatalogForRow(
+                                row,
+                                cand.product,
+                                cand.variant,
+                              ),
                               itemBuilder: (_) => extraCands
                                   .map(
                                     (c) => PopupMenuItem<AiSkuMatchCandidate>(

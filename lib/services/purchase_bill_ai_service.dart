@@ -13,6 +13,7 @@ import '../widgets/tally_voucher_widgets.dart';
 import 'bill_ocr_service.dart';
 import 'order_catalog_service.dart';
 import 'purchase_bill_ocr_parser.dart';
+import 'purchase_item_mapping_store.dart';
 import 'ocr/ocr_stub_bridge.dart'
     if (dart.library.html) 'ocr/ocr_web_bridge.dart';
 
@@ -239,6 +240,33 @@ class PurchaseBillAiService {
     String? preferredFirm,
   })? testMultiExtractor;
 
+  static Future<void> loadSavedItemChoices({bool includeCloud = true}) =>
+      PurchaseItemMappingStore.load(includeCloud: includeCloud);
+
+  static Future<void> saveItemChoice({
+    required String rawName,
+    String? firm,
+    required CatalogProduct product,
+    ProductPackVariant? variant,
+  }) =>
+      PurchaseItemMappingStore.save(
+        rawName: rawName,
+        firm: firm,
+        product: product,
+        variant: variant,
+      );
+
+  static ({CatalogProduct product, ProductPackVariant? variant})?
+      lookupSavedItemChoice({
+    required String rawName,
+    String? firm,
+  }) =>
+          PurchaseItemMappingStore.lookup(rawName: rawName, firm: firm);
+
+  @visibleForTesting
+  static Future<void> clearSavedItemChoicesForTest() =>
+      PurchaseItemMappingStore.clearForTest();
+
   static String mimeTypeForExtension(String ext) {
     switch (ext.trim().toLowerCase()) {
       case 'pdf':
@@ -340,6 +368,7 @@ class PurchaseBillAiService {
         errorMessage: 'Select at least 1 bill photo or PDF.',
       );
     }
+    await loadSavedItemChoices();
     if (testMultiExtractor != null) {
       onProgress?.call(0.5, 'Scanning attached pages with AI...');
       final res = await testMultiExtractor!(
@@ -683,6 +712,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
         errorMessage: 'Select at least 1 bill photo or PDF.',
       );
     }
+    await loadSavedItemChoices();
     if (testMultiExtractor != null) {
       onProgress?.call(0.5, 'Scanning attached pages...');
       final res = await testMultiExtractor!(
@@ -1343,6 +1373,32 @@ Include every product line from the bill table (skip column headers, subtotals, 
         uniqueScored.add(cand);
       }
     }
+
+    final savedPick = lookupSavedItemChoice(
+      rawName: rawName,
+      firm: preferredFirm,
+    );
+    if (savedPick != null) {
+      final savedCand = AiSkuMatchCandidate(
+        product: savedPick.product,
+        variant: savedPick.variant,
+        score: 1.0,
+        reason: 'Saved choice',
+      );
+      final savedKey = savedCand.displayName.trim().toLowerCase();
+      final merged = <AiSkuMatchCandidate>[
+        savedCand,
+        ...uniqueScored.where(
+          (c) => c.displayName.trim().toLowerCase() != savedKey,
+        ),
+      ].take(5).toList();
+      return (
+        status: AiPurchaseMatchStatus.matched,
+        bestMatch: savedCand,
+        candidates: merged,
+      );
+    }
+
     final topCandidates = uniqueScored.take(5).toList();
     if (topCandidates.isEmpty) {
       return (
@@ -1443,6 +1499,12 @@ Include every product line from the bill table (skip column headers, subtotals, 
         );
       }
       if (lines.length >= 90) break;
+    }
+    final aliasHints = PurchaseItemMappingStore.promptAliasHints(firm: firm);
+    if (aliasHints.isNotEmpty) {
+      lines.add('');
+      lines.add('SAVED BILL-NAME ALIASES (Vendor Bill Name => System SKU):');
+      lines.addAll(aliasHints);
     }
     return lines.join('\n');
   }

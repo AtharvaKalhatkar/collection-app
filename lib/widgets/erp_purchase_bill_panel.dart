@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
@@ -12,6 +13,7 @@ import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/purchase_item_mapping_store.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
@@ -104,6 +106,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _importFirm = initialFirm;
     }
     // Leave Purchase Inv No blank by default so operator enters supplier's bill number.
+    unawaited(PurchaseItemMappingStore.load());
     widget.editBillNotifier?.addListener(_onExternalEditRequested);
     widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
     widget.modeTriggerNotifier?.addListener(_onExternalModeRequested);
@@ -884,6 +887,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         throw Exception('Uploaded Excel file appears empty.');
       }
 
+      await PurchaseItemMappingStore.load();
       final parsed = TallyIntegrationService.parsePurchaseBillsFromExcel(
         bytes: bytes,
         defaultFirm: _importFirm,
@@ -955,6 +959,127 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       }
     } finally {
       if (mounted) setState(() => _isPostingExcel = false);
+    }
+  }
+
+  Future<({CatalogProduct product, ProductPackVariant? variant})?>
+      _pickCatalogSkuDialog(String rawItemName, {String? preferredFirm}) {
+    return showDialog<({CatalogProduct product, ProductPackVariant? variant})>(
+      context: context,
+      builder: (_) => _CatalogSkuPickerDialog(
+        rawItemName: rawItemName,
+        preferredFirm: preferredFirm ?? _firm,
+      ),
+    );
+  }
+
+  Future<void> _mapManualBillNameToCatalog(String rawBillName) async {
+    final picked = await _pickCatalogSkuDialog(
+      rawBillName,
+      preferredFirm: _firm,
+    );
+    if (picked == null || !mounted) return;
+    await PurchaseItemMappingStore.save(
+      rawName: rawBillName,
+      firm: _firm,
+      product: picked.product,
+      variant: picked.variant,
+    );
+    _addCatalogItemToPurchase(picked.product, picked.variant);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.success,
+          content: Text(
+            'Saved: "$rawBillName" -> ${picked.product.tallyDisplayName(picked.variant)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _mapExcelItemToCatalog(String rawExcelName) async {
+    final result = _excelResult;
+    if (result == null) return;
+    final picked = await _pickCatalogSkuDialog(
+      rawExcelName,
+      preferredFirm: _importFirm,
+    );
+    if (picked == null || !mounted) return;
+    await PurchaseItemMappingStore.save(
+      rawName: rawExcelName,
+      firm: _importFirm,
+      product: picked.product,
+      variant: picked.variant,
+    );
+
+    final eff = picked.variant != null
+        ? picked.product.resolveVariant(picked.variant)
+        : picked.product;
+    final normTarget = PurchaseItemMappingStore.normalizeName(rawExcelName);
+    final updatedBills = <PurchaseBillModel>[];
+    final referencedCustomIds = <String>{};
+
+    for (final b in result.bills) {
+      final newItems = <ErpBillLineItem>[];
+      for (final it in b.items) {
+        if (PurchaseItemMappingStore.normalizeName(it.productName) ==
+            normTarget) {
+          newItems.add(
+            ErpBillLineItem(
+              productId: picked.product.id,
+              productName: picked.product.name,
+              variantLabel: picked.variant?.label,
+              company: picked.product.company,
+              category: picked.product.category,
+              subcategory: picked.product.subcategory,
+              packing: eff.packing,
+              unit: eff.defaultUnit,
+              unitsPerCase: eff.unitsPerCase,
+              cases: it.cases,
+              units: it.units,
+              mrp: it.mrp > 0 ? it.mrp : eff.mrp,
+              rate: it.rate,
+              discountPercent: it.discountPercent,
+              gstPercent: it.gstPercent,
+            ),
+          );
+        } else {
+          newItems.add(it);
+          if (it.productId.startsWith('custom_imp_')) {
+            referencedCustomIds.add(it.productId);
+          }
+        }
+      }
+      updatedBills.add(b.copyWith(items: newItems));
+    }
+
+    final remainingNewProducts = result.newProducts
+        .where((p) => referencedCustomIds.contains(p.id))
+        .toList();
+    setState(() {
+      _excelResult = PurchaseExcelImportResult(
+        bills: updatedBills,
+        newProducts: remainingNewProducts,
+        warnings: result.warnings,
+        success: result.success,
+        message: result.message,
+        totalRowsParsed: result.totalRowsParsed,
+        matchedExistingSkus: result.matchedExistingSkus + 1,
+        newCreatedSkus: remainingNewProducts.length,
+        totalUnits: result.totalUnits,
+        totalValue: result.totalValue,
+      );
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.success,
+          content: Text(
+            'Mapped "$rawExcelName" -> ${picked.product.tallyDisplayName(picked.variant)} (saved for future imports!)',
+          ),
+        ),
+      );
     }
   }
 
@@ -1675,6 +1800,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                   onItemSelected: _addCatalogItemToPurchase,
                   onEmptyEnter:
                       _lines.isEmpty ? null : _promptAcceptPurchaseVoucher,
+                  onMapBillName: _mapManualBillNameToCatalog,
                   addNewItemKey: const ValueKey('purchase_add_item_btn'),
                   onAddNewItem: _openCreateStockDialog,
                   onOpenStockList: _openAltSStockListDialog,
@@ -2434,44 +2560,140 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                       Padding(
                                         padding: const EdgeInsets.all(10),
                                         child: Column(
-                                          children: b.items
-                                              .take(15)
-                                              .map(
-                                                (it) => Padding(
-                                                  padding: const EdgeInsets.symmetric(vertical: 2),
-                                                  child: Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: Text(
-                                                          it.tallyBillDisplayName,
-                                                          style: const TextStyle(fontSize: 11.5),
+                                          children: [
+                                            for (
+                                              int itIdx = 0;
+                                              itIdx <
+                                                  math.min(b.items.length, 40);
+                                              itIdx++
+                                            )
+                                              Builder(
+                                                builder: (ctx) {
+                                                  final it = b.items[itIdx];
+                                                  final isCustom = it.productId
+                                                      .startsWith('custom_imp_');
+                                                  final isSavedAlias =
+                                                      !isCustom &&
+                                                      PurchaseItemMappingStore
+                                                          .aliasesForProduct(
+                                                            it.productId,
+                                                            variantLabel:
+                                                                it.variantLabel,
+                                                            firm: b.firm,
+                                                          )
+                                                          .isNotEmpty;
+                                                  return Padding(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          vertical: 3,
                                                         ),
-                                                      ),
-                                                      Text(
-                                                        '${it.totalUnits} UT × ₹${it.rate.toStringAsFixed(2)} (GST ${it.gstPercent.toInt()}%)',
-                                                        style: const TextStyle(
-                                                          fontSize: 11.5,
-                                                          fontWeight: FontWeight.w600,
+                                                    child: Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: Text(
+                                                            it.tallyBillDisplayName,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize:
+                                                                      11.5,
+                                                                ),
+                                                          ),
                                                         ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              )
-                                              .toList()
-                                            ..addAll([
-                                              if (b.items.length > 15)
-                                                Padding(
-                                                  padding: const EdgeInsets.only(top: 4),
-                                                  child: Text(
-                                                    '+ ${b.items.length - 15} more items in this voucher',
-                                                    style: const TextStyle(
-                                                      fontSize: 11,
-                                                      color: AppTheme.textSecondary,
+                                                        const SizedBox(width: 6),
+                                                        Text(
+                                                          '${it.totalUnits} UT × ₹${it.rate.toStringAsFixed(2)} (GST ${it.gstPercent.toInt()}%)',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 11.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                        ),
+                                                        const SizedBox(width: 6),
+                                                        OutlinedButton.icon(
+                                                          key: ValueKey(
+                                                            'excel_map_sku_${b.id}_$itIdx',
+                                                          ),
+                                                          style: OutlinedButton.styleFrom(
+                                                            visualDensity:
+                                                                VisualDensity
+                                                                    .compact,
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal: 8,
+                                                                  vertical: 2,
+                                                                ),
+                                                            side: BorderSide(
+                                                              color: isCustom
+                                                                  ? const Color(
+                                                                      0xFFD97706,
+                                                                    )
+                                                                  : const Color(
+                                                                      0xFF0F766E,
+                                                                    ),
+                                                            ),
+                                                          ),
+                                                          onPressed: () =>
+                                                              _mapExcelItemToCatalog(
+                                                                it.productName,
+                                                              ),
+                                                          icon: Icon(
+                                                            isCustom
+                                                                ? Icons
+                                                                    .link_rounded
+                                                                : Icons
+                                                                    .swap_horiz_rounded,
+                                                            size: 13,
+                                                            color: isCustom
+                                                                ? const Color(
+                                                                    0xFFD97706,
+                                                                  )
+                                                                : const Color(
+                                                                    0xFF0F766E,
+                                                                  ),
+                                                          ),
+                                                          label: Text(
+                                                            isCustom
+                                                                ? 'Map SKU'
+                                                                : (isSavedAlias
+                                                                    ? 'Saved'
+                                                                    : 'Change'),
+                                                            style: TextStyle(
+                                                              fontSize: 10.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                              color: isCustom
+                                                                  ? const Color(
+                                                                      0xFFB45309,
+                                                                    )
+                                                                  : const Color(
+                                                                      0xFF0F766E,
+                                                                    ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
                                                     ),
+                                                  );
+                                                },
+                                              ),
+                                            if (b.items.length > 40)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 4,
+                                                ),
+                                                child: Text(
+                                                  '+ ${b.items.length - 40} more items in this voucher',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color:
+                                                        AppTheme.textSecondary,
                                                   ),
                                                 ),
-                                            ]),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ],
@@ -3166,5 +3388,132 @@ class _PurchaseDraftRow {
     mrpFocus.dispose();
     saleRateFocus.dispose();
     gstFocus.dispose();
+  }
+}
+
+class _CatalogSkuPickerDialog extends StatefulWidget {
+  final String rawItemName;
+  final String preferredFirm;
+
+  const _CatalogSkuPickerDialog({
+    required this.rawItemName,
+    required this.preferredFirm,
+  });
+
+  @override
+  State<_CatalogSkuPickerDialog> createState() =>
+      _CatalogSkuPickerDialogState();
+}
+
+class _CatalogSkuPickerDialogState extends State<_CatalogSkuPickerDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  late final List<TallyStockItemOption> _allOpts;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _allOpts = TallyStockItemOption.buildOptions(
+      preferredFirm: widget.preferredFirm,
+      strictFirm: false,
+    );
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _query.trim().isEmpty
+        ? _allOpts.take(35).toList()
+        : TallyStockItemOption.filterAndSort(
+            options: _allOpts,
+            rawQuery: _query,
+            preferredFirm: widget.preferredFirm,
+            strictFirm: false,
+          ).take(35).toList();
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 460),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Map Bill Item "${widget.rawItemName}" to System SKU',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('map_bill_sku_search_field'),
+                autofocus: true,
+                controller: _searchCtrl,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Search our system SKU name...',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: filtered.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No matching system SKU found.',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, idx) {
+                          final opt = filtered[idx];
+                          return ListTile(
+                            dense: true,
+                            title: Text(
+                              opt.displayName,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${opt.product.company} • ${opt.product.firm} • MRP ₹${opt.mrp.toStringAsFixed(0)}',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onTap: () => Navigator.pop(
+                              context,
+                              (product: opt.product, variant: opt.variant),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +8,7 @@ import '../models/order_model.dart';
 import '../models/purchase_order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/purchase_item_mapping_store.dart';
 import '../services/purchase_order_pdf_service.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
@@ -100,6 +102,7 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
     }
     _dateCtrl.text = TallyDateParser.formatDisplay(_poDate);
     widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    unawaited(PurchaseItemMappingStore.load());
   }
 
   @override
