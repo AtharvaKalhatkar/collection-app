@@ -855,4 +855,87 @@ void main() {
       ]);
     },
   );
+
+  testWidgets(
+    'opening any other company automatically closes the previously open company',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(buildBookingApp());
+      await tester.pumpAndSettle();
+
+      final listScrollable = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+
+      final emamiGroups = OrderCatalogService.groupProductsForOrderBooking(
+        OrderCatalogService.getProducts(company: 'Emami'),
+      );
+      final cadburyGroups = OrderCatalogService.groupProductsForOrderBooking(
+        OrderCatalogService.getProducts(company: 'Cadbury'),
+      );
+      String csKeyFor(OrderProductGroup g) {
+        final sku = g.primarySku;
+        final v = sku.hasVariants
+            ? ProductPackVariant.sortMrpWise(sku.variants).first.label
+            : null;
+        return 'order_cs_input_${OrderItem.cartKeyFor(sku.id, v)}';
+      }
+
+      final emamiCard = find.byKey(ValueKey(csKeyFor(emamiGroups.first)));
+      final cadburyCard = find.byKey(ValueKey(csKeyFor(cadburyGroups.first)));
+
+      // 1. Open Emami -> Emami cards appear
+      final emamiHeader = find.byKey(
+        const ValueKey('order_company_header_Emami'),
+      );
+      await tester.tap(emamiHeader);
+      await tester.pumpAndSettle();
+      expect(emamiCard, findsOneWidget);
+      expect(cadburyCard, findsNothing);
+
+      // 2. Scroll to Cadbury below Emami and tap Cadbury -> Emami closes automatically!
+      final cadburyHeader = find.byKey(
+        const ValueKey('order_company_header_Cadbury'),
+      );
+      await tester.scrollUntilVisible(
+        cadburyHeader,
+        150,
+        scrollable: listScrollable.first,
+      );
+      await tester.tap(cadburyHeader);
+      await tester.pumpAndSettle();
+
+      expect(emamiCard, findsNothing);
+      expect(cadburyHeader, findsOneWidget);
+      expect(cadburyCard, findsOneWidget);
+
+      // 3. Open Fena (above Cadbury) -> Cadbury closes automatically!
+      final fenaHeader = find.byKey(
+        const ValueKey('order_company_header_Fena'),
+      );
+      await tester.scrollUntilVisible(
+        fenaHeader,
+        -150,
+        scrollable: listScrollable.first,
+      );
+      await tester.tap(fenaHeader);
+      await tester.pumpAndSettle();
+
+      final fenaGroups = OrderCatalogService.groupProductsForOrderBooking(
+        OrderCatalogService.getProducts(company: 'Fena'),
+      );
+      final fenaCard = find.byKey(ValueKey(csKeyFor(fenaGroups.first)));
+      expect(fenaCard, findsOneWidget);
+      expect(cadburyCard, findsNothing);
+
+      // 4. Tapping an already open company collapses it cleanly
+      await tester.tap(fenaHeader);
+      await tester.pumpAndSettle();
+      expect(fenaCard, findsNothing);
+    },
+  );
 }

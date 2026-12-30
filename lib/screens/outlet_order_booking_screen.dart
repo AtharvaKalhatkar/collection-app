@@ -112,6 +112,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   String _selectedCompany = 'All Companies';
   String _searchQuery = '';
   final Set<String> _expandedCompanies = {};
+  final ScrollController _catalogScrollController = ScrollController();
+  final Map<String, GlobalKey> _companyHeaderKeys = {};
+  List<String> _visibleCompanyOrder = const [];
 
   // CartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
@@ -300,7 +303,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         }
         final compKey = item.company.trim().toLowerCase();
         if (compKey.isNotEmpty) {
-          _expandedCompanies.add(compKey);
+          _expandedCompanies
+            ..clear()
+            ..add(compKey);
         }
       }
       if (widget.existingOrder!.notes != null) {
@@ -1366,6 +1371,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     _notesController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _catalogScrollController.dispose();
     for (final c in _csControllers.values) {
       c.dispose();
     }
@@ -1828,7 +1834,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         _selectedCompany = added.company;
         final compKey = added.company.trim().toLowerCase();
         if (compKey.isNotEmpty) {
-          _expandedCompanies.add(compKey);
+          _expandedCompanies
+            ..clear()
+            ..add(compKey);
         }
       });
     }
@@ -2166,6 +2174,56 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
+  void _toggleCompanyExpanded(String company) {
+    _searchFocusNode.unfocus();
+    final compKey = company.trim().toLowerCase();
+    final wasExpanded = _expandedCompanies.contains(compKey);
+    final prevExpandedKey = _expandedCompanies.isEmpty
+        ? null
+        : _expandedCompanies.first;
+    final prevIdx = prevExpandedKey == null
+        ? -1
+        : _visibleCompanyOrder.indexOf(prevExpandedKey);
+    final targetIdx = _visibleCompanyOrder.indexOf(compKey);
+
+    setState(() {
+      if (wasExpanded) {
+        _expandedCompanies.remove(compKey);
+      } else {
+        _expandedCompanies
+          ..clear()
+          ..add(compKey);
+      }
+    });
+
+    if (!wasExpanded &&
+        prevIdx != -1 &&
+        targetIdx != -1 &&
+        prevIdx < targetIdx &&
+        _catalogScrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_catalogScrollController.hasClients) return;
+        final pos = _catalogScrollController.position;
+        final estimatedOffset = (8.0 + targetIdx * 68.0 - 8.0)
+            .clamp(0.0, pos.maxScrollExtent)
+            .toDouble();
+        _catalogScrollController.jumpTo(estimatedOffset);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final ctx = _companyHeaderKeys[compKey]?.currentContext;
+          if (ctx != null) {
+            Scrollable.ensureVisible(
+              ctx,
+              alignment: 0.0,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+            );
+          }
+        });
+      });
+    }
+  }
+
   Widget _buildCompanyAccordionHeader(_CompanyHeaderRowEntry entry) {
     final isManas =
         entry.firm?.toLowerCase() == OrderCatalogService.manas.toLowerCase();
@@ -2197,17 +2255,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
-          _searchFocusNode.unfocus();
-          final compKey = entry.company.trim().toLowerCase();
-          setState(() {
-            if (_expandedCompanies.contains(compKey)) {
-              _expandedCompanies.remove(compKey);
-            } else {
-              _expandedCompanies.add(compKey);
-            }
-          });
-        },
+        onTap: () => _toggleCompanyExpanded(entry.company),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           child: Row(
@@ -4408,6 +4456,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
+    _visibleCompanyOrder = entries
+        .whereType<_CompanyHeaderRowEntry>()
+        .map((e) => e.company.trim().toLowerCase())
+        .toList(growable: false);
+
     final shopHistory = provider.getPreviousOrdersForShop(
       widget.shop.id,
       limit: 10,
@@ -4564,13 +4617,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   ),
                 )
               : ListView.builder(
+                  controller: _catalogScrollController,
                   padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
                   itemCount: entries.length,
                   itemBuilder: (ctx, index) {
                     final entry = entries[index];
                     switch (entry) {
                       case _CompanyHeaderRowEntry():
+                        final compKey = entry.company.trim().toLowerCase();
                         return Padding(
+                          key: _companyHeaderKeys.putIfAbsent(
+                            compKey,
+                            GlobalKey.new,
+                          ),
                           padding: EdgeInsets.only(
                             top: index > 0 ? 8 : 0,
                             bottom: 2,
@@ -4608,27 +4667,25 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         if (entry.rightIndex != null) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 8),
-                            child: IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                    child: _buildDesktopProductCard(
-                                      entry.companyGroups,
-                                      entry.leftIndex,
-                                      shopHistory,
-                                    ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: _buildDesktopProductCard(
+                                    entry.companyGroups,
+                                    entry.leftIndex,
+                                    shopHistory,
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _buildDesktopProductCard(
-                                      entry.companyGroups,
-                                      entry.rightIndex!,
-                                      shopHistory,
-                                    ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildDesktopProductCard(
+                                    entry.companyGroups,
+                                    entry.rightIndex!,
+                                    shopHistory,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           );
                         }
@@ -6278,7 +6335,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 for (final item in ord.items) {
                   final compKey = item.company.trim().toLowerCase();
                   if (compKey.isNotEmpty) {
-                    _expandedCompanies.add(compKey);
+                    _expandedCompanies
+                      ..clear()
+                      ..add(compKey);
                   }
                   _cart[item.cartKey] = item.copyWith();
                   if (item.schemePerCase > 0) {
