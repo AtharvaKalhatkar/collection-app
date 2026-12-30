@@ -156,3 +156,17 @@ Unknown settings, bill-wise accounts, altered references and missing customer
 bill references remain blocked. Verification does not change any Tally master.
 Conflicts now identify the differing ledger, amount, references or bank fields
 instead of only reporting that ERP and Tally differ.
+
+Tally may export an empty `BILLALLOCATIONS.LIST` row instead of omitting the
+collection. Semantic verification ignores only rows with an empty name, empty
+bill type and zero amount. Named, typed or nonzero allocations remain significant;
+customer invoice allocations must still match, and omitted inter-firm references
+still require the live ledger's bill-wise setting to be explicitly disabled.
+Raw saved fingerprints remain unchanged for edit/race checks.
+
+The receipt register now shows a destination firm's linked settlement with its
+own share and bill references, labelled with the receiving firm. These display
+views do not add to the destination's cash, online or cheque receipt totals.
+Selecting a linked row sends the original receipt to the Tally review dialog,
+which selects the destination journal. Opening or printing it uses the original
+receipt. Shared accounting statements and stored receipt records are unchanged.

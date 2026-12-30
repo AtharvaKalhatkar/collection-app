@@ -571,6 +571,27 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       previous['signature'] == signature(remote) ||
       previous['signature'] == signature(remote, includeChequeBank: false);
 
+  // Tally exports an empty collection row even when no bill allocation exists.
+  // Keep raw fingerprints for history/concurrent-edit checks, and remove only
+  // unnamed, untyped, zero placeholders from semantic comparisons.
+  static bool _emptyBillAllocation(XmlElement row) =>
+      _field(row, 'NAME').isEmpty &&
+      _field(row, 'BILLTYPE').isEmpty &&
+      _money(_field(row, 'AMOUNT')) == 0;
+
+  static XmlElement _withoutEmptyBillAllocations(XmlElement voucher) {
+    final result = voucher.copy();
+    for (final entry in _entries(result)) {
+      entry.children.removeWhere(
+        (e) =>
+            e is XmlElement &&
+            e.name.local == 'BILLALLOCATIONS.LIST' &&
+            _emptyBillAllocation(e),
+      );
+    }
+    return result;
+  }
+
   // Tally supplies display names for On Account allocations and can add bank
   // allocation defaults when an ERP clearing account is mapped to a bank.
   // Compare every bank detail we actually requested, without treating those
@@ -580,7 +601,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
         .where((e) => e.findElements('BANKALLOCATIONS.LIST').isNotEmpty)
         .map((e) => _field(e, 'LEDGERNAME'))
         .toSet();
-    final normalized = remote.copy();
+    final normalized = _withoutEmptyBillAllocations(remote);
     for (final entry in _entries(normalized)) {
       if (!requestedBanks.contains(_field(entry, 'LEDGERNAME'))) {
         entry.children.removeWhere(
@@ -589,7 +610,10 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       }
     }
     return signature(normalized, normalizeOnAccount: true) ==
-        signature(desired, normalizeOnAccount: true);
+        signature(
+          _withoutEmptyBillAllocations(desired),
+          normalizeOnAccount: true,
+        );
   }
 
   // Non-billwise inter-firm accounts retain the ledger posting but Tally can
@@ -624,7 +648,9 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
       if (name != null &&
           actual.length == 1 &&
           expected.length == 1 &&
-          actual.single.findElements('BILLALLOCATIONS.LIST').isEmpty) {
+          actual.single
+              .findElements('BILLALLOCATIONS.LIST')
+              .every(_emptyBillAllocation)) {
         candidates.add(name);
       }
     }
@@ -645,6 +671,8 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
   }
 
   static String _differenceDetail(XmlElement remote, XmlElement desired) {
+    remote = _withoutEmptyBillAllocations(remote);
+    desired = _withoutEmptyBillAllocations(desired);
     final differences = <String>[];
     for (final key in ['DATE', 'VOUCHERTYPENAME']) {
       if (_field(remote, key) != _field(desired, key)) {
@@ -1152,7 +1180,7 @@ ${filter == null ? '' : '<SYSTEM TYPE="Formulae" NAME="PurvaReceiptFilter">${_es
 
   static bool _sameAccounting(XmlElement a, XmlElement b) {
     XmlElement normalized(XmlElement v) {
-      final copy = v.copy();
+      final copy = _withoutEmptyBillAllocations(v);
       copy.getElement('DATE')?.innerText = '';
       copy.getElement('NARRATION')?.innerText = '';
       for (final entry in _entries(copy)) {

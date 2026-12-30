@@ -319,8 +319,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
     // Receipts for selected date / all dates (respecting firm + route filters)
     final shopRouteMap = {for (final s in provider.allShops) s.id: s.routeId};
+    final originals = {for (final r in provider.collections) r.id: r};
     final receipts =
-        provider.collections.forBusiness(activeFirm ?? _firmFilter).where((c) {
+        provider.collections
+            .map((r) => ErpReceiptRegister.viewForFirm(r, activeFirm ?? _firmFilter))
+            .whereType<CollectionModel>().where((c) {
           if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
             return false;
           }
@@ -353,17 +356,21 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
       0.0,
       (s, b) => s + b.balanceDue,
     );
-    final cashTotal = receipts
+    // Linked settlements belong in this register, not this firm's bank totals.
+    final receivedHere = receipts.where(
+      (r) => !ErpReceiptRegister.isLinkedView(r, originals[r.id]!),
+    );
+    final cashTotal = receivedHere
         .where((c) => c.paymentMode == PaymentMode.cash)
         .fold<double>(0.0, (s, c) => s + c.collectedAmount);
-    final onlineTotal = receipts
+    final onlineTotal = receivedHere
         .where(
           (c) =>
               c.paymentMode == PaymentMode.upi ||
               c.paymentMode == PaymentMode.netBanking,
         )
         .fold<double>(0.0, (s, c) => s + c.collectedAmount);
-    final chequeTotal = receipts
+    final chequeTotal = receivedHere
         .where((c) => c.paymentMode == PaymentMode.cheque)
         .fold<double>(0.0, (s, c) => s + c.collectedAmount);
 
@@ -720,7 +727,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                           provider,
                           auth,
                           selectedBill,
-                          receipts,
+                          receivedHere.toList(),
                         );
                         if (isWide) {
                           return Row(

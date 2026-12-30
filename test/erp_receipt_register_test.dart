@@ -18,7 +18,95 @@ CollectionModel receipt(String id) => CollectionModel(
   billDate: DateTime(2026, 12, 28),
 );
 
+CollectionModel combinedReceipt() => receipt('combined').copyWith(
+  isAccountingReceipt: true,
+  collectedAmount: 320,
+  billNumber: 'P-160, M-160',
+  billAllocations: [
+    for (final firm in ['Purva Enterprises', 'Manas Sales'])
+      BillPaymentAllocation(
+        pendingBillId: firm,
+        billNumber: firm == 'Manas Sales' ? 'M-160' : 'P-160',
+        businessName: firm,
+        billAmount: 160,
+        amount: 160,
+        balanceRemaining: 0,
+        billDate: DateTime(2026, 12, 29),
+        journalId: firm == 'Manas Sales' ? 'j' : null,
+      ),
+  ],
+  interFirmJournals: [
+    InterFirmJournal(
+      id: 'j',
+      number: 'AUTO-combined',
+      targetFirm: 'Manas Sales',
+      date: DateTime(2026, 12, 29),
+      amount: 160,
+      narration: 'Transfer',
+      createdBy: 'Admin',
+    ),
+  ],
+);
+
 void main() {
+  test(
+    'destination receipt view exposes only its share without changing accounting views',
+    () {
+      final original = combinedReceipt();
+      final view = ErpReceiptRegister.viewForFirm(original, 'Manas Sales')!;
+      expect(view.id, original.id);
+      expect(view.collectedAmount, 160);
+      expect(view.billNumber, 'M-160');
+      expect(view.billAllocations.single.businessName, 'Manas Sales');
+      expect(ErpReceiptRegister.isLinkedView(view, original), isTrue);
+      expect(original.forBusiness('Manas Sales'), isNull);
+      expect(
+        ErpReceiptRegister.viewForFirm(original, 'Purva Enterprises'),
+        same(original),
+      );
+      expect(ErpReceiptRegister.viewForFirm(original, 'ALL'), same(original));
+      expect(ErpReceiptRegister.viewForFirm(original, 'Other firm'), isNull);
+      expect(original.collectedAmount, 320);
+    },
+  );
+  testWidgets('linked view opens and prints the full original receipt', (
+    tester,
+  ) async {
+    final original = combinedReceipt();
+    CollectionModel? opened, printed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ErpReceiptRegister(
+            receipts: [
+              ErpReceiptRegister.viewForFirm(original, 'Manas Sales')!,
+            ],
+            receiptOriginals: {original.id: original},
+            selectedIds: const {},
+            canSelect: true,
+            busy: false,
+            displayName: (s) => s,
+            onSelectionChanged: (_) {},
+            onSend: () {},
+            onOpen: (r) => opened = r,
+            onPrint: (r) => printed = r,
+            onAllDates: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('receipt_register_row_combined')),
+    );
+    expect(opened, same(original));
+    await tester.tap(find.byTooltip('Print / share receipt'));
+    expect(printed, same(original));
+    expect(
+      find.text('Received by Purva Enterprises · linked settlement'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
   for (final width in [390.0, 1200.0]) {
     testWidgets('receipt selection and actions at width $width', (
       tester,

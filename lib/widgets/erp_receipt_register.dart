@@ -6,6 +6,42 @@ import 'tally_transfer_badge.dart';
 
 /// Selection is controlled by the parent so filters cannot send hidden receipts.
 class ErpReceiptRegister extends StatelessWidget {
+  /// UI-only view: a linked settlement is selectable in its destination firm,
+  /// but must never become another cash/bank receipt in accounting reports.
+  static CollectionModel? viewForFirm(CollectionModel receipt, String? firm) {
+    final actual = receipt.forBusiness(firm);
+    if (actual != null) return actual;
+    if (!receipt.isAccountingReceipt || firm == null) return null;
+    final journals = receipt.interFirmJournals
+        .where((j) => j.targetFirm == firm)
+        .toList();
+    if (journals.isEmpty) return null;
+    final ids = journals.map((j) => j.id).toSet();
+    final allocations = receipt.billAllocations
+        .where((a) => a.businessName == firm && ids.contains(a.journalId))
+        .toList();
+    return receipt.copyWith(
+      businessName: firm,
+      billNumber: allocations.isEmpty
+          ? journals.map((j) => j.number).join(', ')
+          : allocations.map((a) => a.billNumber).join(', '),
+      collectedAmount: journals.fold<double>(0, (sum, j) => sum + j.amount),
+      billAmount: allocations.fold<double>(0, (sum, a) => sum + a.billAmount),
+      discountAmount: allocations.fold<double>(
+        0,
+        (sum, a) => sum + a.discountAmount,
+      ),
+      advanceCredited: 0,
+      billAllocations: allocations,
+      clearCashDenominations: true,
+      clearCashReturnedDenominations: true,
+    );
+  }
+
+  static bool isLinkedView(CollectionModel view, CollectionModel original) =>
+      original.isAccountingReceipt &&
+      view.businessName != original.businessName;
+
   final List<CollectionModel> receipts;
   final Map<String, CollectionModel> receiptOriginals;
   final Set<String> selectedIds;
@@ -154,12 +190,7 @@ class ErpReceiptRegister extends StatelessWidget {
                                   _cell('Outlet / bill', 5, header: true),
                                   _cell('Payment', 2, header: true),
                                   _cell('Collected by', 2, header: true),
-                                  _cell(
-                                    'Received',
-                                    2,
-                                    header: true,
-                                    right: true,
-                                  ),
+                                  _cell('Amount', 2, header: true, right: true),
                                   const SizedBox(width: 84),
                                 ] else
                                   const Expanded(
@@ -179,6 +210,9 @@ class ErpReceiptRegister extends StatelessWidget {
                               itemCount: receipts.length,
                               itemBuilder: (context, index) {
                                 final r = receipts[index];
+                                final original = receiptOriginals[r.id] ?? r;
+                                final linked = isLinkedView(r, original);
+                                final details = linked ? original : r;
                                 final checked = selected.contains(r.id);
                                 return Material(
                                   color: checked
@@ -190,7 +224,7 @@ class ErpReceiptRegister extends StatelessWidget {
                                     key: ValueKey(
                                       'receipt_register_row_${r.id}',
                                     ),
-                                    onTap: () => onOpen(r),
+                                    onTap: () => onOpen(details),
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 8,
@@ -263,11 +297,18 @@ class ErpReceiptRegister extends StatelessWidget {
                                                       receiptOriginals[r.id] ??
                                                           r,
                                                     ),
+                                                    if (linked)
+                                                      _linkedLabel(original),
                                                   ],
                                                 ),
                                               ),
                                             ),
-                                            _cell(r.paymentMode.label, 2),
+                                            _cell(
+                                              linked
+                                                  ? 'Linked settlement'
+                                                  : r.paymentMode.label,
+                                              2,
+                                            ),
                                             _cell(
                                               r.salesmanName.isEmpty
                                                   ? '—'
@@ -311,13 +352,15 @@ class ErpReceiptRegister extends StatelessWidget {
                                                   TallyTransferBadge.receipt(
                                                     receiptOriginals[r.id] ?? r,
                                                   ),
+                                                  if (linked)
+                                                    _linkedLabel(original),
                                                 ],
                                               ),
                                             ),
                                           if (wide)
                                             IconButton(
                                               tooltip: 'View receipt',
-                                              onPressed: () => onOpen(r),
+                                              onPressed: () => onOpen(details),
                                               icon: const Icon(
                                                 Icons.open_in_new,
                                                 size: 17,
@@ -325,7 +368,7 @@ class ErpReceiptRegister extends StatelessWidget {
                                             ),
                                           IconButton(
                                             tooltip: 'Print / share receipt',
-                                            onPressed: () => onPrint(r),
+                                            onPressed: () => onPrint(details),
                                             icon: const Icon(
                                               Icons.print_outlined,
                                               size: 17,
@@ -348,6 +391,11 @@ class ErpReceiptRegister extends StatelessWidget {
       ),
     );
   }
+
+  Widget _linkedLabel(CollectionModel original) => Text(
+    'Received by ${displayName(original.businessName)} · linked settlement',
+    style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+  );
 
   Widget _cell(
     String text,

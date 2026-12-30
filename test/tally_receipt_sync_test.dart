@@ -88,6 +88,7 @@ class FakeReceiptTally {
   final writes = <String>[];
   final billwise = <String, Map<String, String>>{};
   bool omitInterfirmReferences = false;
+  bool emptyBillRows = false;
   final remote = <String, Map<String, XmlElement>>{};
   final opening = <String, Map<String, int>>{
     'V Mart TALLY': {
@@ -235,6 +236,15 @@ class FakeReceiptTally {
             (e) => e is XmlElement && e.name.local == 'BILLALLOCATIONS.LIST',
           );
         }
+      }
+    }
+    if (emptyBillRows) {
+      for (final entry in v.findElements('ALLLEDGERENTRIES.LIST')) {
+        entry.children.add(
+          XmlDocument.parse(
+            '<BILLALLOCATIONS.LIST><NAME></NAME><BILLTYPE></BILLTYPE><AMOUNT>0.00</AMOUNT></BILLALLOCATIONS.LIST>',
+          ).rootElement.copy(),
+        );
       }
     }
     remote.putIfAbsent(target, () => {})[id] = v;
@@ -421,11 +431,119 @@ void main() {
     },
   );
 
+  test(
+    '5354 empty zero allocation rows reconcile source and destination without duplicates',
+    () async {
+      final fake = FakeReceiptTally()
+        ..tallyIdentifiers = true
+        ..nextId = 2
+        ..omitInterfirmReferences = true
+        ..emptyBillRows = true
+        ..loseResponse = true;
+      fake.billwise[company] = {
+        ReceiptAccountingService.interFirmLedger(manas): 'No',
+      };
+      fake.billwise['Manas Books'] = {
+        ReceiptAccountingService.interFirmLedger(purva): 'No',
+      };
+      final all = crossDrafts();
+      final source = all.where((d) => d.voucher.firm == purva).toList();
+      final target = all.where((d) => d.voucher.firm == manas).toList();
+      expect((await send(fake, source)).single.status, 'sent');
+      fake.loseResponse = false;
+      final remote = fake.remote[company]!.values.single;
+      expect(field(remote, 'VOUCHERNUMBER'), '5354');
+      expect(remote.findAllElements('BILLALLOCATIONS.LIST').length, 4);
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'existing',
+      );
+      expect(fake.writes.length, 2);
+      // Deletion permits one recreation after live checks, never duplicate imports.
+      fake.remote['Manas Books']!.clear();
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'sent',
+      );
+      expect(
+        (await send(
+          fake,
+          target,
+          firm: manas,
+          target: 'Manas Books',
+        )).single.status,
+        'existing',
+      );
+      expect(fake.writes.length, 3);
+      fake.remote[company]!.clear();
+      expect((await send(fake, source)).single.status, 'sent');
+      expect((await send(fake, source)).single.status, 'existing');
+      expect(fake.writes.length, 4);
+      expect(fake.remote[company]!.length, 1);
+      expect(fake.remote['Manas Books']!.length, 1);
+    },
+  );
+
+  for (final change in [
+    'name',
+    'type',
+    'amount',
+    'customer missing',
+    'bank instrument',
+  ]) {
+    test('zero-placeholder handling still rejects changed $change', () async {
+      final fake = FakeReceiptTally()..emptyBillRows = true;
+      final ds = TallyReceiptSyncService.drafts(receipt('placeholder-$change'));
+      expect((await send(fake, ds)).single.status, 'sent');
+      final remote = fake.remote[company]!.values.single;
+      final entries = remote.findElements('ALLLEDGERENTRIES.LIST').toList();
+      final placeholder = entries.first
+          .findElements('BILLALLOCATIONS.LIST')
+          .single;
+      switch (change) {
+        case 'name':
+          placeholder.getElement('NAME')!.innerText = 'KEEP';
+        case 'type':
+          placeholder.getElement('BILLTYPE')!.innerText = 'On Account';
+        case 'amount':
+          placeholder.getElement('AMOUNT')!.innerText = '1.00';
+        case 'customer missing':
+          entries.last.findElements('BILLALLOCATIONS.LIST').first.remove();
+        case 'bank instrument':
+          remote.findAllElements('INSTRUMENTNUMBER').single.innerText = 'OTHER';
+      }
+      expect((await send(fake, ds)).single.status, 'review');
+      expect(fake.writes.length, 1);
+    });
+  }
+
   for (final setting in ['Yes', '', 'invalid']) {
     test(
       'missing interfirm reference stays blocked for billwise setting "$setting"',
       () async {
-        final fake = FakeReceiptTally()..omitInterfirmReferences = true;
+        final fake = FakeReceiptTally()
+          ..omitInterfirmReferences = true
+          ..emptyBillRows = true;
         fake.billwise[company] = {
           ReceiptAccountingService.interFirmLedger(manas): setting,
         };
@@ -452,7 +570,9 @@ void main() {
     test(
       'non-billwise interfirm exemption does not hide changed $change',
       () async {
-        final fake = FakeReceiptTally()..omitInterfirmReferences = true;
+        final fake = FakeReceiptTally()
+          ..omitInterfirmReferences = true
+          ..emptyBillRows = true;
         fake.billwise[company] = {
           ReceiptAccountingService.interFirmLedger(manas): 'No',
           'V Mart TALLY': 'No',

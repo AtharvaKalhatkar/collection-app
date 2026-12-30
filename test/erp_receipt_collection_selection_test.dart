@@ -73,62 +73,89 @@ void main() {
     SupabaseService.forceTestOffline = null;
   });
   for (final width in [390.0, 1400.0]) {
-    testWidgets(
-      'panel sends selected original cross-firm receipt only at $width',
-      (tester) async {
-        tester.view.physicalSize = Size(width, 950);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final firm = ValueNotifier('Manas Sales');
-        addTearDown(firm.dispose);
-        await tester.pumpWidget(
-          MultiProvider(
-            providers: [
-              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
-              ChangeNotifierProvider<AuthProvider>.value(value: auth),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              home: Scaffold(
-                body: ErpReceiptCollectionPanel(firmNotifier: firm),
+    for (final selectedFirm in ['Manas Sales', 'Purva Enterprises']) {
+      testWidgets(
+        'panel sends original cross-firm receipt from $selectedFirm at $width',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 950);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final firm = ValueNotifier(selectedFirm);
+          addTearDown(firm.dispose);
+          await tester.pumpWidget(
+            MultiProvider(
+              providers: [
+                ChangeNotifierProvider<CollectionProvider>.value(
+                  value: provider,
+                ),
+                ChangeNotifierProvider<AuthProvider>.value(value: auth),
+              ],
+              child: MaterialApp(
+                theme: AppTheme.lightTheme,
+                home: Scaffold(
+                  body: ErpReceiptCollectionPanel(firmNotifier: firm),
+                ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        if (width < 800) {
-          await tester.tap(find.byKey(const ValueKey('erp_receipt_filters')));
+          );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const ValueKey('erp_receipt_filters')));
+          if (width < 800) {
+            await tester.tap(find.byKey(const ValueKey('erp_receipt_filters')));
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            await tester.tap(find.byKey(const ValueKey('erp_receipt_filters')));
+            await tester.pumpAndSettle();
+          }
+          if (selectedFirm == 'Purva Enterprises') {
+            expect(
+              find.text('Received by Manas Sales · linked settlement'),
+              findsNWidgets(2),
+            );
+            final total = find
+                .ancestor(
+                  of: find.text('Online / UPI: '),
+                  matching: find.byType(Row),
+                )
+                .first;
+            expect(
+              find.descendant(of: total, matching: find.text('₹0')),
+              findsOneWidget,
+            );
+            expect(
+              provider.collections.every(
+                (r) => r.forBusiness('Purva Enterprises') == null,
+              ),
+              isTrue,
+            );
+          }
+          final button = find.byKey(const ValueKey('erp_send_receipts_tally'));
+          expect(tester.widget<FilledButton>(button).onPressed, isNull);
+          await tester.tap(
+            find.byKey(const ValueKey('receipt_register_select_receipt-1')),
+          );
+          await tester.pump();
+          await tester.tap(button);
+          await tester.pump();
+          final dialog = tester.widget<TallyReceiptSyncDialog>(
+            find.byType(TallyReceiptSyncDialog),
+          );
+          expect(dialog.receipts.map((r) => r.id), ['receipt-1']);
+          expect(dialog.initialSelectedReceiptIds, {'receipt-1'});
+          expect(dialog.initialFirm, selectedFirm);
+          // The bank receipt and linked journals must remain attached to the original.
+          expect(dialog.receipts.single.businessName, 'Manas Sales');
+          expect(dialog.receipts.single.interFirmJournals, isNotEmpty);
+          expect(
+            dialog.receipts.single,
+            same(provider.collections.firstWhere((r) => r.id == 'receipt-1')),
+          );
           await tester.pumpAndSettle();
-        }
-        final button = find.byKey(const ValueKey('erp_send_receipts_tally'));
-        expect(tester.widget<FilledButton>(button).onPressed, isNull);
-        await tester.tap(
-          find.byKey(const ValueKey('receipt_register_select_receipt-1')),
-        );
-        await tester.pump();
-        await tester.tap(button);
-        await tester.pump();
-        final dialog = tester.widget<TallyReceiptSyncDialog>(
-          find.byType(TallyReceiptSyncDialog),
-        );
-        expect(dialog.receipts.map((r) => r.id), ['receipt-1']);
-        expect(dialog.initialSelectedReceiptIds, {'receipt-1'});
-        // The bank receipt and linked journals must remain attached to the original.
-        expect(dialog.receipts.single.businessName, 'Manas Sales');
-        expect(dialog.receipts.single.interFirmJournals, isNotEmpty);
-        expect(
-          dialog.receipts.single,
-          same(provider.collections.firstWhere((r) => r.id == 'receipt-1')),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
   }
 }
