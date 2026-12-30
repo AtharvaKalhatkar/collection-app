@@ -3539,108 +3539,227 @@ class OrderCatalogService {
     return false;
   }
 
+  static int _reckittFamilyBucket(int rank) {
+    if (rank < 20) return 0; // Soaps: org -> cool -> skincare -> lem fresh
+    if (rank < 30) return 1; // Hand wash
+    if (rank < 40) return 2; // Antiseptic
+    if (rank < 50) return 3; // Kitchen cleaner
+    if (rank < 70) return 4; // Harpic groups
+    return 5; // Other Reckitt groups
+  }
+
   /// Catalog hot-selling & serial priority rank per company (lower = higher at top).
   /// Keeps all user-created catalog groups intact while promoting core hot sellers.
   static int _catalogHotGroupRank(OrderProductGroup group) {
     final first = group.primarySku;
     final comp = first.company.trim().toLowerCase();
     final keyText =
-        '${group.title} ${group.skus.map((s) => s.name).take(3).join(' ')}'
+        '${group.title} ${group.skus.map((s) => s.name).join(' ')}'
             .toLowerCase();
     final titleLower = group.title.trim().toLowerCase();
 
     if (comp == 'reckitt') {
-      if (titleLower == 'flushmatic' ||
-          keyText.contains('flushmatic') ||
-          keyText.contains('stfish')) {
-        return 170;
+      final isBodyWash =
+          titleLower == 'body wash' ||
+          titleLower.contains('bodywash') ||
+          titleLower.contains('body wash') ||
+          (keyText.contains('dettol bodywash') && !titleLower.contains('soap'));
+      final isHandwash =
+          !isBodyWash &&
+          (titleLower.contains('handwash') ||
+              titleLower.contains('hand wash') ||
+              titleLower.contains('foaming hw') ||
+              _hasTokenAny(keyText, [
+                'handwash',
+                'hand wash',
+                'lhw',
+                'hwash',
+                'foaming hw',
+                'dettol lsr',
+              ]));
+      final isSoapGroup =
+          !isBodyWash &&
+          !isHandwash &&
+          !titleLower.contains('mortein') &&
+          !keyText.contains('dettol disinfectant') &&
+          !keyText.contains('harpic') &&
+          !keyText.contains('hrp ') &&
+          !keyText.contains('lizol') &&
+          !keyText.contains('lysol') &&
+          !keyText.contains('lys ') &&
+          (titleLower.contains('soap') ||
+              keyText.contains('dettol soap') ||
+              _hasTokenAny(titleLower, [
+                'lem fresh',
+                'lime fresh',
+                'lemon fresh',
+              ]));
+
+      // 1. All Dettol Soaps at the top: Org -> Cool -> Skincare -> Lem Fresh -> other soaps
+      if (isSoapGroup) {
+        if (titleLower == 'org soap' ||
+            titleLower.contains('org') ||
+            keyText.contains('soap original')) {
+          return 10;
+        }
+        if (titleLower.contains('cool') || keyText.contains('soap cool')) {
+          return 12;
+        }
+        if (titleLower.contains('skin care') ||
+            titleLower.contains('skincare') ||
+            keyText.contains('skin care') ||
+            keyText.contains('skincare')) {
+          return 14;
+        }
+        if (_hasTokenAny(titleLower, [
+              'lem fresh',
+              'lime fresh',
+              'lemon fresh',
+              'lem',
+              'lime',
+              'lemon',
+            ]) ||
+            _hasTokenAny(keyText, [
+              'lem fresh',
+              'lime fresh',
+              'lemon fresh',
+              'deo fresh',
+              'soap lime',
+              'soap lemon',
+            ])) {
+          return 16;
+        }
+        return 18;
       }
-      if (titleLower == 'dettol other') return 150;
-      if (titleLower == 'dettol disinfectant liq' ||
-          keyText.contains('dettol disinfectant')) {
-        return 130;
+
+      // 2. Hand Wash (all groups right after soaps)
+      if (isHandwash) {
+        if (!titleLower.contains('foaming') &&
+            (titleLower.contains('original') ||
+                titleLower.contains('org') ||
+                keyText.contains('lhw org') ||
+                keyText.contains('orignal liquid handwash'))) {
+          return 20;
+        }
+        if (titleLower.contains('skincare') ||
+            titleLower.contains('skin care') ||
+            keyText.contains('skincare') ||
+            keyText.contains('skin care')) {
+          return 22;
+        }
+        if (titleLower.contains('sensitive') ||
+            keyText.contains('sensitive') ||
+            keyText.contains('sensetive') ||
+            keyText.contains('lhw sen')) {
+          return 24;
+        }
+        return 26;
       }
-      if (titleLower == 'disprin' || keyText.contains('disprin')) return 200;
-      if (titleLower.contains('airwick') ||
-          _hasTokenAny(keyText, ['airwick', 'awick', 'arw '])) {
-        return 180;
+
+      // 3. Antiseptic Liquid
+      if (titleLower == 'anti liquid' ||
+          titleLower.contains('antiseptic') ||
+          titleLower.contains('anti ceptic') ||
+          keyText.contains('dettol antiseptic')) {
+        return 30;
       }
-      if (titleLower == 'body wash' || keyText.contains('dettol bodywash')) {
-        return 160;
+
+      // 4. Kitchen Cleaner
+      if (titleLower.contains('kitchen') ||
+          keyText.contains('kitchen cleaner') ||
+          keyText.contains('dettol kitchen')) {
+        return 40;
       }
-      if (titleLower == 'org soap' ||
-          (keyText.contains('dettol soap') && keyText.contains('original'))) {
-        return 10;
-      }
-      if (titleLower.contains('cool/neem') ||
-          titleLower == 'skin care soap' ||
-          keyText.contains('dettol soap')) {
-        return 15;
-      }
+
+      // 5. Harpic groups
       if (titleLower == 'harpic org' ||
           (titleLower.contains('harpic') && titleLower.contains('org')) ||
           keyText.contains('pwr org') ||
           keyText.contains('pwr plus')) {
-        return 20;
+        return 50;
       }
-      if (keyText.contains('dettol handwash original') ||
-          (keyText.contains('dettol lhw') && keyText.contains('org'))) {
-        return 25;
+      if (titleLower == 'harpic lemon' || keyText.contains('pwr lemon')) {
+        return 52;
       }
-      if (titleLower == 'anti liquid' ||
-          keyText.contains('dettol antiseptic')) {
-        return 30;
+      if (titleLower == 'harpic jasmine' || keyText.contains('pwr jasmine')) {
+        return 54;
       }
-      if (keyText.contains('mortein') &&
-          _hasTokenAny(keyText, ['liquid', 'machine', 'smart', 'inst'])) {
-        return 40;
+      if (keyText.contains('pwr marine') ||
+          keyText.contains('organic fresh citrus')) {
+        return 56;
       }
-      if (titleLower.contains('lizol 500')) return 45;
-      if (keyText.contains('colin')) return 50;
+      if (titleLower.startsWith('red harpic') ||
+          keyText.contains('hrp bcl floral') ||
+          keyText.contains('hrp bcl lemon')) {
+        return 58;
+      }
+      if (titleLower == 'citrus/petal' || keyText.contains('hrp bcl ultra')) {
+        return 60;
+      }
+      if (titleLower == 'harpic white' ||
+          keyText.contains('arrow bleach white') ||
+          keyText.contains('ble reg white')) {
+        return 62;
+      }
+      if (titleLower == 'flushmatic' ||
+          keyText.contains('flushmatic') ||
+          keyText.contains('stfish')) {
+        return 64;
+      }
+      if (titleLower.contains('harpic') ||
+          keyText.contains('harpic') ||
+          keyText.contains('hrp ')) {
+        return 66;
+      }
+
+      // 6. All remaining Reckitt categories
+      if (titleLower.contains('lizol 500')) return 70;
       if (titleLower.startsWith('lizol') ||
           keyText.contains('lizol') ||
           keyText.contains('lysol') ||
           keyText.contains('lys ')) {
-        return 55;
+        return 72;
       }
-      if (keyText.contains('strepsils')) return 60;
-      if (keyText.contains('moov')) return 65;
+      if (keyText.contains('colin')) return 80;
+      if (keyText.contains('mortein') &&
+          _hasTokenAny(keyText, ['liquid', 'machine', 'smart', 'inst'])) {
+        return 85;
+      }
+      if (keyText.contains('mortein')) return 88;
+      if (keyText.contains('moov')) return 95;
+      if (keyText.contains('strepsils')) return 100;
       if (titleLower == 'cherry' ||
           keyText.contains('cherry') ||
           keyText.contains('brass')) {
-        return 70;
+        return 105;
       }
-      if (titleLower.startsWith('red harpic') ||
-          titleLower == 'citrus/petal' ||
-          keyText.contains('hrp bcl')) {
-        return 75;
+      if (keyText.contains('durex 3')) return 110;
+      if (keyText.contains('durex') || keyText.contains('kohinoor')) {
+        return 114;
       }
-      if (_hasTokenAny(keyText, [
-        'skincare handwash',
-        'sensitive handwash',
-        'foaming hw',
-      ])) {
-        return 80;
+      if (keyText.contains('veet')) return 120;
+      if (titleLower == 'dettol disinfectant liq' ||
+          keyText.contains('dettol disinfectant')) {
+        return 125;
       }
+      if (isBodyWash) return 130;
       if (titleLower == 'bandage' ||
           keyText.contains('plaster') ||
           keyText.contains('plstr')) {
-        return 85;
+        return 135;
       }
-      if (keyText.contains('mortein')) return 90;
-      if (titleLower.startsWith('harpic') ||
-          keyText.contains('harpic') ||
-          keyText.contains('hrp ')) {
-        return 95;
-      }
-      if (keyText.contains('vanish')) return 100;
-      if (keyText.contains('veet')) return 110;
-      if (keyText.contains('durex 3')) return 120;
-      if (keyText.contains('durex')) return 125;
+      if (keyText.contains('vanish')) return 140;
       if (keyText.contains('ring guard') || keyText.contains('itch guard')) {
-        return 140;
+        return 145;
       }
-      if (keyText.contains('dettol')) return 150;
+      if (titleLower == 'dettol other' || keyText.contains('dettol')) {
+        return 150;
+      }
+      if (titleLower.contains('airwick') ||
+          _hasTokenAny(keyText, ['airwick', 'awick', 'arw '])) {
+        return 160;
+      }
+      if (titleLower == 'disprin' || keyText.contains('disprin')) return 200;
       return 300;
     }
 
@@ -3951,6 +4070,16 @@ class OrderCatalogService {
     double groupStockSum(OrderProductGroup g) {
       var sum = 0.0;
       for (final s in g.skus) {
+        if (findProductById(s.id) == null) {
+          if (s.variants.isNotEmpty) {
+            for (final v in s.variants) {
+              sum += v.stock > 0 ? v.stock : 0.0;
+            }
+          } else {
+            sum += s.stock > 0 ? s.stock : 0.0;
+          }
+          continue;
+        }
         if (s.variants.isNotEmpty) {
           for (final v in s.variants) {
             sum += getLiveStock(s.id, variantLabel: v.label);
@@ -4007,14 +4136,23 @@ class OrderCatalogService {
 
       final aActive = ma.orders > 0 || ma.stock > 0.0001;
       final bActive = mb.orders > 0 || mb.stock > 0.0001;
-      if (aActive != bActive) return aActive ? -1 : 1;
+      final sameComp =
+          a.primarySku.company.trim().toLowerCase() ==
+          b.primarySku.company.trim().toLowerCase();
+      if (sameComp && a.primarySku.company.trim().toLowerCase() == 'reckitt') {
+        final bucketA = _reckittFamilyBucket(ma.catRank);
+        final bucketB = _reckittFamilyBucket(mb.catRank);
+        if (bucketA != bucketB) return bucketA.compareTo(bucketB);
+        if (bucketA >= 4 && aActive != bActive) return aActive ? -1 : 1;
+        if (ma.catRank != mb.catRank) return ma.catRank.compareTo(mb.catRank);
+        if (aActive != bActive) return aActive ? -1 : 1;
+      } else {
+        if (aActive != bActive) return aActive ? -1 : 1;
+      }
 
       if (ma.orders != mb.orders) return mb.orders.compareTo(ma.orders);
       if (ma.catRank != mb.catRank) return ma.catRank.compareTo(mb.catRank);
-      if (ma.orders == 0 &&
-          a.primarySku.company.trim().toLowerCase() ==
-              b.primarySku.company.trim().toLowerCase() &&
-          ma.catRank < 300) {
+      if (ma.orders == 0 && sameComp && ma.catRank < 300) {
         // Within the same catalog family tier (e.g. standalone SKUs of same brand), keep serial price/ml order
         final serialCmp = compareSerialProducts(a.primarySku, b.primarySku);
         if (serialCmp != 0) return serialCmp;

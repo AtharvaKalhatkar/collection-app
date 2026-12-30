@@ -783,4 +783,76 @@ void main() {
       expect(tester.getTopLeft(r10).dy, lessThan(tester.getTopLeft(r35).dy));
     },
   );
+
+  test(
+    'Reckitt groups keep exact hierarchy (Org -> Cool -> Skincare -> Lem Fresh soaps -> Hand Wash -> Antiseptic -> Kitchen Cleaner -> Harpic -> others) even with higher orders elsewhere',
+    () {
+      CatalogProduct item(String id, String name, String group, {double stock = 50}) =>
+          CatalogProduct(
+            id: id,
+            name: name,
+            category: 'Home & Hygiene',
+            company: 'Reckitt',
+            firm: OrderCatalogService.manas,
+            mrp: 100,
+            rate: 80,
+            stock: stock,
+            unitsPerCase: 24,
+            orderGroup: group,
+          );
+
+      final skus = [
+        item('durex_1', 'DUREX AIR CONDOM 3UNX27X6 Rs.99', 'DUREX 3PCS'),
+        item('body_1', 'DETTOL BODYWASH SKIN CARE 250ML Rs.129', 'BODY WASH'),
+        item(
+          'hrp_jas',
+          'HRP PWR JASMINE 1000ML FRAG Rs.249',
+          'HARPIC JASMINE',
+          stock: 0,
+        ),
+        item('hrp_red', 'HRP BCL FLORAL 500ML Rs.120', 'RED HARPIC FLORAL'),
+        item('hrp_org', 'HRP PWR ORG 500ML Rs.110', 'HARPIC ORG'),
+        item('kitchen', 'DETTOL KITCHEN LEMON GEL 500 ML RS.99', 'DETTOL OTHER'),
+        item('anti', 'DETTOL ANTISEPTIC LIQUID 250ML Rs.167', 'ANTI LIQUID'),
+        item('hw_foam', 'DETTOL IN FOAMING HWASH ORIGINAL 250ML RS.109', 'FOAMING HW ORG'),
+        item('hw_skin', 'DETTOL LHW SKINCARE 200ML RS.79', 'SKINCARE HANDWASH'),
+        item('hw_org', 'DETTOL LHW ORIGINAL 175ML Rs.50', 'DETTOL HANDWASH ORIGINAL'),
+        item('soap_lem', 'DETTOL SOAP LIME FRESH 100GX4 Rs.156', 'LEM FRESH'),
+        item('soap_skin', 'DETTOL SOAP SKIN CARE 100GM Rs.42', 'SKIN CARE SOAP'),
+        item('soap_cool', 'DETTOL SOAP COOL 100GM Rs.40', 'COOL/NEEM/LEM SOAP'),
+        item('soap_org', 'DETTOL SOAP ORIGINAL 100GM Rs.40', 'ORG SOAP'),
+      ];
+
+      // Even if DUREX or RED HARPIC had many prior orders, Reckitt's explicit
+      // category order stays intact without touching any group's membership.
+      final groups = OrderCatalogService.groupProductsForOrderBooking(
+        skus,
+        orderCountsByProductId: const {
+          'durex_1': 50,
+          'hrp_red': 25,
+          'kitchen': 12,
+          'anti': 8,
+          'hw_skin': 6,
+          'soap_org': 1,
+        },
+      );
+
+      expect(groups.map((g) => g.title).toList(), [
+        'ORG SOAP',
+        'COOL/NEEM/LEM SOAP',
+        'SKIN CARE SOAP',
+        'LEM FRESH',
+        'DETTOL HANDWASH ORIGINAL',
+        'SKINCARE HANDWASH',
+        'FOAMING HW ORG',
+        'ANTI LIQUID',
+        'DETTOL OTHER',
+        'HARPIC ORG',
+        'RED HARPIC FLORAL',
+        'HARPIC JASMINE',
+        'DUREX 3PCS',
+        'BODY WASH',
+      ]);
+    },
+  );
 }
