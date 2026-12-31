@@ -1,5 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../models/erp_billing_models.dart';
 import '../services/tally_integration_service.dart';
@@ -7,6 +9,7 @@ import '../services/tally_master_sync_service.dart';
 import '../services/order_catalog_service.dart';
 import 'tally_master_review_dialog.dart';
 import '../services/tally_ledger_mapping_service.dart';
+import '../services/tally_sales_sequence.dart';
 import '../utils/marathi_search_helper.dart';
 
 Future<TallyRemoteLedger?> showTallyLedgerPicker(
@@ -17,6 +20,134 @@ Future<TallyRemoteLedger?> showTallyLedgerPicker(
   context: context,
   builder: (_) => _TallyLedgerPicker(ledgers: ledgers, outlet: label),
 );
+
+Future<bool> showTallySalesForceConfirmation(
+  BuildContext context,
+  TallySalesForceSendWarning warning,
+) async {
+  var acknowledged = false;
+  return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Force send this bill?'),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      'Invoice: ${warning.bill.billNumber}\n'
+                      'Date: ${DateFormat('dd MMM yyyy').format(warning.bill.billDate)}\n'
+                      'Customer: ${warning.bill.shopName}\n'
+                      'Tally ledger: ${warning.ledger}\n'
+                      'Company: ${warning.company}\n'
+                      'Amount: ₹${warning.bill.grandTotal.toStringAsFixed(2)}',
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      warning.existingVoucherFound
+                          ? 'This bill is already in Tally.'
+                          : 'We could not find this bill in Tally now.',
+                    ),
+                    if (warning.previousResultUnknown)
+                      const Text('Tally did not confirm the earlier send.'),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'This sends a NEW copy of this bill. If it is already in Tally, '
+                      'it may be counted twice in sales, stock and the customer balance. '
+                      'It will not replace the old copy. We keep your ERP bill number. '
+                      'Tally can still refuse the entry; we will show its reply.',
+                    ),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      key: const ValueKey('acknowledge_force_tally_sale'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: acknowledged,
+                      onChanged: (value) =>
+                          setDialogState(() => acknowledged = value == true),
+                      title: const Text(
+                        'I checked this bill and want a new entry, even if a copy exists.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('confirm_force_tally_sale'),
+                onPressed: acknowledged ? () => Navigator.pop(ctx, true) : null,
+                child: const Text('Force send new entry'),
+              ),
+            ],
+          ),
+        ),
+      ) ??
+      false;
+}
+
+Future<bool> showTallySalesSequenceWarning(
+  BuildContext context,
+  TallySalesSequenceWarning warning, {
+  required String company,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Missing invoice numbers'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Before invoice ${warning.beforeInvoice} in $company:'),
+                const SizedBox(height: 12),
+                for (final gap in warning.gaps)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      gap.label,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                const Text(
+                  'These numbers are not in the selected bills and were not found '
+                  'in Tally for this series. They may be unselected or cancelled bills. '
+                  'OK continues with the next selected invoice, keeping its ERP number. '
+                  'No missing invoice will be created.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Stop batch'),
+          ),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('OK, continue'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 class TallyLedgerMatchDialog extends StatefulWidget {
   final List<SalesBillModel> bills;
@@ -100,6 +231,9 @@ class _MatchVoucherRef {
 class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   late final TallyLedgerMappingService _service;
   final _company = TextEditingController();
+  final _scroll = ScrollController();
+  final _dialogFocus = FocusNode(debugLabel: 'Tally send');
+  late final List<SalesBillModel> _orderedBills;
   final Map<String, List<_MatchVoucherRef>> _groups = {};
   Map<String, TallyLedgerMatch> _matches = {};
   List<TallyRemoteLedger> _ledgers = [];
@@ -108,6 +242,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   bool _busy = true;
   bool _sending = false;
   String? _message;
+  String? _progress;
   String? _error;
   String _source = '';
   String _matchFilter = 'all';
@@ -129,7 +264,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
             ),
         ]
       : [
-          for (final b in widget.bills)
+          for (final b in _orderedBills)
             _MatchVoucherRef(
               id: b.id,
               billNumber: b.billNumber,
@@ -150,6 +285,46 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _groups.isNotEmpty &&
       _missing == 0;
 
+  bool get _canSend =>
+      !_busy &&
+      !widget.exportOnly &&
+      _target.isNotEmpty &&
+      _allVouchers.isNotEmpty &&
+      TallyIntegrationService.canConnectToLocalTally;
+
+  KeyEventResult _navigationKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_busy ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed ||
+        HardwareKeyboard.instance.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final focused = FocusManager.instance.primaryFocus;
+    final editing =
+        focused?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (editing) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
+        event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+        FocusScope.of(context).nextFocus();
+      } else {
+        FocusScope.of(context).previousFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    if (focused == _dialogFocus &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      final first = _visibleGroups.firstOrNull;
+      if (_ledgers.isNotEmpty && first != null) _search(first.key);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   Iterable<MapEntry<String, List<_MatchVoucherRef>>> get _visibleGroups {
     final query = MarathiSearchHelper.prepareQuery(_outletQuery);
     return _groups.entries.where((entry) {
@@ -167,6 +342,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   @override
   void initState() {
     super.initState();
+    _orderedBills = TallySalesSequence.ordered(widget.bills);
     _service = widget.service ?? TallyLedgerMappingService();
     if (_isPurchase) {
       for (final v in _allVouchers) {
@@ -211,6 +387,8 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   @override
   void dispose() {
     _company.dispose();
+    _scroll.dispose();
+    _dialogFocus.dispose();
     super.dispose();
   }
 
@@ -365,7 +543,10 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       if (entry.value.selected != null) entry.key: entry.value.selected!.name,
   });
 
-  Future<bool> _prepareMasters({required bool alwaysReview}) async {
+  Future<bool> _prepareMasters({
+    required bool alwaysReview,
+    List<SalesBillModel>? bills,
+  }) async {
     final masterService = TallyMasterSyncService(transport: _service.transport);
     final live = TallyIntegrationService.canConnectToLocalTally;
     TallyMasterSnapshot snapshot;
@@ -421,7 +602,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
             products: OrderCatalogService.allProducts,
           )
         : await masterService.plan(
-            bills: widget.bills,
+            bills: bills ?? _orderedBills,
             firm: widget.firm,
             company: _target,
             snapshot: snapshot,
@@ -467,8 +648,10 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
     return true;
   }
 
-  Future<void> _run(String action) async {
-    if (action == 'send' || action == 'masters') {
+  Future<void> _run(String action, {SalesBillModel? forceBill}) async {
+    final isSend = action == 'send' || action == 'force';
+    final sendingBills = forceBill == null ? _orderedBills : [forceBill];
+    if (isSend || action == 'masters') {
       if (_busy || _target.isEmpty || _allVouchers.isEmpty) return;
     } else if (!_ready) {
       return;
@@ -477,11 +660,17 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _busy = true;
       _error = null;
       _message = null;
-      _sending = action == 'send';
+      _sending = isSend;
+      _progress = _sending ? 'Checking Tally before sending…' : null;
     });
     try {
-      if (action == 'send' || action == 'masters') {
-        if (!await _prepareMasters(alwaysReview: action == 'masters')) return;
+      if (isSend || action == 'masters') {
+        if (!await _prepareMasters(
+          alwaysReview: action == 'masters',
+          bills: sendingBills,
+        )) {
+          return;
+        }
         if (action == 'masters') return;
       }
       await _save();
@@ -501,7 +690,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
           );
         } else {
           await TallyIntegrationService.exportSalesBillsToTallyXml(
-            bills: widget.bills,
+            bills: _orderedBills,
             companyName: _target,
             partyNameOverridesByBillId: _byBill,
             stockNameOverrides: _stockNames,
@@ -510,7 +699,8 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
         _message =
             'XML downloaded with the chosen ledger names. Import it once in $_target. This download is not a Tally acceptance.';
       } else {
-        _results.clear();
+        if (forceBill == null) _results.clear();
+        String? stoppedBefore;
         final results = _isPurchase
             ? await _service.sendPurchaseReviewed(
                 bills: widget.purchaseBills,
@@ -523,21 +713,69 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                 },
               )
             : await _service.sendReviewed(
-                bills: widget.bills,
+                bills: sendingBills,
                 firm: widget.firm,
                 company: _target,
-                ledgerByBill: _byBill,
+                ledgerByBill: {
+                  for (final bill in sendingBills) bill.id: _byBill[bill.id]!,
+                },
                 stockNameOverrides: _stockNames,
+                forceBillIds: forceBill == null ? const {} : {forceBill.id},
+                confirmForceSend: (warning) async {
+                  if (!mounted) return false;
+                  setState(
+                    () => _progress = 'Waiting for Force send confirmation',
+                  );
+                  final proceed = await showTallySalesForceConfirmation(
+                    context,
+                    warning,
+                  );
+                  if (mounted && proceed) {
+                    setState(
+                      () => _progress =
+                          'Force sending ${warning.bill.billNumber}',
+                    );
+                  }
+                  return proceed && mounted;
+                },
                 onResult: (result) {
                   if (mounted) setState(() => _results[result.billId] = result);
+                },
+                onProgress: (bill, position, total) {
+                  if (mounted) {
+                    setState(() {
+                      _progress =
+                          'Processing $position of $total • ${bill.billNumber}';
+                    });
+                  }
+                },
+                confirmSequenceGap: (warning) async {
+                  if (!mounted) return false;
+                  setState(
+                    () => _progress = 'Waiting for missing-number confirmation',
+                  );
+                  final proceed = await showTallySalesSequenceWarning(
+                    context,
+                    warning,
+                    company: _target,
+                  );
+                  if (!proceed) stoppedBefore = warning.beforeInvoice;
+                  return proceed && mounted;
                 },
               );
         final sent = results.where((r) => r.status == 'sent').length;
         final skipped = results.where((r) => r.status == 'existing').length;
-        final review = results.where((r) => !r.accepted).length;
-        final remaining = _allVouchers.length - results.length;
+        final review = results
+            .where((r) => !r.accepted && r.status != 'cancelled')
+            .length;
+        final cancelled = results.where((r) => r.status == 'cancelled').length;
+        final remaining =
+            (_isPurchase ? widget.purchaseBills.length : sendingBills.length) -
+            results.length;
         _message =
-            '$sent sent • $skipped duplicates skipped (already in Tally) • $review need review • $remaining not attempted.';
+            '${stoppedBefore == null ? '' : 'Stopped before $stoppedBefore. '}'
+            '$sent sent • $skipped already in Tally • $review need checking • $remaining not sent yet'
+            '${cancelled == 0 ? '' : ' • $cancelled cancelled'}.';
       }
     } catch (e) {
       _error = '$e';
@@ -546,6 +784,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
         setState(() {
           _busy = false;
           _sending = false;
+          _progress = null;
         });
       }
     }
@@ -555,272 +794,398 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final narrow = size.width < 750;
-    return PopScope(
-      canPop: !_busy,
-      child: Dialog(
-        insetPadding: EdgeInsets.all(narrow ? 10 : 28),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          width: 1080,
-          height: size.height * .9,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                color: const Color(0xFF284F81),
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    const Icon(Icons.compare_arrows, color: Colors.white),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text(
-                        'Match Tally Ledgers',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: _busy ? null : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
-              if (_busy) const LinearProgressIndicator(minHeight: 3),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Text(
-                      _isPurchase
-                          ? '${widget.firm} • ${_allVouchers.length} purchase bills • ${_groups.length} supplier ledgers'
-                          : '${widget.firm} • ${_allVouchers.length} bills • ${_groups.length} outlet ledgers',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _isPurchase
-                          ? 'Choose the Tally supplier ledger for each Purchase bill. ERP supplier names stay unchanged. With GST and Without GST choices are saved separately.'
-                          : 'Choose the Tally ledger for each outlet. ERP outlet names stay unchanged. With GST and Without GST choices are saved separately.',
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      key: const ValueKey('tally_company'),
-                      controller: _company,
-                      enabled: !_busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Target company — exact name in Tally',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.business),
-                      ),
-                      onChanged: (_) => setState(() {
-                        _ledgers = [];
-                        _matches = {};
-                        _results.clear();
-                        _source = '';
-                        _stockNames = {};
-                        _message = null;
-                      }),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const ValueKey('load_tally_ledgers'),
-                          onPressed: _busy ? null : _connect,
-                          icon: const Icon(Icons.sync),
-                          label: const Text('Load from Tally'),
-                        ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('import_tally_ledgers'),
-                          onPressed: _busy ? null : _importXml,
-                          icon: const Icon(Icons.upload_file),
-                          label: const Text('Import ledger XML'),
-                        ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('review_tally_masters'),
-                          onPressed: _busy || _target.isEmpty
-                              ? null
-                              : () => _run('masters'),
-                          icon: const Icon(Icons.inventory_2_outlined),
-                          label: const Text('Items & new ledgers'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (!TallyIntegrationService.canConnectToLocalTally)
-                      const Text(
-                        'On this PWA, Items & new ledgers uses a fresh All Masters XML from Tally and exports missing masters. Direct creation and sending use the Tally-connected desktop / localhost app.',
-                        style: TextStyle(color: Color(0xFF52627A)),
-                      ),
-                    if (_ledgers.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          'Tally: List of Accounts → Ledgers → Export → XML. Load that file above.',
-                        ),
-                      ),
-                    if (_source.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          '$_source • ${_groups.length - _missing} matched • $_missing to choose',
-                          style: const TextStyle(
-                            color: Color(0xFF0F766E),
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    if (_error != null) _notice(_error!, true),
-                    if (_message != null) _notice(_message!, false),
-                    const SizedBox(height: 8),
-                    if (_ledgers.isNotEmpty) ...[
-                      TextField(
-                        key: const ValueKey('tally_outlet_filter'),
-                        decoration: InputDecoration(
-                          hintText: _isPurchase
-                              ? 'Find supplier, bill or matched ledger'
-                              : 'Find outlet, bill or matched ledger',
-                          prefixIcon: const Icon(Icons.search),
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (value) =>
-                            setState(() => _outletQuery = value),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          ChoiceChip(
-                            label: Text('All (${_groups.length})'),
-                            selected: _matchFilter == 'all',
-                            onSelected: (_) =>
-                                setState(() => _matchFilter = 'all'),
-                          ),
-                          ChoiceChip(
-                            label: Text('Needs matching ($_missing)'),
-                            selected: _matchFilter == 'missing',
-                            onSelected: (_) =>
-                                setState(() => _matchFilter = 'missing'),
-                          ),
-                          ChoiceChip(
-                            label: Text(
-                              'Matched (${_groups.length - _missing})',
-                            ),
-                            selected: _matchFilter == 'matched',
-                            onSelected: (_) =>
-                                setState(() => _matchFilter = 'matched'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    for (final entry in _visibleGroups)
-                      _partyRow(entry.key, entry.value, narrow),
-                    if (_results.isNotEmpty) ...[
-                      const Padding(
-                        padding: EdgeInsets.only(top: 16, bottom: 8),
-                        child: Text(
-                          'Bill results',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 17,
-                          ),
-                        ),
-                      ),
-                      for (final v in _allVouchers)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            _results[v.id]?.accepted == true
-                                ? Icons.check_circle
-                                : Icons.info_outline,
-                            color: _results[v.id]?.accepted == true
-                                ? Colors.teal
-                                : Colors.orange,
-                          ),
-                          title: Text('${v.billNumber} • ${v.partyName}'),
-                          subtitle: SelectableText(
-                            _results[v.id]?.detail ?? 'Not attempted',
-                          ),
-                          trailing: Text(
-                            _results[v.id]?.status ?? 'Waiting',
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(12),
+    return ScrollbarTheme(
+      data: ScrollbarTheme.of(context).copyWith(minThumbLength: 48),
+      child: PopScope(
+        canPop: !_busy,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(
+              LogicalKeyboardKey.enter,
+              control: true,
+              includeRepeats: false,
+            ): () {
+              if (_canSend) _run('send');
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.numpadEnter,
+              control: true,
+              includeRepeats: false,
+            ): () {
+              if (_canSend) _run('send');
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyS,
+              control: true,
+              includeRepeats: false,
+            ): () {
+              if (_ready) _run('save');
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.escape,
+              includeRepeats: false,
+            ): () {
+              if (!_busy) Navigator.of(context).maybePop();
+            },
+          },
+          child: Focus(
+            focusNode: _dialogFocus,
+            autofocus: true,
+            onKeyEvent: _navigationKey,
+            child: Dialog(
+              insetPadding: EdgeInsets.all(narrow ? 8 : 16),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: size.width - (narrow ? 16 : 32),
+                height: size.height - (narrow ? 16 : 32),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_ledgers.isNotEmpty && _missing > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          '$_missing ledger(s) need matching or creation. Use Items & new ledgers, or review them when sending.',
-                        ),
-                      ),
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => Navigator.pop(context),
-                          child: const Text('Close'),
-                        ),
-                        OutlinedButton(
-                          onPressed: _ready ? () => _run('save') : null,
-                          child: const Text('Save choices'),
-                        ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('export_matched_tally_xml'),
-                          onPressed: _ready ? () => _run('xml') : null,
-                          icon: const Icon(Icons.download),
-                          label: const Text('Export matched XML'),
-                        ),
-                        if (!widget.exportOnly)
-                          FilledButton.icon(
-                            key: const ValueKey('send_matched_tally_bills'),
-                            onPressed:
-                                !_busy &&
-                                    _target.isNotEmpty &&
-                                    _allVouchers.isNotEmpty &&
-                                    TallyIntegrationService
-                                        .canConnectToLocalTally
-                                ? () => _run('send')
-                                : null,
-                            icon: const Icon(Icons.send),
-                            label: Text(
-                              _sending
-                                  ? 'Sending…'
-                                  : _isPurchase
-                                  ? 'Send ${_allVouchers.length} purchases to Tally'
-                                  : 'Send ${_allVouchers.length} bills to Tally',
+                    Container(
+                      color: const Color(0xFF284F81),
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.compare_arrows, color: Colors.white),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Match Tally Ledgers',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
-                      ],
+                          IconButton(
+                            onPressed: _busy
+                                ? null
+                                : () => Navigator.pop(context),
+                            icon: const Icon(Icons.close, color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_busy) const LinearProgressIndicator(minHeight: 3),
+                    if (_progress != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Text(
+                          _progress!,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    Expanded(
+                      child: Scrollbar(
+                        key: const ValueKey('tally_sales_scrollbar'),
+                        controller: _scroll,
+                        thumbVisibility: true,
+                        trackVisibility: true,
+                        interactive: true,
+                        thickness: narrow ? 10 : 14,
+                        radius: const Radius.circular(8),
+                        child: ListView(
+                          controller: _scroll,
+                          padding: const EdgeInsets.fromLTRB(16, 16, 30, 16),
+                          children: [
+                            Text(
+                              '${widget.firm} • ${_allVouchers.length} ${_isPurchase ? 'purchase' : 'sales'} bills • ${_groups.length} ledgers',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _isPurchase
+                                  ? 'Choose the Tally supplier ledger for each purchase bill.'
+                                  : 'Choose the Tally ledger for each outlet. ERP outlet names stay unchanged. With GST and Without GST choices are saved separately.',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _isPurchase ? 'Purchase bills send one by one.' : 'Bills send one by one in invoice-number order. Gaps pause for your confirmation.',
+                            ),
+                            const SizedBox(height: 6),
+                            SelectableText(
+                              'Send order: ${_allVouchers.map((bill) => bill.billNumber).join(' → ')}',
+                            ),
+                            if (!narrow)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 6),
+                                child: Text(
+                                  'Tab / ↑ ↓: move • Enter: choose • Ctrl+Enter: send • Ctrl+S: save choices • Esc: back',
+                                ),
+                              ),
+                            const SizedBox(height: 16),
+                            TextField(
+                              key: const ValueKey('tally_company'),
+                              controller: _company,
+                              enabled: !_busy,
+                              decoration: const InputDecoration(
+                                labelText:
+                                    'Target company — exact name in Tally',
+                                border: OutlineInputBorder(),
+                                prefixIcon: Icon(Icons.business),
+                              ),
+                              onChanged: (_) => setState(() {
+                                _ledgers = [];
+                                _matches = {};
+                                _results.clear();
+                                _source = '';
+                                _stockNames = {};
+                                _message = null;
+                              }),
+                              onSubmitted: (_) {
+                                if (!_busy) _connect();
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  key: const ValueKey('load_tally_ledgers'),
+                                  onPressed: _busy ? null : _connect,
+                                  icon: const Icon(Icons.sync),
+                                  label: const Text('Load from Tally'),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey('import_tally_ledgers'),
+                                  onPressed: _busy ? null : _importXml,
+                                  icon: const Icon(Icons.upload_file),
+                                  label: const Text('Import ledger XML'),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey('review_tally_masters'),
+                                  onPressed: _busy || _target.isEmpty
+                                      ? null
+                                      : () => _run('masters'),
+                                  icon: const Icon(Icons.inventory_2_outlined),
+                                  label: const Text('Items & new ledgers'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if (!TallyIntegrationService.canConnectToLocalTally)
+                              const Text(
+                                'On this PWA, Items & new ledgers uses a fresh All Masters XML from Tally and exports missing masters. Direct creation and sending use the Tally-connected desktop / localhost app.',
+                                style: TextStyle(color: Color(0xFF52627A)),
+                              ),
+                            if (_ledgers.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 8),
+                                child: Text(
+                                  'Tally: List of Accounts → Ledgers → Export → XML. Load that file above.',
+                                ),
+                              ),
+                            if (_source.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
+                                child: Text(
+                                  '$_source • ${_groups.length - _missing} matched • $_missing to choose',
+                                  style: const TextStyle(
+                                    color: Color(0xFF0F766E),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            if (_error != null) _notice(_error!, true),
+                            if (_message != null) _notice(_message!, false),
+                            const SizedBox(height: 8),
+                            if (_ledgers.isNotEmpty) ...[
+                              TextField(
+                                key: const ValueKey('tally_outlet_filter'),
+                                decoration: const InputDecoration(
+                                  hintText:
+                                      'Find outlet, bill or matched ledger',
+                                  prefixIcon: Icon(Icons.search),
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                onChanged: (value) =>
+                                    setState(() => _outletQuery = value),
+                                onSubmitted: (_) {
+                                  final first = _visibleGroups.firstOrNull;
+                                  if (!_busy && first != null) {
+                                    _search(first.key);
+                                  }
+                                },
+                              ),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  ChoiceChip(
+                                    label: Text('All (${_groups.length})'),
+                                    selected: _matchFilter == 'all',
+                                    onSelected: (_) =>
+                                        setState(() => _matchFilter = 'all'),
+                                  ),
+                                  ChoiceChip(
+                                    label: Text('Needs matching ($_missing)'),
+                                    selected: _matchFilter == 'missing',
+                                    onSelected: (_) => setState(
+                                      () => _matchFilter = 'missing',
+                                    ),
+                                  ),
+                                  ChoiceChip(
+                                    label: Text(
+                                      'Matched (${_groups.length - _missing})',
+                                    ),
+                                    selected: _matchFilter == 'matched',
+                                    onSelected: (_) => setState(
+                                      () => _matchFilter = 'matched',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            for (final entry in _visibleGroups)
+                              _partyRow(entry.key, entry.value, narrow),
+                            if (_results.isNotEmpty) ...[
+                              const Padding(
+                                padding: EdgeInsets.only(top: 16, bottom: 8),
+                                child: Text(
+                                  'Bill results',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 17,
+                                  ),
+                                ),
+                              ),
+                              for (final bill in _allVouchers)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    _results[bill.id]?.accepted == true
+                                        ? Icons.check_circle
+                                        : Icons.info_outline,
+                                    color: _results[bill.id]?.accepted == true
+                                        ? Colors.teal
+                                        : Colors.orange,
+                                  ),
+                                  title: Text(
+                                    '${bill.billNumber} • ${bill.partyName}',
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      SelectableText(
+                                        _results[bill.id]?.message ??
+                                            'Not attempted',
+                                      ),
+                                      if (_results[bill.id]
+                                              ?.technicalDetails
+                                              .isNotEmpty ==
+                                          true)
+                                        ExpansionTile(
+                                          tilePadding: EdgeInsets.zero,
+                                          title: const Text(
+                                            'Details from Tally',
+                                          ),
+                                          children: [
+                                            SelectableText(
+                                              _results[bill.id]!
+                                                  .technicalDetails,
+                                            ),
+                                          ],
+                                        ),
+                                      if (!_isPurchase &&
+                                          !widget.exportOnly &&
+                                          _results.containsKey(bill.id))
+                                        TextButton.icon(
+                                          key: ValueKey(
+                                            'force_tally_sale_${bill.id}',
+                                          ),
+                                          onPressed: _canSend
+                                              ? () => _run(
+                                                  'force',
+                                                  forceBill: bill.sales!,
+                                                )
+                                              : null,
+                                          icon: const Icon(
+                                            Icons.warning_amber_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text(
+                                            'Force send this bill',
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  trailing: Text(
+                                    _results[bill.id]?.label ?? 'Waiting',
+                                  ),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_ledgers.isNotEmpty && _missing > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                '$_missing ledger(s) need matching or creation. Use Items & new ledgers, or review them when sending.',
+                              ),
+                            ),
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => Navigator.pop(context),
+                                child: const Text('Close'),
+                              ),
+                              OutlinedButton(
+                                onPressed: _ready ? () => _run('save') : null,
+                                child: const Text('Save choices'),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('export_matched_tally_xml'),
+                                onPressed: _ready ? () => _run('xml') : null,
+                                icon: const Icon(Icons.download),
+                                label: const Text('Export matched XML'),
+                              ),
+                              if (!widget.exportOnly)
+                                FilledButton.icon(
+                                  key: const ValueKey(
+                                    'send_matched_tally_bills',
+                                  ),
+                                  onPressed: _canSend
+                                      ? () => _run('send')
+                                      : null,
+                                  icon: const Icon(Icons.send),
+                                  label: Text(
+                                    _sending
+                                        ? 'Sending…'
+                                        : 'Send ${_allVouchers.length} bills to Tally',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -834,11 +1199,22 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       color: error ? const Color(0xFFFFF1F2) : const Color(0xFFF0FDFA),
       borderRadius: BorderRadius.circular(8),
     ),
-    child: SelectableText(
-      text,
-      style: TextStyle(
-        color: error ? const Color(0xFF9F1239) : const Color(0xFF115E59),
-      ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectableText(
+          error ? tallySalesErrorMessage(text) : text,
+          style: TextStyle(
+            color: error ? const Color(0xFF9F1239) : const Color(0xFF115E59),
+          ),
+        ),
+        if (error && tallySalesErrorMessage(text) != text)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Details from Tally'),
+            children: [SelectableText(text)],
+          ),
+      ],
     ),
   );
 
@@ -955,68 +1331,165 @@ class _TallyLedgerPicker extends StatefulWidget {
 
 class _TallyLedgerPickerState extends State<_TallyLedgerPicker> {
   String _query = '';
+  int _cursor = 0;
+  final _scroll = ScrollController();
+
+  List<TallyRemoteLedger> get _visible {
+    final query = MarathiSearchHelper.prepareQuery(_query);
+    return widget.ledgers.where((l) => query.matches(l.searchText)).toList();
+  }
+
+  double get _rowHeight =>
+      76 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2);
+
+  void _chooseCurrent() {
+    final list = _visible;
+    if (list.isNotEmpty) {
+      Navigator.pop(context, list[_cursor.clamp(0, list.length - 1)]);
+    }
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed ||
+        HardwareKeyboard.instance.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent) _chooseCurrent();
+      return KeyEventResult.handled;
+    }
+    if (key != LogicalKeyboardKey.arrowDown &&
+        key != LogicalKeyboardKey.arrowUp) {
+      return KeyEventResult.ignored;
+    }
+    final list = _visible;
+    if (list.isNotEmpty) {
+      setState(
+        () =>
+            _cursor = (_cursor + (key == LogicalKeyboardKey.arrowDown ? 1 : -1))
+                .clamp(0, list.length - 1),
+      );
+      if (_scroll.hasClients) {
+        final top = _cursor * _rowHeight;
+        final bottom = top + _rowHeight;
+        final viewport = _scroll.position.viewportDimension;
+        final target = top < _scroll.offset
+            ? top
+            : bottom > _scroll.offset + viewport
+            ? bottom - viewport
+            : _scroll.offset;
+        _scroll.jumpTo(target.clamp(0, _scroll.position.maxScrollExtent));
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final query = MarathiSearchHelper.prepareQuery(_query);
-    final list = widget.ledgers
-        .where((l) => query.matches(l.searchText))
-        .toList();
-    return AlertDialog(
-      title: Text('Tally ledger for ${widget.outlet}'),
-      content: SizedBox(
-        width: 620,
-        height:
-            (MediaQuery.sizeOf(context).height -
-                MediaQuery.viewInsetsOf(context).bottom) *
-            .55,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              key: const ValueKey('tally_ledger_search'),
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Search name, GSTIN or phone',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onChanged: (value) => setState(() => _query = value),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text('${list.length} ledgers'),
-            ),
-            Expanded(
-              child: list.isEmpty
-                  ? const Center(
-                      child: Text('No ledger found. Try another name.'),
-                    )
-                  : ListView.builder(
-                      itemCount: list.length,
-                      itemBuilder: (_, index) {
-                        final ledger = list[index];
-                        return ListTile(
-                          title: Text(ledger.name),
-                          subtitle: Text(
-                            [
-                              ledger.group,
-                              ledger.gstin,
-                              ledger.phone,
-                            ].where((s) => s.isNotEmpty).join(' • '),
+    final list = _visible;
+    return ScrollbarTheme(
+      data: ScrollbarTheme.of(context).copyWith(minThumbLength: 48),
+      child: AlertDialog(
+        title: Text('Tally ledger for ${widget.outlet}'),
+        content: Focus(
+          onKeyEvent: _key,
+          child: SizedBox(
+            width: 900,
+            height:
+                (MediaQuery.sizeOf(context).height -
+                    MediaQuery.viewInsetsOf(context).bottom) *
+                .7,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const ValueKey('tally_ledger_search'),
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Search name, GSTIN or phone',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (value) {
+                    setState(() {
+                      _query = value;
+                      _cursor = 0;
+                    });
+                    if (_scroll.hasClients) _scroll.jumpTo(0);
+                  },
+                  onSubmitted: (_) => _chooseCurrent(),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    '${list.length} ledgers • ↑ ↓ move • Enter select',
+                  ),
+                ),
+                Expanded(
+                  child: list.isEmpty
+                      ? const Center(
+                          child: Text('No ledger found. Try another name.'),
+                        )
+                      : Scrollbar(
+                          key: const ValueKey('tally_ledger_picker_scrollbar'),
+                          controller: _scroll,
+                          thumbVisibility: true,
+                          trackVisibility: true,
+                          interactive: true,
+                          thickness: 14,
+                          radius: const Radius.circular(8),
+                          child: ListView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.only(right: 18),
+                            itemExtent: _rowHeight,
+                            itemCount: list.length,
+                            itemBuilder: (_, index) {
+                              final ledger = list[index];
+                              return ListTile(
+                                selected: index == _cursor,
+                                selectedTileColor: const Color(0xFFE7EFFB),
+                                title: Text(
+                                  ledger.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  [
+                                    ledger.group,
+                                    ledger.gstin,
+                                    ledger.phone,
+                                  ].where((s) => s.isNotEmpty).join(' • '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onTap: () => Navigator.pop(context, ledger),
+                              );
+                            },
                           ),
-                          onTap: () => Navigator.pop(context, ledger),
-                        );
-                      },
-                    ),
+                        ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-      ],
     );
   }
 }

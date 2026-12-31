@@ -1161,6 +1161,7 @@ class TallyIntegrationService {
     required String companyName,
     Map<String, String> partyNameOverridesByBillId = const {},
     Map<String, String> stockNameOverrides = const {},
+    Map<String, String> voucherGuidOverridesByBillId = const {},
   }) {
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
@@ -1189,6 +1190,9 @@ class TallyIntegrationService {
         if (bill.notes != null && bill.notes!.trim().isNotEmpty)
           MarathiSearchHelper.toEnglishDisplay(bill.notes!.trim()),
       ];
+      if (voucherGuidOverridesByBillId.containsKey(bill.id)) {
+        narrationParts.add('ERP bill: ${bill.id} | Force-send attempt: ${voucherGuidOverridesByBillId[bill.id]}');
+      }
       final rawOverride = partyNameOverridesByBillId[bill.id]?.trim() ?? '';
       final resolvedParty = rawOverride.isNotEmpty
           ? rawOverride
@@ -1206,7 +1210,7 @@ class TallyIntegrationService {
         roundOff: bill.roundOff,
         grandTotal: bill.grandTotal,
         narration: narrationParts.join(' | '),
-        voucherGuid: salesVoucherGuid(bill),
+        voucherGuid: voucherGuidOverridesByBillId[bill.id] ?? salesVoucherGuid(bill),
         stockNameOverrides: stockNameOverrides,
       );
     }

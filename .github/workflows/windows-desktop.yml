@@ -39,7 +39,7 @@ jobs:
         run: flutter pub get
 
       - name: Test desktop storage and Tally matching
-        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart --reporter expanded
+        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart test/tally_sales_force_test.dart test/tally_sales_sequence_test.dart --reporter expanded
 
       - name: Build Windows release
         run: flutter build windows --release
@@ -142,7 +142,7 @@ jobs:
 
           Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
 
-          Includes the current ERP updates: Tally ledger matching before sending bills, separate Purva/Manas accounting, receipt improvements, faster search, and quantity-specific schemes.
+          Tally sales updates: send selected invoices one at a time in invoice-number order, confirm missing-number gaps, check live Tally after backup restores, explain errors clearly, and offer an explicitly confirmed Force send. Includes improved keyboard navigation and a larger send screen. Preserves the latest purchase, billing and integer-paise round-off fixes.
 
           Direct Tally connection requires Tally on the same PC with its HTTP server enabled on port 9000. Real Tally import must be verified on your PC; automated tests use simulated Tally responses.
 
