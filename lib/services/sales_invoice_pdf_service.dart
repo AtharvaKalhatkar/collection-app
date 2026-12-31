@@ -108,7 +108,7 @@ class SalesInvoicePdfService {
 
   static Future<Uint8List> generateSalesInvoicePdfBytes(
     SalesBillModel bill, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
     List<({String billNumber, double balanceDue})>? previousDues,
   }) async {
     return generateCombinedSalesInvoicesPdfBytes(
@@ -122,7 +122,7 @@ class SalesInvoicePdfService {
 
   static Future<Uint8List> generateCombinedSalesInvoicesPdfBytes(
     List<SalesBillModel> bills, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
     Map<String, List<({String billNumber, double balanceDue})>>?
     previousDuesByBillId,
   }) async {
@@ -208,54 +208,323 @@ class SalesInvoicePdfService {
     Map<String, ShapedPdfTextImage> shapedImages = const {},
     List<({String billNumber, double balanceDue})> previousDues = const [],
   }) {
-    final contentFontSize = twoUpLandscape ? 6.4 : 9.5;
-    final detailFontSize = twoUpLandscape ? 5.9 : 8.5;
-    final baseStyle = pw.TextStyle(
-      font: fonts.regular,
-      fontFallback: fonts.fallback,
-      fontSize: contentFontSize,
-    );
-    final boldStyle = pw.TextStyle(
-      font: fonts.bold,
-      fontFallback: fonts.fallback,
-      fontSize: contentFontSize,
-      fontWeight: pw.FontWeight.bold,
-    );
-    final smallStyle = pw.TextStyle(
-      font: fonts.regular,
-      fontFallback: fonts.fallback,
-      fontSize: detailFontSize,
-    );
-    final smallBold = pw.TextStyle(
-      font: fonts.bold,
-      fontFallback: fonts.fallback,
-      fontSize: detailFontSize,
-      fontWeight: pw.FontWeight.bold,
-    );
-
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
     final rupee = fonts.isUnicode ? '₹ ' : 'Rs. ';
+    final double usableHeight = twoUpLandscape
+        ? (PdfPageFormat.a4.landscape.height - 24.0)
+        : (PdfPageFormat.a4.height - 40.0);
+    final double copyWidth = twoUpLandscape
+        ? ((PdfPageFormat.a4.landscape.width - 24.0 - 18.0) / 2.0)
+        : (PdfPageFormat.a4.width - 40.0);
 
-    const int chunkSize = 14;
+    ({
+      pw.TextStyle baseStyle,
+      pw.TextStyle boldStyle,
+      pw.TextStyle smallStyle,
+      pw.TextStyle smallBold,
+      pw.TextStyle headerBaseStyle,
+      pw.TextStyle headerBoldStyle,
+      pw.TextStyle headerSmallStyle,
+      pw.TextStyle headerSmallBold,
+    })
+    stylesFor(double contentSize, double detailSize) {
+      final headerContent = twoUpLandscape ? 6.4 : 9.5;
+      final headerDetail = twoUpLandscape ? 5.9 : 8.5;
+      return (
+        baseStyle: pw.TextStyle(
+          font: fonts.regular,
+          fontFallback: fonts.fallback,
+          fontSize: contentSize,
+        ),
+        boldStyle: pw.TextStyle(
+          font: fonts.bold,
+          fontFallback: fonts.fallback,
+          fontSize: contentSize,
+          fontWeight: pw.FontWeight.bold,
+        ),
+        smallStyle: pw.TextStyle(
+          font: fonts.regular,
+          fontFallback: fonts.fallback,
+          fontSize: detailSize,
+        ),
+        smallBold: pw.TextStyle(
+          font: fonts.bold,
+          fontFallback: fonts.fallback,
+          fontSize: detailSize,
+          fontWeight: pw.FontWeight.bold,
+        ),
+        headerBaseStyle: pw.TextStyle(
+          font: fonts.regular,
+          fontFallback: fonts.fallback,
+          fontSize: headerContent,
+        ),
+        headerBoldStyle: pw.TextStyle(
+          font: fonts.bold,
+          fontFallback: fonts.fallback,
+          fontSize: headerContent,
+          fontWeight: pw.FontWeight.bold,
+        ),
+        headerSmallStyle: pw.TextStyle(
+          font: fonts.regular,
+          fontFallback: fonts.fallback,
+          fontSize: headerDetail,
+        ),
+        headerSmallBold: pw.TextStyle(
+          font: fonts.bold,
+          fontFallback: fonts.fallback,
+          fontSize: headerDetail,
+          fontWeight: pw.FontWeight.bold,
+        ),
+      );
+    }
+
     final items = bill.items;
-    final List<({List<ErpBillLineItem> slice, int startIdx, bool isLast})>
-    pages = [];
-    if (items.isEmpty) {
-      pages.add((slice: const [], startIdx: 0, isLast: true));
-    } else {
-      for (int offset = 0; offset < items.length; offset += chunkSize) {
-        final end = (offset + chunkSize) > items.length
-            ? items.length
-            : (offset + chunkSize);
-        pages.add((
+    final bool hideGst = bill.billingType == BillingType.withoutGst;
+    final copyTag = twoUpLandscape
+        ? 'CUSTOMER COPY'
+        : (hideGst ? 'INVOICE' : 'TAX INVOICE');
+    final double buyerMaxWidthPt = twoUpLandscape ? 195.0 : 275.0;
+
+    ({
+      double contentSize,
+      double detailSize,
+      double rowVertPad,
+      bool compactChrome,
+      List<int> columnFlex,
+      List<({List<ErpBillLineItem> slice, int startIdx, bool isLast})> pages,
+    })
+    planPages({
+      required double contentSize,
+      required double detailSize,
+      required double rowVertPad,
+      required bool compactChrome,
+    }) {
+      final st = stylesFor(contentSize, detailSize);
+      final prepared = _prepareBillInvoiceData(
+        bill: bill,
+        rupeePrefix: rupee,
+        previousDues: previousDues,
+        itemsForFlex: items,
+        startIndex: 0,
+        showTotals: true,
+        compactColumns: compactChrome,
+      );
+
+      if (items.isEmpty) {
+        return (
+          contentSize: contentSize,
+          detailSize: detailSize,
+          rowVertPad: rowVertPad,
+          compactChrome: compactChrome,
+          columnFlex: prepared.columnFlex,
+          pages: [(slice: const <ErpBillLineItem>[], startIdx: 0, isLast: true)],
+        );
+      }
+
+      final scratch = pw.Document();
+      final scratchFormat = twoUpLandscape
+          ? PdfPageFormat.a4.landscape
+          : PdfPageFormat.a4;
+      final scratchPage = PdfPage(scratch.document, pageFormat: scratchFormat);
+      final measureCtx = pw.Context(
+        document: scratch.document,
+        page: scratchPage,
+        canvas: scratchPage.getGraphics(),
+      ).inheritFrom(pw.ThemeData.base());
+
+      double measureHeight(pw.Widget w) {
+        w.layout(
+          measureCtx,
+          pw.BoxConstraints(minWidth: copyWidth, maxWidth: copyWidth),
+        );
+        return w.box!.height;
+      }
+
+      final titleH = measureHeight(
+        _buildTallyTitleWidget(
+          hideGst: hideGst,
+          copyTag: copyTag,
+          boldStyle: st.headerBoldStyle,
+          smallBold: st.headerSmallBold,
+        ),
+      );
+      final upperH = measureHeight(
+        _buildTallyUpperInfoWidget(
+          bill: bill,
+          firmInfo: firmInfo,
+          prepared: prepared,
+          baseStyle: st.headerBaseStyle,
+          boldStyle: st.headerBoldStyle,
+          smallStyle: st.headerSmallStyle,
+          smallBold: st.headerSmallBold,
+          shapedImages: shapedImages,
+          buyerMaxWidthPt: buyerMaxWidthPt,
+          compactChrome: compactChrome,
+          forMeasurement: true,
+        ),
+      );
+      final itemsHeaderH = measureHeight(
+        _buildItemsHeaderRow(
+          st.smallStyle,
+          prepared.columnFlex,
+          hideGst: hideGst,
+        ),
+      );
+
+      final preparedCont = _prepareBillInvoiceData(
+        bill: bill,
+        rupeePrefix: rupee,
+        previousDues: previousDues,
+        itemsForFlex: items,
+        startIndex: 0,
+        showTotals: false,
+        compactColumns: compactChrome,
+      );
+      final footerContH = measureHeight(
+        _buildTallyBottomBlock(
+          bill: bill,
+          firmInfo: firmInfo,
+          prepared: preparedCont,
+          showTotals: false,
+          smallStyle: st.smallStyle,
+          boldStyle: st.boldStyle,
+          smallBold: st.smallBold,
+          columnFlex: prepared.columnFlex,
+          compactChrome: compactChrome,
+        ),
+      );
+      final footerFinalH = measureHeight(
+        _buildTallyBottomBlock(
+          bill: bill,
+          firmInfo: firmInfo,
+          prepared: prepared,
+          showTotals: true,
+          smallStyle: st.smallStyle,
+          boldStyle: st.boldStyle,
+          smallBold: st.smallBold,
+          columnFlex: prepared.columnFlex,
+          compactChrome: compactChrome,
+        ),
+      );
+      final double roundOffExtraH = prepared.roundOff.abs() > 0.001
+          ? measureHeight(
+              _buildRoundOffBottomRow(
+                leftLabel: prepared.roundOff < 0 ? 'Less :' : 'Add :',
+                val: prepared.roundOffText,
+                smallStyle: st.smallStyle,
+                style: st.boldStyle,
+                columnFlex: prepared.columnFlex,
+              ),
+            ) +
+            2.0
+          : 0.0;
+
+      // Frame borders (2pt) + vertical gaps (4pt) + safety slack (6pt) ensure
+      // dynamic chunks never clip or overflow on any item combination.
+      const double frameOverhead = 12.0;
+      final double availCont =
+          (usableHeight - titleH - upperH - itemsHeaderH - footerContH - frameOverhead)
+              .clamp(60.0, usableHeight);
+      final double availFinal =
+          (usableHeight -
+                  titleH -
+                  upperH -
+                  itemsHeaderH -
+                  footerFinalH -
+                  roundOffExtraH -
+                  frameOverhead)
+              .clamp(60.0, usableHeight);
+
+      final rowPadding = pw.EdgeInsets.symmetric(
+        horizontal: 1.5,
+        vertical: rowVertPad,
+      );
+      final rowHeights = <double>[
+        for (int i = 0; i < items.length; i++)
+          measureHeight(
+            _buildItemRow(
+              slNo: i + 1,
+              item: items[i],
+              smallStyle: st.smallStyle,
+              boldStyle: st.boldStyle,
+              columnFlex: prepared.columnFlex,
+              hideGst: hideGst,
+              rowPadding: rowPadding,
+            ),
+          ),
+      ];
+
+      final plannedPages =
+          <({List<ErpBillLineItem> slice, int startIdx, bool isLast})>[];
+      int offset = 0;
+      while (offset < items.length) {
+        double remSum = 0.0;
+        for (int i = offset; i < items.length; i++) {
+          remSum += rowHeights[i];
+        }
+        if (remSum <= availFinal) {
+          plannedPages.add((
+            slice: items.sublist(offset),
+            startIdx: offset,
+            isLast: true,
+          ));
+          break;
+        }
+
+        double used = 0.0;
+        int end = offset;
+        while (end < items.length) {
+          final h = rowHeights[end];
+          if (end > offset && used + h > availCont) break;
+          used += h;
+          end++;
+        }
+        if (end >= items.length && remSum > availFinal && end - 1 > offset) {
+          end--;
+        }
+        plannedPages.add((
           slice: items.sublist(offset, end),
           startIdx: offset,
           isLast: end >= items.length,
         ));
+        offset = end;
+      }
+
+      return (
+        contentSize: contentSize,
+        detailSize: detailSize,
+        rowVertPad: rowVertPad,
+        compactChrome: compactChrome,
+        columnFlex: prepared.columnFlex,
+        pages: plannedPages,
+      );
+    }
+
+    var plan = planPages(
+      contentSize: twoUpLandscape ? 6.4 : 9.5,
+      detailSize: twoUpLandscape ? 5.9 : 8.5,
+      rowVertPad: 1.5,
+      compactChrome: false,
+    );
+    if (items.length > 14 && plan.pages.length > 1) {
+      final compactPlan = planPages(
+        contentSize: twoUpLandscape ? 6.1 : 8.8,
+        detailSize: twoUpLandscape ? 5.7 : 8.0,
+        rowVertPad: twoUpLandscape ? 0.95 : 1.1,
+        compactChrome: true,
+      );
+      if (compactPlan.pages.length <= plan.pages.length) {
+        plan = compactPlan;
       }
     }
 
-    for (final pageChunk in pages) {
+    final st = stylesFor(plan.contentSize, plan.detailSize);
+    final rowPadding = pw.EdgeInsets.symmetric(
+      horizontal: 1.5,
+      vertical: plan.rowVertPad,
+    );
+
+    for (final pageChunk in plan.pages) {
       if (twoUpLandscape) {
         pdf.addPage(
           pw.Page(
@@ -272,17 +541,24 @@ class SalesInvoicePdfService {
                     itemsSlice: pageChunk.slice,
                     startIndex: pageChunk.startIdx,
                     showTotals: pageChunk.isLast,
-                    baseStyle: baseStyle,
-                    boldStyle: boldStyle,
-                    smallStyle: smallStyle,
-                    smallBold: smallBold,
+                    baseStyle: st.baseStyle,
+                    boldStyle: st.boldStyle,
+                    smallStyle: st.smallStyle,
+                    smallBold: st.smallBold,
+                    headerBaseStyle: st.headerBaseStyle,
+                    headerBoldStyle: st.headerBoldStyle,
+                    headerSmallStyle: st.headerSmallStyle,
+                    headerSmallBold: st.headerSmallBold,
                     rupeePrefix: rupee,
                     shapedImages: shapedImages,
                     buyerMaxWidthPt: 195.0,
                     previousDues: previousDues,
+                    columnFlexOverride: plan.columnFlex,
+                    rowPadding: rowPadding,
+                    compactChrome: plan.compactChrome,
                   ),
                 ),
-                _buildCenterCutLine(smallStyle),
+                _buildCenterCutLine(st.headerSmallStyle),
                 pw.Expanded(
                   child: _buildTallyInvoiceCopy(
                     bill: bill,
@@ -291,14 +567,21 @@ class SalesInvoicePdfService {
                     itemsSlice: pageChunk.slice,
                     startIndex: pageChunk.startIdx,
                     showTotals: pageChunk.isLast,
-                    baseStyle: baseStyle,
-                    boldStyle: boldStyle,
-                    smallStyle: smallStyle,
-                    smallBold: smallBold,
+                    baseStyle: st.baseStyle,
+                    boldStyle: st.boldStyle,
+                    smallStyle: st.smallStyle,
+                    smallBold: st.smallBold,
+                    headerBaseStyle: st.headerBaseStyle,
+                    headerBoldStyle: st.headerBoldStyle,
+                    headerSmallStyle: st.headerSmallStyle,
+                    headerSmallBold: st.headerSmallBold,
                     rupeePrefix: rupee,
                     shapedImages: shapedImages,
                     buyerMaxWidthPt: 195.0,
                     previousDues: previousDues,
+                    columnFlexOverride: plan.columnFlex,
+                    rowPadding: rowPadding,
+                    compactChrome: plan.compactChrome,
                   ),
                 ),
               ],
@@ -306,7 +589,6 @@ class SalesInvoicePdfService {
           ),
         );
       } else {
-        final hideGst = bill.billingType == BillingType.withoutGst;
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,
@@ -318,14 +600,21 @@ class SalesInvoicePdfService {
               itemsSlice: pageChunk.slice,
               startIndex: pageChunk.startIdx,
               showTotals: pageChunk.isLast,
-              baseStyle: baseStyle,
-              boldStyle: boldStyle,
-              smallStyle: smallStyle,
-              smallBold: smallBold,
+              baseStyle: st.baseStyle,
+              boldStyle: st.boldStyle,
+              smallStyle: st.smallStyle,
+              smallBold: st.smallBold,
+              headerBaseStyle: st.headerBaseStyle,
+              headerBoldStyle: st.headerBoldStyle,
+              headerSmallStyle: st.headerSmallStyle,
+              headerSmallBold: st.headerSmallBold,
               rupeePrefix: rupee,
               shapedImages: shapedImages,
               buyerMaxWidthPt: 275.0,
               previousDues: previousDues,
+              columnFlexOverride: plan.columnFlex,
+              rowPadding: rowPadding,
+              compactChrome: plan.compactChrome,
             ),
           ),
         );
@@ -376,27 +665,38 @@ class SalesInvoicePdfService {
     return RatePrecision.round(rawIncl);
   }
 
-  static pw.Widget _buildTallyInvoiceCopy({
+  static ({
+    bool hideGst,
+    String prevDueLine,
+    String dateStr,
+    double roundOff,
+    String roundOffText,
+    String primaryUnit,
+    String words,
+    List<String> buyerNameLines,
+    String buyerAddrEn,
+    String routeEn,
+    String salesmanEn,
+    String salesmanPhone,
+    String taxableText,
+    String cgstText,
+    String sgstText,
+    String grandText,
+    List<int> columnFlex,
+  })
+  _prepareBillInvoiceData({
     required SalesBillModel bill,
-    required FirmBankInfo firmInfo,
-    required String copyTag,
-    required List<ErpBillLineItem> itemsSlice,
+    required String rupeePrefix,
+    required List<({String billNumber, double balanceDue})> previousDues,
+    required List<ErpBillLineItem> itemsForFlex,
     required int startIndex,
     required bool showTotals,
-    required pw.TextStyle baseStyle,
-    required pw.TextStyle boldStyle,
-    required pw.TextStyle smallStyle,
-    required pw.TextStyle smallBold,
-    required String rupeePrefix,
-    Map<String, ShapedPdfTextImage> shapedImages = const {},
-    double buyerMaxWidthPt = 195.0,
-    List<({String billNumber, double balanceDue})> previousDues = const [],
+    required bool compactColumns,
   }) {
     final bool hideGst = bill.billingType == BillingType.withoutGst;
     final prevDueLine = formatPreviousDueLine(previousDues);
     final dateStr = DateFormat('dd-MMM-yy').format(bill.billDate);
     final taxableSub = _round2(bill.subtotal);
-    // Symmetric intra-state CGST + SGST calculation with odd-paise split
     final double roundedGst = _round2(bill.totalGst);
     final double cgstAmt = roundedGst > 0 ? _round2(roundedGst / 2.0) : 0.0;
     final double sgstAmt = roundedGst > 0 ? _round2(roundedGst - cgstAmt) : 0.0;
@@ -410,8 +710,6 @@ class SalesInvoicePdfService {
         ? bill.items.first.unit.toUpperCase()
         : 'PCS';
     final String words = CurrencyFormatter.toIndianWords(grand);
-
-    // Keep the saved local-script name and show its verified/transliterated English name too.
     final buyerNameLines = _bilingualNameLines(bill.shopName);
     final String buyerAddrEn = _toEnglish(bill.shopAddress).toUpperCase();
     final String routeEn = _toEnglishName(bill.routeName);
@@ -424,7 +722,7 @@ class SalesInvoicePdfService {
         ? '$rupeePrefix${_inAmountFmt.format(grand)}'
         : 'Contd...';
     final columnFlex = _columnFlexForItems(
-      items: itemsSlice,
+      items: itemsForFlex,
       startIndex: startIndex,
       totalUnits: bill.totalUnits,
       unitLabel: primaryUnit,
@@ -433,44 +731,541 @@ class SalesInvoicePdfService {
           : [taxableText, cgstText, sgstText, grandText],
       roundOffText: showTotals ? roundOffText : '',
       hideGst: hideGst,
+      compact: compactColumns,
     );
+    return (
+      hideGst: hideGst,
+      prevDueLine: prevDueLine,
+      dateStr: dateStr,
+      roundOff: roundOff,
+      roundOffText: roundOffText,
+      primaryUnit: primaryUnit,
+      words: words,
+      buyerNameLines: buyerNameLines,
+      buyerAddrEn: buyerAddrEn,
+      routeEn: routeEn,
+      salesmanEn: salesmanEn,
+      salesmanPhone: salesmanPhone,
+      taxableText: taxableText,
+      cgstText: cgstText,
+      sgstText: sgstText,
+      grandText: grandText,
+      columnFlex: columnFlex,
+    );
+  }
+
+  static pw.Widget _buildTallyTitleWidget({
+    required bool hideGst,
+    required String copyTag,
+    required pw.TextStyle boldStyle,
+    required pw.TextStyle smallBold,
+  }) {
+    return pw.Stack(
+      alignment: pw.Alignment.center,
+      children: [
+        pw.Center(
+          child: pw.Text(
+            hideGst ? 'Invoice' : 'Tax Invoice',
+            style: boldStyle.copyWith(fontSize: boldStyle.fontSize! + 1.8),
+          ),
+        ),
+        pw.Align(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Container(
+            padding: const pw.EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: 1,
+            ),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.grey700, width: 0.5),
+            ),
+            child: pw.Text(
+              copyTag,
+              style: smallBold.copyWith(fontSize: smallBold.fontSize! - 0.5),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static pw.Widget _buildMeasuredDevanagariText(
+    String text, {
+    required pw.TextStyle style,
+    required Map<String, ShapedPdfTextImage> shapedImages,
+    required double maxWidthPt,
+    required bool forMeasurement,
+  }) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return pw.SizedBox.shrink();
+    if (!forMeasurement) {
+      return PdfDevanagariTextRenderer.buildPdfText(
+        trimmed,
+        style: style,
+        shapedImages: shapedImages,
+        maxWidthPt: maxWidthPt,
+      );
+    }
+    final fontSize = style.fontSize ?? 5.5;
+    final weight = style.fontWeight == pw.FontWeight.bold
+        ? FontWeight.w700
+        : FontWeight.w400;
+    final key = PdfDevanagariTextRenderer.cacheKey(
+      trimmed,
+      fontSize: fontSize,
+      fontWeight: weight,
+      maxWidthPt: maxWidthPt,
+    );
+    final shaped = shapedImages[key];
+    if (shaped != null) {
+      return pw.SizedBox(width: shaped.widthPt, height: shaped.heightPt);
+    }
+    return pw.Text(trimmed, style: style);
+  }
+
+  static pw.Widget _buildTallyUpperInfoWidget({
+    required SalesBillModel bill,
+    required FirmBankInfo firmInfo,
+    required dynamic prepared,
+    required pw.TextStyle baseStyle,
+    required pw.TextStyle boldStyle,
+    required pw.TextStyle smallStyle,
+    required pw.TextStyle smallBold,
+    required Map<String, ShapedPdfTextImage> shapedImages,
+    required double buyerMaxWidthPt,
+    required bool compactChrome,
+    bool forMeasurement = false,
+  }) {
+    final bool hideGst = prepared.hideGst as bool;
+    final String dateStr = prepared.dateStr as String;
+    final List<String> buyerNameLines =
+        prepared.buyerNameLines as List<String>;
+    final String buyerAddrEn = prepared.buyerAddrEn as String;
+    final String routeEn = prepared.routeEn as String;
+    final String salesmanEn = prepared.salesmanEn as String;
+    final String salesmanPhone = prepared.salesmanPhone as String;
+    final double cellVertPad = compactChrome ? 1.8 : 3.0;
+    final double metaVertTop = compactChrome ? 0.9 : 1.5;
+    final double metaVertBottom = compactChrome ? 1.1 : 2.0;
+
+    return pw.Table(
+      columnWidths: const {
+        0: pw.FlexColumnWidth(52),
+        1: pw.FlexColumnWidth(48),
+      },
+      border: const pw.TableBorder(
+        verticalInside: pw.BorderSide(color: PdfColors.black, width: 0.6),
+      ),
+      children: [
+        pw.TableRow(
+          children: [
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                pw.Container(
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    cellVertPad,
+                    4,
+                    cellVertPad,
+                  ),
+                  decoration: const pw.BoxDecoration(
+                    border: pw.Border(
+                      bottom: pw.BorderSide(color: PdfColors.black, width: 0.6),
+                    ),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(firmInfo.displayInvoiceTitle, style: boldStyle),
+                      if (firmInfo.address.isNotEmpty)
+                        pw.Text(firmInfo.address, style: smallStyle),
+                      for (final fssai in firmInfo.fssaiNumbers)
+                        pw.Text('FSSAI NO. $fssai', style: smallStyle),
+                      if (!hideGst && firmInfo.gstin.isNotEmpty)
+                        pw.Text(
+                          'GSTIN/UIN: ${firmInfo.gstin}',
+                          style: smallStyle,
+                        ),
+                      pw.Text(
+                        hideGst
+                            ? 'State Name : ${firmInfo.stateName}'
+                            : 'State Name : ${firmInfo.stateName}, Code : ${firmInfo.stateCode}',
+                        style: smallStyle,
+                      ),
+                      if (firmInfo.email.isNotEmpty)
+                        pw.Text('E-Mail : ${firmInfo.email}', style: smallStyle),
+                      if (firmInfo.mobileNumber.isNotEmpty)
+                        pw.Text(
+                          'Mob: ${_formatInvoicePhone(firmInfo.mobileNumber)}',
+                          style: smallBold,
+                        ),
+                    ],
+                  ),
+                ),
+                pw.Container(
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    cellVertPad,
+                    4,
+                    compactChrome ? 2.0 : 4.0,
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text('Buyer (Bill to)', style: smallStyle),
+                      if (!hideGst)
+                        pw.Text(
+                          'GSTIN/UIN: ${bill.billingType.buyerGstDisplay(bill.buyerGstin)}',
+                          style: smallStyle,
+                        ),
+                      if (buyerNameLines.isNotEmpty)
+                        _buildMeasuredDevanagariText(
+                          buyerNameLines.first,
+                          style: boldStyle,
+                          shapedImages: shapedImages,
+                          maxWidthPt: buyerMaxWidthPt,
+                          forMeasurement: forMeasurement,
+                        ),
+                      if (buyerNameLines.length > 1)
+                        _buildMeasuredDevanagariText(
+                          buyerNameLines.last,
+                          style: smallBold,
+                          shapedImages: shapedImages,
+                          maxWidthPt: buyerMaxWidthPt,
+                          forMeasurement: forMeasurement,
+                        ),
+                      if (buyerAddrEn.isNotEmpty)
+                        _buildMeasuredDevanagariText(
+                          buyerAddrEn,
+                          style: smallStyle,
+                          shapedImages: shapedImages,
+                          maxWidthPt: buyerMaxWidthPt,
+                          forMeasurement: forMeasurement,
+                        ),
+                      if (bill.shopMobile.trim().isNotEmpty)
+                        pw.Text(
+                          'Mob: ${bill.shopMobile.trim()}',
+                          style: smallStyle,
+                        ),
+                      pw.Text(
+                        hideGst
+                            ? 'State Name : Maharashtra'
+                            : 'State Name : Maharashtra, Code : 27',
+                        style: smallStyle,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                _metaPair(
+                  'Invoice No.',
+                  bill.billNumber,
+                  'Dated',
+                  dateStr,
+                  smallStyle,
+                  boldStyle,
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                _metaPair(
+                  'Delivery Note',
+                  '',
+                  'Mode/Terms of Payment',
+                  'Credit / Cash',
+                  smallStyle,
+                  baseStyle,
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                _metaPair(
+                  'Reference No. & Date.',
+                  bill.orderNumber ?? '',
+                  'Other References',
+                  routeEn,
+                  smallStyle,
+                  baseStyle,
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                _metaPair(
+                  "Buyer's Order No.",
+                  bill.orderNumber ?? '',
+                  'Dated',
+                  bill.orderNumber != null ? dateStr : '',
+                  smallStyle,
+                  baseStyle,
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                _metaPair(
+                  'Dispatch Doc No.',
+                  '',
+                  'Delivery Note Date',
+                  dateStr,
+                  smallStyle,
+                  baseStyle,
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                _metaPair(
+                  'Dispatched through',
+                  salesmanEn,
+                  'Destination',
+                  routeEn,
+                  smallStyle,
+                  boldStyle,
+                  v1Subtext: salesmanPhone.isEmpty
+                      ? null
+                      : 'Mob: $salesmanPhone',
+                  topPad: metaVertTop,
+                  bottomPad: metaVertBottom,
+                ),
+                if (printSettings.showTerms)
+                  pw.Padding(
+                    padding: pw.EdgeInsets.fromLTRB(
+                      4,
+                      compactChrome ? 1.0 : 2.0,
+                      4,
+                      compactChrome ? 1.5 : 3.0,
+                    ),
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text('Terms of Delivery', style: smallStyle),
+                        if (bill.notes != null && bill.notes!.trim().isNotEmpty)
+                          pw.Text(
+                            _toEnglish(bill.notes!.trim()),
+                            style: baseStyle,
+                          )
+                        else if (printSettings.defaultTerms.trim().isNotEmpty)
+                          pw.Text(
+                            _toEnglish(printSettings.defaultTerms.trim()),
+                            style: baseStyle,
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static pw.Widget _buildTallyBottomBlock({
+    required SalesBillModel bill,
+    required FirmBankInfo firmInfo,
+    required dynamic prepared,
+    required bool showTotals,
+    required pw.TextStyle smallStyle,
+    required pw.TextStyle boldStyle,
+    required pw.TextStyle smallBold,
+    required List<int> columnFlex,
+    required bool compactChrome,
+  }) {
+    final bool hideGst = prepared.hideGst as bool;
+    final String primaryUnit = prepared.primaryUnit as String;
+    final String taxableText = prepared.taxableText as String;
+    final String cgstText = prepared.cgstText as String;
+    final String sgstText = prepared.sgstText as String;
+    final String grandText = prepared.grandText as String;
+    final String words = prepared.words as String;
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      mainAxisSize: pw.MainAxisSize.min,
+      children: [
+        _buildTotalFooterRow(
+          totalUnits: bill.totalUnits,
+          unitLabel: primaryUnit,
+          taxableText: taxableText,
+          cgstText: cgstText,
+          sgstText: sgstText,
+          grandText: grandText,
+          smallStyle: smallStyle,
+          boldStyle: boldStyle,
+          columnFlex: columnFlex,
+          hideGst: hideGst,
+        ),
+        pw.Padding(
+          padding: pw.EdgeInsets.fromLTRB(
+            4,
+            compactChrome ? 1.0 : 2.0,
+            4,
+            compactChrome ? 1.0 : 2.0,
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text('Amount Chargeable (in words)', style: smallStyle),
+              pw.Text(
+                'E. & O.E',
+                style: pw.TextStyle(
+                  font: smallStyle.font,
+                  fontFallback: smallStyle.fontFallback,
+                  fontSize: smallStyle.fontSize,
+                  fontStyle: pw.FontStyle.italic,
+                ),
+              ),
+            ],
+          ),
+        ),
+        pw.Padding(
+          padding: pw.EdgeInsets.fromLTRB(4, 0, 4, compactChrome ? 1.5 : 3.0),
+          child: pw.Text(
+            showTotals ? words : 'Continued on next page',
+            style: boldStyle,
+          ),
+        ),
+        pw.Table(
+          columnWidths: const {
+            0: pw.FlexColumnWidth(52),
+            1: pw.FlexColumnWidth(48),
+          },
+          children: [
+            pw.TableRow(
+              verticalAlignment: pw.TableCellVerticalAlignment.bottom,
+              children: [
+                pw.Padding(
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    compactChrome ? 1.0 : 2.0,
+                    4,
+                    compactChrome ? 1.5 : 3.0,
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    mainAxisSize: pw.MainAxisSize.min,
+                    children: [
+                      if (printSettings.showDeclaration) ...[
+                        pw.Text(
+                          'Declaration',
+                          style: smallStyle.copyWith(
+                            decoration: pw.TextDecoration.underline,
+                          ),
+                        ),
+                        pw.Text(
+                          printSettings.declarationText.trim().isEmpty
+                              ? const ErpPrintSettings().declarationText
+                              : printSettings.declarationText.trim(),
+                          style: smallStyle,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                pw.Container(
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    compactChrome ? 1.5 : 3.0,
+                    4,
+                    compactChrome ? 1.5 : 3.0,
+                  ),
+                  decoration: const pw.BoxDecoration(
+                    border: pw.Border(
+                      top: pw.BorderSide(color: PdfColors.black, width: 0.6),
+                      left: pw.BorderSide(color: PdfColors.black, width: 0.6),
+                    ),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    mainAxisSize: pw.MainAxisSize.min,
+                    children: [
+                      pw.Text(
+                        'for ${firmInfo.displayInvoiceTitle}',
+                        style: smallBold,
+                      ),
+                      if (printSettings.showSignature) ...[
+                        pw.SizedBox(height: compactChrome ? 9.0 : 14.0),
+                        pw.Text(
+                          printSettings.signatureLabel.trim().isEmpty
+                              ? const ErpPrintSettings().signatureLabel
+                              : printSettings.signatureLabel.trim(),
+                          style: smallStyle,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        if (printSettings.showFooter)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 2),
+            child: pw.Center(
+              child: pw.Text(
+                printSettings.footerText.trim().isEmpty
+                    ? const ErpPrintSettings().footerText
+                    : printSettings.footerText.trim(),
+                style: smallStyle,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static pw.Widget _buildTallyInvoiceCopy({
+    required SalesBillModel bill,
+    required FirmBankInfo firmInfo,
+    required String copyTag,
+    required List<ErpBillLineItem> itemsSlice,
+    required int startIndex,
+    required bool showTotals,
+    required pw.TextStyle baseStyle,
+    required pw.TextStyle boldStyle,
+    required pw.TextStyle smallStyle,
+    required pw.TextStyle smallBold,
+    required String rupeePrefix,
+    pw.TextStyle? headerBaseStyle,
+    pw.TextStyle? headerBoldStyle,
+    pw.TextStyle? headerSmallStyle,
+    pw.TextStyle? headerSmallBold,
+    Map<String, ShapedPdfTextImage> shapedImages = const {},
+    double buyerMaxWidthPt = 195.0,
+    List<({String billNumber, double balanceDue})> previousDues = const [],
+    List<int>? columnFlexOverride,
+    pw.EdgeInsets rowPadding = const pw.EdgeInsets.symmetric(
+      horizontal: 1.5,
+      vertical: 1.5,
+    ),
+    bool compactChrome = false,
+  }) {
+    final prepared = _prepareBillInvoiceData(
+      bill: bill,
+      rupeePrefix: rupeePrefix,
+      previousDues: previousDues,
+      itemsForFlex: itemsSlice,
+      startIndex: startIndex,
+      showTotals: showTotals,
+      compactColumns: compactChrome,
+    );
+    final bool hideGst = prepared.hideGst;
+    final double roundOff = prepared.roundOff;
+    final String roundOffText = prepared.roundOffText;
+    final columnFlex = columnFlexOverride ?? prepared.columnFlex;
+    final hBase = headerBaseStyle ?? baseStyle;
+    final hBold = headerBoldStyle ?? boldStyle;
+    final hSmall = headerSmallStyle ?? smallStyle;
+    final hSmallBold = headerSmallBold ?? smallBold;
 
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
-        // Top Header: Invoice title + Copy Badge
-        pw.Stack(
-          alignment: pw.Alignment.center,
-          children: [
-            pw.Center(
-              child: pw.Text(
-                hideGst ? 'Invoice' : 'Tax Invoice',
-                style: boldStyle.copyWith(fontSize: boldStyle.fontSize! + 1.8),
-              ),
-            ),
-            pw.Align(
-              alignment: pw.Alignment.centerRight,
-              child: pw.Container(
-                padding: const pw.EdgeInsets.symmetric(
-                  horizontal: 4,
-                  vertical: 1,
-                ),
-                decoration: pw.BoxDecoration(
-                  border: pw.Border.all(color: PdfColors.grey700, width: 0.5),
-                ),
-                child: pw.Text(
-                  copyTag,
-                  style: smallBold.copyWith(
-                    fontSize: smallBold.fontSize! - 0.5,
-                  ),
-                ),
-              ),
-            ),
-          ],
+        _buildTallyTitleWidget(
+          hideGst: hideGst,
+          copyTag: copyTag,
+          boldStyle: hBold,
+          smallBold: hSmallBold,
         ),
         pw.SizedBox(height: 2),
-
-        // Outer Tally Border Frame
         pw.Expanded(
           child: pw.Container(
             decoration: pw.BoxDecoration(
@@ -479,236 +1274,18 @@ class SalesInvoicePdfService {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
-                // 1. Upper Info Block: Seller + Buyer (Left) | Voucher Grid (Right)
-                pw.Table(
-                  columnWidths: const {
-                    0: pw.FlexColumnWidth(52),
-                    1: pw.FlexColumnWidth(48),
-                  },
-                  border: const pw.TableBorder(
-                    verticalInside: pw.BorderSide(
-                      color: PdfColors.black,
-                      width: 0.6,
-                    ),
-                  ),
-                  children: [
-                    pw.TableRow(
-                      children: [
-                        // Left 52%: Seller + Buyer (Bill To)
-                        pw.Column(
-                          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                          children: [
-                            // Seller Cell
-                            pw.Container(
-                              padding: const pw.EdgeInsets.fromLTRB(4, 3, 4, 3),
-                              decoration: const pw.BoxDecoration(
-                                border: pw.Border(
-                                  bottom: pw.BorderSide(
-                                    color: PdfColors.black,
-                                    width: 0.6,
-                                  ),
-                                ),
-                              ),
-                              child: pw.Column(
-                                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                children: [
-                                  pw.Text(
-                                    firmInfo.displayInvoiceTitle,
-                                    style: boldStyle,
-                                  ),
-                                  if (firmInfo.address.isNotEmpty)
-                                    pw.Text(
-                                      firmInfo.address,
-                                      style: smallStyle,
-                                    ),
-                                  for (final fssai in firmInfo.fssaiNumbers)
-                                    pw.Text(
-                                      'FSSAI NO. $fssai',
-                                      style: smallStyle,
-                                    ),
-                                  if (!hideGst && firmInfo.gstin.isNotEmpty)
-                                    pw.Text(
-                                      'GSTIN/UIN: ${firmInfo.gstin}',
-                                      style: smallStyle,
-                                    ),
-                                  pw.Text(
-                                    hideGst
-                                        ? 'State Name : ${firmInfo.stateName}'
-                                        : 'State Name : ${firmInfo.stateName}, Code : ${firmInfo.stateCode}',
-                                    style: smallStyle,
-                                  ),
-                                  if (firmInfo.email.isNotEmpty)
-                                    pw.Text(
-                                      'E-Mail : ${firmInfo.email}',
-                                      style: smallStyle,
-                                    ),
-                                  if (firmInfo.mobileNumber.isNotEmpty)
-                                    pw.Text(
-                                      'Mob: ${_formatInvoicePhone(firmInfo.mobileNumber)}',
-                                      style: smallBold,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            // Buyer Cell
-                            pw.Container(
-                              padding: const pw.EdgeInsets.fromLTRB(4, 3, 4, 4),
-                              child: pw.Column(
-                                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                children: [
-                                  pw.Text('Buyer (Bill to)', style: smallStyle),
-                                  if (!hideGst)
-                                    pw.Text(
-                                      'GSTIN/UIN: ${bill.billingType.buyerGstDisplay(bill.buyerGstin)}',
-                                      style: smallStyle,
-                                    ),
-                                  if (buyerNameLines.isNotEmpty)
-                                    PdfDevanagariTextRenderer.buildPdfText(
-                                      buyerNameLines.first,
-                                      style: boldStyle,
-                                      shapedImages: shapedImages,
-                                      maxWidthPt: buyerMaxWidthPt,
-                                    ),
-                                  if (buyerNameLines.length > 1)
-                                    PdfDevanagariTextRenderer.buildPdfText(
-                                      buyerNameLines.last,
-                                      style: smallBold,
-                                      shapedImages: shapedImages,
-                                      maxWidthPt: buyerMaxWidthPt,
-                                    ),
-                                  if (buyerAddrEn.isNotEmpty)
-                                    PdfDevanagariTextRenderer.buildPdfText(
-                                      buyerAddrEn,
-                                      style: smallStyle,
-                                      shapedImages: shapedImages,
-                                      maxWidthPt: buyerMaxWidthPt,
-                                    ),
-                                  if (bill.shopMobile.trim().isNotEmpty)
-                                    pw.Text(
-                                      'Mob: ${bill.shopMobile.trim()}',
-                                      style: smallStyle,
-                                    ),
-                                  pw.Text(
-                                    hideGst
-                                        ? 'State Name : Maharashtra'
-                                        : 'State Name : Maharashtra, Code : 27',
-                                    style: smallStyle,
-                                  ),
-                                  if (prevDueLine.isNotEmpty) ...[
-                                    pw.SizedBox(height: 1.5),
-                                    pw.Text(
-                                      prevDueLine,
-                                      style: smallBold.copyWith(
-                                        fontSize:
-                                            (smallStyle.fontSize ?? 8.5) <= 6.5
-                                            ? 4.6
-                                            : 6.4,
-                                        color: PdfColors.grey800,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        // Right 48%: Tally 2x6 Invoice Metadata Grid
-                        pw.Column(
-                          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                          children: [
-                            _metaPair(
-                              'Invoice No.',
-                              bill.billNumber,
-                              'Dated',
-                              dateStr,
-                              smallStyle,
-                              boldStyle,
-                            ),
-                            _metaPair(
-                              'Delivery Note',
-                              '',
-                              'Mode/Terms of Payment',
-                              'Credit / Cash',
-                              smallStyle,
-                              baseStyle,
-                            ),
-                            _metaPair(
-                              'Reference No. & Date.',
-                              bill.orderNumber ?? '',
-                              'Other References',
-                              routeEn,
-                              smallStyle,
-                              baseStyle,
-                            ),
-                            _metaPair(
-                              "Buyer's Order No.",
-                              bill.orderNumber ?? '',
-                              'Dated',
-                              bill.orderNumber != null ? dateStr : '',
-                              smallStyle,
-                              baseStyle,
-                            ),
-                            _metaPair(
-                              'Dispatch Doc No.',
-                              '',
-                              'Delivery Note Date',
-                              dateStr,
-                              smallStyle,
-                              baseStyle,
-                            ),
-                            _metaPair(
-                              'Dispatched through',
-                              salesmanEn,
-                              'Destination',
-                              routeEn,
-                              smallStyle,
-                              boldStyle,
-                              v1Subtext: salesmanPhone.isEmpty
-                                  ? null
-                                  : 'Mob: $salesmanPhone',
-                            ),
-                            if (printSettings.showTerms)
-                              pw.Padding(
-                                padding: const pw.EdgeInsets.fromLTRB(
-                                  4,
-                                  2,
-                                  4,
-                                  3,
-                                ),
-                                child: pw.Column(
-                                  crossAxisAlignment:
-                                      pw.CrossAxisAlignment.start,
-                                  children: [
-                                    pw.Text(
-                                      'Terms of Delivery',
-                                      style: smallStyle,
-                                    ),
-                                    if (bill.notes != null &&
-                                        bill.notes!.trim().isNotEmpty)
-                                      pw.Text(
-                                        _toEnglish(bill.notes!.trim()),
-                                        style: baseStyle,
-                                      )
-                                    else if (printSettings.defaultTerms
-                                        .trim()
-                                        .isNotEmpty)
-                                      pw.Text(
-                                        _toEnglish(
-                                          printSettings.defaultTerms.trim(),
-                                        ),
-                                        style: baseStyle,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ],
+                _buildTallyUpperInfoWidget(
+                  bill: bill,
+                  firmInfo: firmInfo,
+                  prepared: prepared,
+                  baseStyle: hBase,
+                  boldStyle: hBold,
+                  smallStyle: hSmall,
+                  smallBold: hSmallBold,
+                  shapedImages: shapedImages,
+                  buyerMaxWidthPt: buyerMaxWidthPt,
+                  compactChrome: compactChrome,
                 ),
-
-                // 2. Tally 9-Column Items Grid with continuous full-height column dividers
                 pw.Expanded(
                   child: pw.Container(
                     decoration: const pw.BoxDecoration(
@@ -742,6 +1319,7 @@ class SalesInvoicePdfService {
                                       boldStyle: boldStyle,
                                       columnFlex: columnFlex,
                                       hideGst: hideGst,
+                                      rowPadding: rowPadding,
                                     ),
                                   pw.Spacer(),
                                   if (showTotals && roundOff.abs() > 0.001) ...[
@@ -765,24 +1343,25 @@ class SalesInvoicePdfService {
                     ),
                   ),
                 ),
-
-                // 3. Column-Aligned Totals Row
                 _buildTotalFooterRow(
                   totalUnits: bill.totalUnits,
-                  unitLabel: primaryUnit,
-                  taxableText: taxableText,
-                  cgstText: cgstText,
-                  sgstText: sgstText,
-                  grandText: grandText,
+                  unitLabel: prepared.primaryUnit,
+                  taxableText: prepared.taxableText,
+                  cgstText: prepared.cgstText,
+                  sgstText: prepared.sgstText,
+                  grandText: prepared.grandText,
                   smallStyle: smallStyle,
                   boldStyle: boldStyle,
                   columnFlex: columnFlex,
                   hideGst: hideGst,
                 ),
-
-                // 4. Amount in Words + Declaration + Authorised Signatory
                 pw.Padding(
-                  padding: const pw.EdgeInsets.fromLTRB(4, 2, 4, 2),
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    compactChrome ? 1.0 : 2.0,
+                    4,
+                    compactChrome ? 1.0 : 2.0,
+                  ),
                   child: pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
@@ -803,9 +1382,14 @@ class SalesInvoicePdfService {
                   ),
                 ),
                 pw.Padding(
-                  padding: const pw.EdgeInsets.fromLTRB(4, 0, 4, 3),
+                  padding: pw.EdgeInsets.fromLTRB(
+                    4,
+                    0,
+                    4,
+                    compactChrome ? 1.5 : 3.0,
+                  ),
                   child: pw.Text(
-                    showTotals ? words : 'Continued on next page',
+                    showTotals ? prepared.words : 'Continued on next page',
                     style: boldStyle,
                   ),
                 ),
@@ -819,7 +1403,12 @@ class SalesInvoicePdfService {
                       verticalAlignment: pw.TableCellVerticalAlignment.bottom,
                       children: [
                         pw.Padding(
-                          padding: const pw.EdgeInsets.fromLTRB(4, 2, 4, 3),
+                          padding: pw.EdgeInsets.fromLTRB(
+                            4,
+                            compactChrome ? 1.0 : 2.0,
+                            4,
+                            compactChrome ? 1.5 : 3.0,
+                          ),
                           child: pw.Column(
                             crossAxisAlignment: pw.CrossAxisAlignment.start,
                             mainAxisSize: pw.MainAxisSize.min,
@@ -842,7 +1431,12 @@ class SalesInvoicePdfService {
                           ),
                         ),
                         pw.Container(
-                          padding: const pw.EdgeInsets.fromLTRB(4, 3, 4, 3),
+                          padding: pw.EdgeInsets.fromLTRB(
+                            4,
+                            compactChrome ? 1.5 : 3.0,
+                            4,
+                            compactChrome ? 1.5 : 3.0,
+                          ),
                           decoration: const pw.BoxDecoration(
                             border: pw.Border(
                               top: pw.BorderSide(
@@ -864,7 +1458,7 @@ class SalesInvoicePdfService {
                                 style: smallBold,
                               ),
                               if (printSettings.showSignature) ...[
-                                pw.SizedBox(height: 14),
+                                pw.SizedBox(height: compactChrome ? 9.0 : 14.0),
                                 pw.Text(
                                   printSettings.signatureLabel.trim().isEmpty
                                       ? const ErpPrintSettings().signatureLabel
@@ -905,6 +1499,8 @@ class SalesInvoicePdfService {
     pw.TextStyle labelStyle,
     pw.TextStyle valStyle, {
     String? v1Subtext,
+    double topPad = 1.5,
+    double bottomPad = 2.0,
   }) {
     return pw.Container(
       decoration: const pw.BoxDecoration(
@@ -917,7 +1513,7 @@ class SalesInvoicePdfService {
         children: [
           pw.Expanded(
             child: pw.Container(
-              padding: const pw.EdgeInsets.fromLTRB(3, 1.5, 3, 2),
+              padding: pw.EdgeInsets.fromLTRB(3, topPad, 3, bottomPad),
               decoration: const pw.BoxDecoration(
                 border: pw.Border(
                   right: pw.BorderSide(color: PdfColors.black, width: 0.5),
@@ -936,7 +1532,7 @@ class SalesInvoicePdfService {
           ),
           pw.Expanded(
             child: pw.Padding(
-              padding: const pw.EdgeInsets.fromLTRB(3, 1.5, 3, 2),
+              padding: pw.EdgeInsets.fromLTRB(3, topPad, 3, bottomPad),
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
@@ -959,6 +1555,7 @@ class SalesInvoicePdfService {
     required List<String> totalTexts,
     required String roundOffText,
     bool hideGst = false,
+    bool compact = false,
   }) {
     if (hideGst) {
       final widest = [
@@ -1099,10 +1696,21 @@ class SalesInvoicePdfService {
     }
     record(10, roundOffText);
 
-    const minWidths = [3, 18, 5, 5, 9, 7, 5, 11, 9, 9, 14];
-    const maxWidths = [7, 38, 11, 7, 16, 13, 9, 20, 18, 18, 24];
+    final minWidths = compact
+        ? const [3, 22, 5, 5, 8, 7, 4, 10, 8, 8, 12]
+        : const [3, 18, 5, 5, 9, 7, 5, 11, 9, 9, 14];
+    final maxWidths = compact
+        ? const [6, 46, 10, 6, 15, 12, 8, 18, 16, 16, 22]
+        : const [7, 38, 11, 7, 16, 13, 9, 20, 18, 18, 24];
     return List<int>.generate(widest.length, (index) {
-      final extraPad = (index == 4 || index >= 7) ? 4 : 2;
+      final int extraPad;
+      if (compact) {
+        extraPad = (index == 6 && widest[6] <= 'Disc%'.length)
+            ? 0
+            : (index >= 7 ? 2 : 1);
+      } else {
+        extraPad = (index == 4 || index >= 7) ? 4 : 2;
+      }
       final paddedWidth = widest[index] + extraPad;
       if (paddedWidth < minWidths[index]) return minWidths[index];
       if (paddedWidth > maxWidths[index]) return maxWidths[index];
@@ -1128,11 +1736,15 @@ class SalesInvoicePdfService {
     required int flex,
     required pw.TextStyle boldStyle,
     required pw.TextStyle smallStyle,
+    pw.EdgeInsets padding = const pw.EdgeInsets.symmetric(
+      horizontal: 1.5,
+      vertical: 1.5,
+    ),
   }) {
     return pw.Expanded(
       flex: flex,
       child: pw.Container(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        padding: padding,
         alignment: pw.Alignment.centerRight,
         child: cvText == null
             ? pw.FittedBox(
@@ -1396,6 +2008,10 @@ class SalesInvoicePdfService {
     required pw.TextStyle boldStyle,
     required List<int> columnFlex,
     bool hideGst = false,
+    pw.EdgeInsets rowPadding = const pw.EdgeInsets.symmetric(
+      horizontal: 1.5,
+      vertical: 1.5,
+    ),
   }) {
     final unit = item.unit.toUpperCase();
     final upc = item.safeUnitsPerCase;
@@ -1423,12 +2039,14 @@ class SalesInvoicePdfService {
             align: pw.TextAlign.center,
             rightBorder: false,
             maxLines: 1,
+            padding: rowPadding,
           ),
           _gridCell(
             _toEnglish(item.tallyBillDisplayNameWithBatch),
             flex: columnFlex[1],
             style: boldStyle,
             rightBorder: false,
+            padding: rowPadding,
           ),
           _qtyCellWithCases(
             qtyText: '${item.totalUnits} $unit',
@@ -1436,6 +2054,7 @@ class SalesInvoicePdfService {
             flex: columnFlex[2],
             boldStyle: boldStyle,
             smallStyle: smallStyle,
+            padding: rowPadding,
           ),
           _gridCell(
             RatePrecision.format(effRate),
@@ -1444,6 +2063,7 @@ class SalesInvoicePdfService {
             align: pw.TextAlign.right,
             rightBorder: false,
             maxLines: 1,
+            padding: rowPadding,
           ),
           _gridCell(
             item.discountPercent > 0
@@ -1454,6 +2074,7 @@ class SalesInvoicePdfService {
             align: pw.TextAlign.right,
             rightBorder: false,
             maxLines: 1,
+            padding: rowPadding,
           ),
           _gridCell(
             _inAmountFmt.format(rowTotal),
@@ -1462,6 +2083,7 @@ class SalesInvoicePdfService {
             align: pw.TextAlign.right,
             rightBorder: false,
             maxLines: 1,
+            padding: rowPadding,
           ),
         ],
       );
@@ -1476,12 +2098,14 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.center,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           _toEnglish(item.tallyBillDisplayNameWithBatch),
           flex: columnFlex[1],
           style: boldStyle,
           rightBorder: false,
+          padding: rowPadding,
         ),
         _gridCell(
           item.hsnCode,
@@ -1490,6 +2114,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.center,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           gstText,
@@ -1498,6 +2123,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.center,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _qtyCellWithCases(
           qtyText: '${item.totalUnits} $unit',
@@ -1505,6 +2131,7 @@ class SalesInvoicePdfService {
           flex: columnFlex[4],
           boldStyle: boldStyle,
           smallStyle: smallStyle,
+          padding: rowPadding,
         ),
         _gridCell(
           RatePrecision.format(item.rate),
@@ -1513,6 +2140,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           item.discountPercent > 0
@@ -1523,6 +2151,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           _inAmountFmt.format(item.taxableAmount),
@@ -1531,6 +2160,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           _inAmountFmt.format(rowCgst),
@@ -1539,6 +2169,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           _inAmountFmt.format(rowSgst),
@@ -1547,6 +2178,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
         _gridCell(
           _inAmountFmt.format(rowTotal),
@@ -1555,6 +2187,7 @@ class SalesInvoicePdfService {
           align: pw.TextAlign.right,
           rightBorder: false,
           maxLines: 1,
+          padding: rowPadding,
         ),
       ],
     );
@@ -1785,7 +2418,7 @@ class SalesInvoicePdfService {
   static Future<void> printSalesInvoice(
     BuildContext context,
     SalesBillModel bill, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
@@ -1809,7 +2442,7 @@ class SalesInvoicePdfService {
   static Future<void> downloadSalesInvoicePdf(
     BuildContext context,
     SalesBillModel bill, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
@@ -1872,7 +2505,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     SalesBillModel bill,
   ) async {
-    bool twoUp = false;
+    bool twoUp = true;
     final shopDisplay = _bilingualNameDisplay(bill.shopName);
     await showDialog<void>(
       context: context,
@@ -2076,7 +2709,6 @@ class SalesInvoicePdfService {
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
     final hideGst = bill.billingType == BillingType.withoutGst;
     final cgst = bill.totalGst > 0 ? _round2(bill.totalGst / 2.0) : 0.0;
-    final prevDueLine = formatPreviousDueLine(previousDues);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -2086,17 +2718,6 @@ class SalesInvoicePdfService {
             '${firmInfo.displayInvoiceTitle} • Buyer (Bill to): $shopDisplay',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
           ),
-          if (prevDueLine.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              prevDueLine,
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF475569),
-              ),
-            ),
-          ],
           const SizedBox(height: 6),
           Text(
             'Invoice #${bill.billNumber} • Dated ${DateFormat('dd-MMM-yy').format(bill.billDate)} • Route: ${_toEnglishName(bill.routeName)}',
@@ -2313,7 +2934,7 @@ class SalesInvoicePdfService {
   static Future<void> downloadBatchSalesInvoices(
     BuildContext context,
     List<SalesBillModel> bills, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
   }) async {
     if (bills.isEmpty) return;
     try {
@@ -2350,7 +2971,7 @@ class SalesInvoicePdfService {
   static Future<void> printBatchSalesInvoices(
     BuildContext context,
     List<SalesBillModel> bills, {
-    bool twoUpLandscape = false,
+    bool twoUpLandscape = true,
   }) async {
     if (bills.isEmpty) return;
     try {

@@ -132,8 +132,8 @@ void main() {
         expect(text, isNot(contains('18%')));
       }
 
-      // Multi-page > 14 items must render cleanly without column-count mismatch
-      final manyItems = List<ErpBillLineItem>.generate(
+      // 16 items fit on 1 page dynamically without spilling early at 14!
+      final fit16Items = List<ErpBillLineItem>.generate(
         16,
         (i) => ErpBillLineItem(
           productId: 'sku_$i',
@@ -147,20 +147,123 @@ void main() {
           gstPercent: 18.0,
         ),
       );
+      final singleFitBill = _buildSampleBill(
+        billingType: BillingType.withoutGst,
+        items: fit16Items,
+      ).copyWith(subtotal: 320.0, totalGst: 57.6, roundOff: 0.4, grandTotal: 378.0);
+      final singleFitBytes =
+          await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+            singleFitBill,
+          );
+      final singleFitText = await _extractPdfText(singleFitBytes);
+      final singleFitPages = singleFitText
+          .split('\f')
+          .where((p) => p.trim().isNotEmpty)
+          .toList();
+      expect(singleFitPages.length, 1);
+      expect(singleFitText, contains('PRODUCT ITEM 16'));
+      expect(singleFitText, contains('INR Three Hundred Seventy Eight Only'));
+      expect(singleFitText, isNot(contains('Continued on next page')));
+      expect(singleFitText, isNot(contains('Tax Invoice')));
+      expect(singleFitText, isNot(contains('CGST')));
+      expect(singleFitText, isNot(contains('Without GST')));
+
+      // Truly long bill (70 items) spans multiple pages cleanly without GST columns
+      final manyItems = List<ErpBillLineItem>.generate(
+        70,
+        (i) => ErpBillLineItem(
+          productId: 'sku_m_$i',
+          productName: 'LONG PRODUCT ITEM DESCRIPTION LINE ${i + 1} PACK',
+          company: 'Fena',
+          hsnCode: '34011190',
+          unit: 'PCS',
+          unitsPerCase: 10,
+          units: 2,
+          rate: 10.0,
+          gstPercent: 18.0,
+        ),
+      );
       final multiPageBill = _buildSampleBill(
         billingType: BillingType.withoutGst,
         items: manyItems,
-      ).copyWith(subtotal: 320.0, totalGst: 57.6, roundOff: 0.4, grandTotal: 378.0);
+      ).copyWith(subtotal: 1400.0, totalGst: 252.0, roundOff: 0.0, grandTotal: 1652.0);
       final multiBytes =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
             multiPageBill,
           );
       final multiText = await _extractPdfText(multiBytes);
       expect(multiText, contains('Continued on next page'));
-      expect(multiText, contains('INR Three Hundred Seventy Eight Only'));
+      expect(multiText, contains('LONG PRODUCT ITEM DESCRIPTION LINE 70 PACK'));
+      expect(multiText, contains('INR One Thousand Six Hundred Fifty Two Only'));
       expect(multiText, isNot(contains('Tax Invoice')));
       expect(multiText, isNot(contains('CGST')));
       expect(multiText, isNot(contains('Without GST')));
+    },
+  );
+
+  test(
+    'defaults to 2-Up Landscape, packs >14 items per page, continues remaining items on Page 2 for 28 items, and hides Prev Due on bill',
+    () async {
+      final items28 = List<ErpBillLineItem>.generate(
+        28,
+        (i) => ErpBillLineItem(
+          productId: 'p28_$i',
+          productName:
+              'AIRWICK AEROSOL MLAV ${i + 1} 245ML Rs.${120 + i} CL12',
+          company: 'Reckitt',
+          hsnCode: '33074900',
+          unit: 'PCS',
+          unitsPerCase: 12,
+          cases: 0,
+          units: 6,
+          rate: 110.16,
+          gstPercent: 18.0,
+        ),
+      );
+      final bill28 = _buildSampleBill(
+        billingType: BillingType.withGst,
+        buyerGstin: '27ACEFM1953C1ZG',
+        items: items28,
+      ).copyWith(
+        billNumber: 'M262707753',
+        firm: OrderCatalogService.manas,
+        subtotal: 18506.88,
+        totalGst: 3331.24,
+        roundOff: -0.12,
+        grandTotal: 21838.0,
+      );
+
+      final pdfBytes =
+          await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+            bill28,
+            previousDues: const [
+              (billNumber: 'M262707129', balanceDue: 7472.0),
+            ],
+          );
+      final text = await _extractPdfText(pdfBytes);
+      final pages =
+          text.split('\f').where((p) => p.trim().isNotEmpty).toList();
+
+      // Default must be 2-Up Landscape and never print Prev Due on invoice
+      expect(pages.first, contains('CUSTOMER COPY'));
+      expect(pages.first, contains('OFFICE COPY'));
+      expect(text, isNot(contains('Prev Due')));
+      expect(text, isNot(contains('7,472')));
+
+      // Page 1 must pack way more than 14 items (not capped at 14!)
+      expect(pages.first, contains('AIRWICK AEROSOL MLAV 18'));
+
+      // Every single item 1..28 must appear cleanly (continuing on Page 2 if >1 page)
+      for (int i = 1; i <= 28; i++) {
+        expect(text, contains('AIRWICK AEROSOL MLAV $i '));
+      }
+      if (pages.length > 1) {
+        expect(pages.length, 2);
+        expect(pages.first, contains('Continued on next page'));
+        expect(pages.last, contains('AIRWICK AEROSOL MLAV 28'));
+        expect(pages.last, isNot(contains('Continued on next page')));
+        expect(pages.last, contains('21,838.00'));
+      }
     },
   );
 
@@ -212,6 +315,11 @@ void main() {
         find.textContaining('Tax Invoice Preview • #PE-2612-027'),
         findsOneWidget,
       );
+      final twoUpChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, '2-Up Landscape'),
+      );
+      expect(twoUpChip.selected, isTrue);
+      expect(find.textContaining('Prev Due:'), findsNothing);
       expect(find.textContaining('CGST:'), findsWidgets);
       expect(find.textContaining('Without GST'), findsNothing);
       expect(find.textContaining('With GST'), findsNothing);
