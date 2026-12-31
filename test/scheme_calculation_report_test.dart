@@ -19,6 +19,7 @@ import 'package:daily_collection_app/services/scheme_calculation_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/erp_accounting_panel.dart';
+import 'package:daily_collection_app/widgets/erp_sales_invoice_editor_dialog.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -75,7 +76,9 @@ void main() {
       final billDateIn = DateTime(2026, 12, 20);
       final billDateOut = DateTime(2026, 11, 10);
 
-      // 1. Billing invoice with 10% discount on Dettol (5*100*10% = 50) + 1 free Dettol unit (100) + Wipro 20% discount (2*50*20% = 20)
+      // 1. Billing invoice (GST-inclusive Sale Rate basis):
+      //    Dettol (rate=100, gst=5% -> 105): 5 paid * 105 * 10% = 52.50 + 1 free * 105 (ignores mrp=999!) = 105.00
+      //    Wipro Santoor (rate=50, gst=5% -> 52.5): 2 paid * 52.5 * 20% = 21.00
       final bill1 = SalesBillModel(
         id: 'sb_sc_1',
         billNumber: 'P2627001',
@@ -112,6 +115,7 @@ void main() {
             unitsPerCase: 180,
             units: 1,
             rate: 0.0,
+            mrp: 999.0,
             schemeOffer: 'COMBO FREE',
             isSchemeFree: true,
           ),
@@ -157,7 +161,8 @@ void main() {
         ],
       );
 
-      // 2. Billed order (must NOT double count under allCombined) + Unbilled Booked order with Durex 25% discount (2*80*25% = 40) + 1 free Durex (80)
+      // 2. Billed order (must NOT double count under allCombined) + Unbilled Booked order:
+      //    Durex (rate=80, gst=12% -> 89.60): 2 paid * 89.60 * 25% = 44.80 + 1 free * 89.60 = 89.60 => 134.40
       final alreadyBilledOrd = SalesOrderModel(
         id: 'ord_billed_already',
         orderNumber: 'ORD-100',
@@ -230,7 +235,7 @@ void main() {
         ],
       );
 
-      // Filter by Reckitt + Dec date range -> Dettol (150) + Durex (120) = 270; Wipro excluded, Nov excluded!
+      // Filter by Reckitt + Dec date range -> Dettol (157.50) + Durex (134.40) = 291.90; Wipro excluded, Nov excluded!
       final reckittDec = SchemeCalculationService.calculate(
         salesBills: [bill1, oldBill],
         salesOrders: [alreadyBilledOrd, openOrder],
@@ -243,18 +248,18 @@ void main() {
 
       expect(reckittDec.totalVouchers, 2);
       expect(reckittDec.totalStores, 2);
-      expect(reckittDec.totalDiscountScheme, closeTo(90.0, 0.01)); // 50 + 40
-      expect(reckittDec.totalFreeGiftValue, closeTo(180.0, 0.01)); // 100 + 80
-      expect(reckittDec.totalSchemeValue, closeTo(270.0, 0.01));
-      expect(reckittDec.totalBillingScheme, closeTo(150.0, 0.01));
-      expect(reckittDec.totalSalesmanScheme, closeTo(120.0, 0.01));
+      expect(reckittDec.totalDiscountScheme, closeTo(97.30, 0.01)); // 52.50 + 44.80
+      expect(reckittDec.totalFreeGiftValue, closeTo(194.60, 0.01)); // 105.00 + 89.60
+      expect(reckittDec.totalSchemeValue, closeTo(291.90, 0.01));
+      expect(reckittDec.totalBillingScheme, closeTo(157.50, 0.01));
+      expect(reckittDec.totalSalesmanScheme, closeTo(134.40, 0.01));
 
       expect(reckittDec.brands.map((b) => b.brand).toList(), [
         'Dettol',
         'Durex',
       ]);
-      expect(reckittDec.brands[0].totalSchemeValue, closeTo(150.0, 0.01));
-      expect(reckittDec.brands[1].totalSchemeValue, closeTo(120.0, 0.01));
+      expect(reckittDec.brands[0].totalSchemeValue, closeTo(157.50, 0.01));
+      expect(reckittDec.brands[1].totalSchemeValue, closeTo(134.40, 0.01));
       expect(reckittDec.products.length, 2);
 
       // Verify Excel & PDF generation
@@ -512,6 +517,15 @@ void main() {
       expect(find.byKey(const ValueKey('scheme_calc_pdf_btn')), findsOneWidget);
       expect(find.text('P2627055'), findsOneWidget);
       expect(find.text('ORD-UI-9'), findsOneWidget);
+
+      // Verify user can open a bill directly from the Scheme Calculation report
+      final openBillBtn = find.byKey(const ValueKey('scheme_open_bill_sb_ui_1'));
+      expect(openBillBtn, findsOneWidget);
+      await tester.ensureVisible(openBillBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(openBillBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(ErpSalesInvoiceEditorDialog), findsOneWidget);
     },
   );
 }

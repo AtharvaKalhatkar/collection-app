@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../models/erp_billing_models.dart';
+import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/scheme_calculation_service.dart';
 import '../utils/file_download/file_download.dart';
+import 'erp_sales_invoice_editor_dialog.dart';
 
 enum _SchemeViewMode { voucherWise, brandWise, productWise }
 
@@ -160,6 +163,81 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
     }
   }
 
+  Future<void> _openVoucher(
+    BuildContext ctx,
+    CollectionProvider provider, {
+    required String sourceChannel,
+    required String voucherId,
+    required String voucherNo,
+    bool popDialogIfEdited = false,
+  }) async {
+    SalesBillModel? targetBill;
+    SalesOrderModel? targetOrder;
+
+    if (sourceChannel == 'Billing') {
+      for (final b in provider.salesBills) {
+        if (b.id == voucherId ||
+            (voucherNo.isNotEmpty && b.billNumber == voucherNo)) {
+          targetBill = b;
+          break;
+        }
+      }
+    } else {
+      for (final b in provider.salesBills) {
+        if ((b.orderId ?? '').trim() == voucherId &&
+            b.status.trim().toLowerCase() != 'cancelled') {
+          targetBill = b;
+          break;
+        }
+      }
+      if (targetBill == null) {
+        for (final o in provider.salesOrders) {
+          if (o.id == voucherId ||
+              (voucherNo.isNotEmpty && o.orderNumber == voucherNo)) {
+            targetOrder = o;
+            break;
+          }
+        }
+      }
+    }
+
+    if (targetBill != null &&
+        targetBill.status.trim().toLowerCase() == 'cancelled') {
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(content: Text('Bill $voucherNo is cancelled.')),
+        );
+      }
+      return;
+    }
+
+    if (targetBill == null && targetOrder == null) {
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(content: Text('Voucher $voucherNo not found.')),
+        );
+      }
+      return;
+    }
+
+    final savedBill = await ErpSalesInvoiceEditorDialog.show(
+      ctx,
+      existingBill: targetBill,
+      sourceOrder: targetOrder,
+    );
+    if (savedBill != null && ctx.mounted) {
+      ScaffoldMessenger.of(ctx).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF15803D),
+          content: Text('Sales Bill #${savedBill.billNumber} updated.'),
+        ),
+      );
+      if (popDialogIfEdited && Navigator.of(ctx).canPop()) {
+        Navigator.of(ctx).pop();
+      }
+    }
+  }
+
   Future<void> _openInDetailModal(
     SchemeCalculationResult result, {
     SchemeVoucherSummary? voucher,
@@ -167,6 +245,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
     SchemeProductSummary? product,
     required String Function(String text) displayFormatter,
   }) async {
+    final provider = context.read<CollectionProvider>();
     final baseLines = voucher?.lines ??
         brand?.lines ??
         product?.lines ??
@@ -185,9 +264,18 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
         title: scopedTitle,
         result: result,
         initialLines: baseLines,
+        initialVoucher: voucher,
         initialBrandFilter: brand?.brand,
-        initialTab: product != null ? 1 : 0,
+        initialTab: (voucher != null || product != null) ? 2 : 0,
         displayFormatter: displayFormatter,
+        onOpenVoucher: (src, id, no) => _openVoucher(
+          dlgCtx,
+          provider,
+          sourceChannel: src,
+          voucherId: id,
+          voucherNo: no,
+          popDialogIfEdited: true,
+        ),
         onExportExcel: (b, p, l, tag) => _downloadExcel(
           dlgCtx,
           result,
@@ -485,7 +573,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
                     _kpiPill(
                       'Total Scheme Given',
                       '₹${_money(result.totalSchemeValue)}',
-                      '${result.overallSchemePercent.toStringAsFixed(1)}% of Gross',
+                      '${result.overallSchemePercent.toStringAsFixed(1)}% of Gross (Incl. GST)',
                       const Color(0xFF0F766E),
                     ),
                     _kpiPill(
@@ -581,6 +669,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
                 switch (_viewMode) {
                   _SchemeViewMode.voucherWise => _buildVoucherTable(
                     result,
+                    provider,
                     display,
                   ),
                   _SchemeViewMode.brandWise => _buildBrandTable(
@@ -634,6 +723,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
 
   Widget _buildVoucherTable(
     SchemeCalculationResult result,
+    CollectionProvider provider,
     String Function(String) display,
   ) {
     return SingleChildScrollView(
@@ -644,7 +734,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
           headingRowHeight: 38,
           dataRowMinHeight: 42,
           dataRowMaxHeight: 54,
-          columnSpacing: 18,
+          columnSpacing: 14,
           columns: const [
             DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold))),
             DataColumn(label: Text('Source', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -656,7 +746,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
             DataColumn(label: Text('Disc Scheme ₹', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
             DataColumn(label: Text('Free Value ₹', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
             DataColumn(label: Text('Total Scheme ₹', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
-            DataColumn(label: Text('Detail', style: TextStyle(fontWeight: FontWeight.bold))),
+            DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
           ],
           rows: [
             for (final v in result.vouchers)
@@ -692,7 +782,55 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
                       ),
                     ),
                   ),
-                  DataCell(Text(v.voucherNo, style: const TextStyle(fontWeight: FontWeight.w700))),
+                  DataCell(
+                    Tooltip(
+                      message: v.sourceChannel == 'Billing'
+                          ? 'Click to open Sales Bill ${v.voucherNo}'
+                          : 'Click to open Order ${v.voucherNo} in Billing',
+                      child: InkWell(
+                        key: ValueKey('scheme_voucher_link_${v.voucherId}'),
+                        borderRadius: BorderRadius.circular(5),
+                        onTap: () => _openVoucher(
+                          context,
+                          provider,
+                          sourceChannel: v.sourceChannel,
+                          voucherId: v.voucherId,
+                          voucherNo: v.voucherNo,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: const Color(0xFF93C5FD),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.receipt_long_outlined,
+                                size: 13,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                v.voucherNo,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1D4ED8),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   DataCell(Text(display(v.shopName))),
                   DataCell(Text(v.salesmanName)),
                   DataCell(Text(v.brands.join(', '))),
@@ -709,14 +847,47 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
                     ),
                   ),
                   DataCell(
-                    OutlinedButton(
-                      key: ValueKey('scheme_voucher_detail_${v.voucherId}'),
-                      onPressed: () => _openInDetailModal(
-                        result,
-                        voucher: v,
-                        displayFormatter: display,
-                      ),
-                      child: const Text('In Detail'),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton.icon(
+                          key: ValueKey('scheme_open_bill_${v.voucherId}'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1D4ED8),
+                            side: const BorderSide(color: Color(0xFF93C5FD)),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                          ),
+                          onPressed: () => _openVoucher(
+                            context,
+                            provider,
+                            sourceChannel: v.sourceChannel,
+                            voucherId: v.voucherId,
+                            voucherNo: v.voucherNo,
+                          ),
+                          icon: const Icon(
+                            Icons.receipt_long_outlined,
+                            size: 15,
+                          ),
+                          label: Text(
+                            v.sourceChannel == 'Billing'
+                                ? 'Open Bill'
+                                : 'Open Order',
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton(
+                          key: ValueKey('scheme_voucher_detail_${v.voucherId}'),
+                          onPressed: () => _openInDetailModal(
+                            result,
+                            voucher: v,
+                            displayFormatter: display,
+                          ),
+                          child: const Text('In Detail'),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -739,7 +910,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
           headingRowHeight: 38,
           dataRowMinHeight: 42,
           dataRowMaxHeight: 54,
-          columnSpacing: 18,
+          columnSpacing: 14,
           columns: const [
             DataColumn(label: Text('Brand', style: TextStyle(fontWeight: FontWeight.bold))),
             DataColumn(label: Text('Company', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -823,7 +994,7 @@ class _ErpSchemeCalculationPanelState extends State<ErpSchemeCalculationPanel> {
           headingRowHeight: 38,
           dataRowMinHeight: 42,
           dataRowMaxHeight: 54,
-          columnSpacing: 18,
+          columnSpacing: 14,
           columns: const [
             DataColumn(label: Text('Product / SKU', style: TextStyle(fontWeight: FontWeight.bold))),
             DataColumn(label: Text('Brand', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -893,9 +1064,15 @@ class _SchemeInDetailDialog extends StatefulWidget {
   final String title;
   final SchemeCalculationResult result;
   final List<SchemeLineRecord> initialLines;
+  final SchemeVoucherSummary? initialVoucher;
   final String? initialBrandFilter;
   final int initialTab;
   final String Function(String text) displayFormatter;
+  final Future<void> Function(
+    String sourceChannel,
+    String voucherId,
+    String voucherNo,
+  ) onOpenVoucher;
   final Future<void> Function(
     List<SchemeBrandSummary> brands,
     List<SchemeProductSummary> products,
@@ -913,9 +1090,11 @@ class _SchemeInDetailDialog extends StatefulWidget {
     required this.title,
     required this.result,
     required this.initialLines,
+    this.initialVoucher,
     this.initialBrandFilter,
     this.initialTab = 0,
     required this.displayFormatter,
+    required this.onOpenVoucher,
     required this.onExportExcel,
     required this.onExportPdf,
   });
@@ -999,6 +1178,26 @@ class _SchemeInDetailDialogState extends State<_SchemeInDetailDialog> {
                       ],
                     ),
                   ),
+                  if (widget.initialVoucher != null) ...[
+                    FilledButton.icon(
+                      key: const ValueKey('scheme_detail_header_open_bill_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF1D4ED8),
+                      ),
+                      onPressed: () => widget.onOpenVoucher(
+                        widget.initialVoucher!.sourceChannel,
+                        widget.initialVoucher!.voucherId,
+                        widget.initialVoucher!.voucherNo,
+                      ),
+                      icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                      label: Text(
+                        widget.initialVoucher!.sourceChannel == 'Billing'
+                            ? 'Open Bill'
+                            : 'Open Order',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   FilledButton.icon(
                     key: const ValueKey('scheme_detail_excel_btn'),
                     style: FilledButton.styleFrom(
@@ -1221,24 +1420,111 @@ class _SchemeInDetailDialogState extends State<_SchemeInDetailDialog> {
                           DataColumn(label: Text('Product', style: TextStyle(fontWeight: FontWeight.bold))),
                           DataColumn(label: Text('Scheme', style: TextStyle(fontWeight: FontWeight.bold))),
                           DataColumn(label: Text('Total Scheme ₹', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
+                          DataColumn(label: Text('Bill', style: TextStyle(fontWeight: FontWeight.bold))),
                         ],
                         rows: [
-                          for (final l in scopedLines)
+                          for (final entry in scopedLines.asMap().entries)
                             DataRow(
                               cells: [
-                                DataCell(Text(DateFormat('dd-MMM-yyyy').format(l.date))),
-                                DataCell(Text(l.subSourceLabel)),
-                                DataCell(Text(l.voucherNo)),
-                                DataCell(Text(widget.displayFormatter(l.shopName))),
-                                DataCell(Text(l.salesmanName)),
-                                DataCell(Text(l.displayName)),
-                                DataCell(Text(l.schemeTag)),
                                 DataCell(
                                   Text(
-                                    '₹${_money(l.totalSchemeValue)}',
+                                    DateFormat(
+                                      'dd-MMM-yyyy',
+                                    ).format(entry.value.date),
+                                  ),
+                                ),
+                                DataCell(Text(entry.value.subSourceLabel)),
+                                DataCell(
+                                  InkWell(
+                                    key: ValueKey(
+                                      'scheme_detail_voucher_link_${entry.key}',
+                                    ),
+                                    borderRadius: BorderRadius.circular(5),
+                                    onTap: () => widget.onOpenVoucher(
+                                      entry.value.sourceChannel,
+                                      entry.value.voucherId,
+                                      entry.value.voucherNo,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEFF6FF),
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(
+                                          color: const Color(0xFF93C5FD),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.receipt_long_outlined,
+                                            size: 13,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            entry.value.voucherNo,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF1D4ED8),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                DataCell(
+                                  Text(
+                                    widget.displayFormatter(
+                                      entry.value.shopName,
+                                    ),
+                                  ),
+                                ),
+                                DataCell(Text(entry.value.salesmanName)),
+                                DataCell(Text(entry.value.displayName)),
+                                DataCell(Text(entry.value.schemeTag)),
+                                DataCell(
+                                  Text(
+                                    '₹${_money(entry.value.totalSchemeValue)}',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
                                       color: Color(0xFF0F766E),
+                                    ),
+                                  ),
+                                ),
+                                DataCell(
+                                  OutlinedButton.icon(
+                                    key: ValueKey(
+                                      'scheme_detail_open_bill_${entry.key}',
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF1D4ED8),
+                                      side: const BorderSide(
+                                        color: Color(0xFF93C5FD),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed: () => widget.onOpenVoucher(
+                                      entry.value.sourceChannel,
+                                      entry.value.voucherId,
+                                      entry.value.voucherNo,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.receipt_long_outlined,
+                                      size: 14,
+                                    ),
+                                    label: Text(
+                                      entry.value.sourceChannel == 'Billing'
+                                          ? 'Open Bill'
+                                          : 'Open Order',
                                     ),
                                   ),
                                 ),

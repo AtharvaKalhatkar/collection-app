@@ -78,10 +78,9 @@ class SchemeLineRecord {
 
   double get totalSchemeValue => discountSchemeAmount + freeGiftValue;
 
-  double get totalSchemeWithGst {
-    final taxMultiplier = 1.0 + (gstPercent.clamp(0.0, 40.0) / 100.0);
-    return totalSchemeValue * taxMultiplier;
-  }
+  /// Monetary amounts on [SchemeLineRecord] are computed on Sale Rate (Incl. GST),
+  /// so [totalSchemeWithGst] aliases [totalSchemeValue] directly.
+  double get totalSchemeWithGst => totalSchemeValue;
 
   double get effectiveSchemePercent {
     final base = grossAmount + freeGiftValue;
@@ -364,23 +363,121 @@ class SchemeCalculationService {
     return true;
   }
 
-  static double _resolveCatalogRate({
+  static Map<String, CatalogProduct> _buildCatalogNameIndex() {
+    final map = <String, CatalogProduct>{};
+    for (final p in OrderCatalogService.allProducts) {
+      final clean = p.name.trim().toLowerCase();
+      if (clean.isNotEmpty) {
+        map.putIfAbsent(clean, () => p);
+      }
+    }
+    return map;
+  }
+
+  static CatalogProduct? _resolveCatalogProduct({
+    required String productId,
+    required String productName,
+    required Map<String, CatalogProduct> byNameIndex,
+  }) {
+    final byId = OrderCatalogService.findProductById(productId);
+    if (byId != null) return byId;
+    final cleanName = productName.trim().toLowerCase();
+    if (cleanName.isNotEmpty) {
+      return byNameIndex[cleanName];
+    }
+    return null;
+  }
+
+  static ({Map<String, double> rates, Map<String, double> gsts})
+  _indexVoucherPaidItems(
+    Iterable<
+      ({
+        String productId,
+        String? variantLabel,
+        bool isFree,
+        double rate,
+        double gstPercent,
+      })
+    >
+    items,
+  ) {
+    final rates = <String, double>{};
+    final gsts = <String, double>{};
+    for (final it in items) {
+      if (it.isFree) continue;
+      final cleanId = it.productId.trim();
+      final exactKey =
+          '$cleanId::${(it.variantLabel ?? '').trim().toLowerCase()}';
+      final baseKey = '$cleanId::';
+      if (it.rate > 0) {
+        rates[exactKey] = it.rate;
+        rates.putIfAbsent(baseKey, () => it.rate);
+      }
+      if (it.gstPercent > 0) {
+        gsts[exactKey] = it.gstPercent;
+        gsts.putIfAbsent(baseKey, () => it.gstPercent);
+      }
+    }
+    return (rates: rates, gsts: gsts);
+  }
+
+  /// Resolves taxable Sale Rate per unit.
+  /// When [preferExplicitOverCatalog] is false (free scheme items), sibling
+  /// paid sale rate or catalog sale rate takes strict precedence over any
+  /// explicit fallback / MRP so free units always value at Sale Rate.
+  static double _resolveSaleRate({
     required String productId,
     String? variantLabel,
     required Map<String, double> sameVoucherPaidRates,
-    required double fallbackRate,
+    double explicitSaleRate = 0.0,
+    bool preferExplicitOverCatalog = true,
+    double fallbackMrp = 0.0,
+    CatalogProduct? catalogProduct,
   }) {
-    if (fallbackRate > 0) return fallbackRate;
-    final key = '${productId.trim()}::${(variantLabel ?? '').trim().toLowerCase()}';
-    final fromSibling = sameVoucherPaidRates[key] ?? sameVoucherPaidRates['${productId.trim()}::'];
-    if (fromSibling != null && fromSibling > 0) return fromSibling;
-    final prod = OrderCatalogService.findProductById(productId);
-    if (prod != null) {
-      final resolved = prod.resolveVariant(prod.variantByLabel(variantLabel));
-      if (resolved.rate > 0) return resolved.rate;
-      if (resolved.mrp > 0) return resolved.mrp;
+    if (preferExplicitOverCatalog && explicitSaleRate > 0) {
+      return explicitSaleRate;
     }
-    return 0.0;
+    final cleanId = productId.trim();
+    final vKey = (variantLabel ?? '').trim().toLowerCase();
+    final fromSibling =
+        sameVoucherPaidRates['$cleanId::$vKey'] ??
+        sameVoucherPaidRates['$cleanId::'];
+    if (fromSibling != null && fromSibling > 0) return fromSibling;
+    final prod =
+        catalogProduct ?? OrderCatalogService.findProductById(productId);
+    final resolved = prod?.resolveVariant(prod.variantByLabel(variantLabel));
+    if (resolved != null && resolved.rate > 0) return resolved.rate;
+    if (explicitSaleRate > 0) return explicitSaleRate;
+    if (resolved != null && resolved.mrp > 0) return resolved.mrp;
+    return fallbackMrp > 0 ? fallbackMrp : 0.0;
+  }
+
+  static double _resolveGstPercent({
+    required double explicitGst,
+    required String productId,
+    String? variantLabel,
+    required Map<String, double> sameVoucherPaidGsts,
+    CatalogProduct? catalogProduct,
+  }) {
+    if (explicitGst > 0) return explicitGst.clamp(0.0, 40.0).toDouble();
+    final cleanId = productId.trim();
+    final vKey = (variantLabel ?? '').trim().toLowerCase();
+    final fromSibling =
+        sameVoucherPaidGsts['$cleanId::$vKey'] ??
+        sameVoucherPaidGsts['$cleanId::'];
+    if (fromSibling != null && fromSibling > 0) {
+      return fromSibling.clamp(0.0, 40.0).toDouble();
+    }
+    final prod =
+        catalogProduct ?? OrderCatalogService.findProductById(productId);
+    final catGst = prod?.gstPercent ?? 0.0;
+    return catGst > 0 ? catGst.clamp(0.0, 40.0).toDouble() : 0.0;
+  }
+
+  static double _rateWithGst(double taxableRate, double gstPercent) {
+    if (taxableRate <= 0) return 0.0;
+    final clampedGst = gstPercent.clamp(0.0, 40.0);
+    return taxableRate * (1.0 + (clampedGst / 100.0));
   }
 
   static SchemeCalculationResult calculate({
@@ -415,6 +512,7 @@ class SchemeCalculationService {
         if ((b.orderId ?? '').trim().isNotEmpty) b.orderId!.trim(),
     };
 
+    final catalogByName = _buildCatalogNameIndex();
     final candidateLines = <SchemeLineRecord>[];
 
     void addLineIfQualifies(SchemeLineRecord rec) {
@@ -431,14 +529,17 @@ class SchemeCalculationService {
         }
         if (!_inRange(bill.billDate, fromDate, toDate)) continue;
 
-        final paidRateLookup = <String, double>{};
-        for (final it in bill.items) {
-          if (!it.isSchemeFree && it.rate > 0) {
-            paidRateLookup['${it.productId.trim()}::${(it.variantLabel ?? '').trim().toLowerCase()}'] =
-                it.rate;
-            paidRateLookup.putIfAbsent('${it.productId.trim()}::', () => it.rate);
-          }
-        }
+        final paidLookup = _indexVoucherPaidItems(
+          bill.items.map(
+            (it) => (
+              productId: it.productId,
+              variantLabel: it.variantLabel,
+              isFree: it.isSchemeFree,
+              rate: it.rate,
+              gstPercent: it.gstPercent,
+            ),
+          ),
+        );
 
         final salesman = bill.salesmanName.trim().isNotEmpty
             ? bill.salesmanName.trim()
@@ -451,7 +552,11 @@ class SchemeCalculationService {
             : 'Direct Billing';
 
         for (final item in bill.items) {
-          final prod = OrderCatalogService.findProductById(item.productId);
+          final prod = _resolveCatalogProduct(
+            productId: item.productId,
+            productName: item.productName,
+            byNameIndex: catalogByName,
+          );
           final supplierCo = item.company.trim().isNotEmpty
               ? item.company.trim()
               : (prod?.company.trim().isNotEmpty == true
@@ -468,16 +573,24 @@ class SchemeCalculationService {
           if (qty <= 0) continue;
 
           if (item.isSchemeFree) {
-            final unitRate = _resolveCatalogRate(
+            final taxableRate = _resolveSaleRate(
               productId: item.productId,
               variantLabel: item.variantLabel,
-              sameVoucherPaidRates: paidRateLookup,
-              fallbackRate: item.rate > 0 ? item.rate : item.mrp,
+              sameVoucherPaidRates: paidLookup.rates,
+              explicitSaleRate: item.rate,
+              preferExplicitOverCatalog: false,
+              fallbackMrp: item.mrp,
+              catalogProduct: prod,
             );
-            final gstPct = item.gstPercent > 0
-                ? item.gstPercent
-                : (prod?.gstPercent ?? 0.0);
-            final freeVal = qty * unitRate;
+            final gstPct = _resolveGstPercent(
+              explicitGst: item.gstPercent,
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidGsts: paidLookup.gsts,
+              catalogProduct: prod,
+            );
+            final unitRateWithGst = _rateWithGst(taxableRate, gstPct);
+            final freeVal = qty * unitRateWithGst;
             final tag = item.schemeOffer.trim().isNotEmpty
                 ? item.schemeOffer.trim()
                 : 'Free Qty ($qty UT)';
@@ -502,7 +615,7 @@ class SchemeCalculationService {
                 unitsPerCase: item.safeUnitsPerCase,
                 paidUnits: 0,
                 freeUnits: qty,
-                unitRate: unitRate,
+                unitRate: unitRateWithGst,
                 gstPercent: gstPct,
                 discountPercent: 0.0,
                 grossAmount: 0.0,
@@ -516,7 +629,23 @@ class SchemeCalculationService {
 
           if (item.discountPercent > 0.0001) {
             final pct = item.discountPercent.clamp(0.0, 100.0).toDouble();
-            final discVal = item.discountAmount;
+            final taxableRate = _resolveSaleRate(
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidRates: paidLookup.rates,
+              explicitSaleRate: item.rate,
+              catalogProduct: prod,
+            );
+            final gstPct = _resolveGstPercent(
+              explicitGst: item.gstPercent,
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidGsts: paidLookup.gsts,
+              catalogProduct: prod,
+            );
+            final unitRateWithGst = _rateWithGst(taxableRate, gstPct);
+            final grossWithGst = qty * unitRateWithGst;
+            final discVal = grossWithGst * (pct / 100.0);
             final tag = OrderItem.formatDiscountPercent(pct);
             addLineIfQualifies(
               SchemeLineRecord(
@@ -539,10 +668,10 @@ class SchemeCalculationService {
                 unitsPerCase: item.safeUnitsPerCase,
                 paidUnits: qty,
                 freeUnits: 0,
-                unitRate: item.rate,
-                gstPercent: item.gstPercent,
+                unitRate: unitRateWithGst,
+                gstPercent: gstPct,
                 discountPercent: pct,
-                grossAmount: item.grossAmount,
+                grossAmount: grossWithGst,
                 discountSchemeAmount: discVal,
                 freeGiftValue: 0.0,
                 schemeTag: item.schemeOffer.trim().isNotEmpty
@@ -570,14 +699,17 @@ class SchemeCalculationService {
         }
         if (!_inRange(ord.orderDate, fromDate, toDate)) continue;
 
-        final paidRateLookup = <String, double>{};
-        for (final it in ord.items) {
-          if (!it.isFreeGift && it.rate > 0) {
-            paidRateLookup['${it.productId.trim()}::${(it.variantLabel ?? '').trim().toLowerCase()}'] =
-                it.rate;
-            paidRateLookup.putIfAbsent('${it.productId.trim()}::', () => it.rate);
-          }
-        }
+        final paidLookup = _indexVoucherPaidItems(
+          ord.items.map(
+            (it) => (
+              productId: it.productId,
+              variantLabel: it.variantLabel,
+              isFree: it.isFreeGift,
+              rate: it.rate,
+              gstPercent: it.gstPercent,
+            ),
+          ),
+        );
 
         final salesman = ord.salesmanName.trim().isNotEmpty
             ? ord.salesmanName.trim()
@@ -585,7 +717,11 @@ class SchemeCalculationService {
         final subSource = 'Order (${ord.status})';
 
         for (final item in ord.items) {
-          final prod = OrderCatalogService.findProductById(item.productId);
+          final prod = _resolveCatalogProduct(
+            productId: item.productId,
+            productName: item.productName,
+            byNameIndex: catalogByName,
+          );
           final supplierCo = item.company.trim().isNotEmpty
               ? item.company.trim()
               : (prod?.company.trim().isNotEmpty == true
@@ -602,15 +738,22 @@ class SchemeCalculationService {
           if (qty <= 0) continue;
 
           if (item.isFreeGift) {
-            final unitRate = _resolveCatalogRate(
+            final taxableRate = _resolveSaleRate(
               productId: item.productId,
               variantLabel: item.variantLabel,
-              sameVoucherPaidRates: paidRateLookup,
-              fallbackRate: item.rate,
+              sameVoucherPaidRates: paidLookup.rates,
+              explicitSaleRate: item.rate,
+              preferExplicitOverCatalog: false,
+              catalogProduct: prod,
             );
-            final gstPct = item.gstPercent > 0
-                ? item.gstPercent
-                : (prod?.gstPercent ?? 0.0);
+            final gstPct = _resolveGstPercent(
+              explicitGst: item.gstPercent,
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidGsts: paidLookup.gsts,
+              catalogProduct: prod,
+            );
+            final unitRateWithGst = _rateWithGst(taxableRate, gstPct);
             addLineIfQualifies(
               SchemeLineRecord(
                 sourceChannel: 'Salesman Order',
@@ -632,12 +775,12 @@ class SchemeCalculationService {
                 unitsPerCase: item.unitsPerCase > 0 ? item.unitsPerCase : 1,
                 paidUnits: 0,
                 freeUnits: qty,
-                unitRate: unitRate,
+                unitRate: unitRateWithGst,
                 gstPercent: gstPct,
                 discountPercent: 0.0,
                 grossAmount: 0.0,
                 discountSchemeAmount: 0.0,
-                freeGiftValue: qty * unitRate,
+                freeGiftValue: qty * unitRateWithGst,
                 schemeTag: 'Free Gift ($qty UT)',
               ),
             );
@@ -646,6 +789,23 @@ class SchemeCalculationService {
 
           final effPct = item.effectiveDiscountPercent;
           if (effPct > 0.0001) {
+            final taxableRate = _resolveSaleRate(
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidRates: paidLookup.rates,
+              explicitSaleRate: item.rate,
+              catalogProduct: prod,
+            );
+            final gstPct = _resolveGstPercent(
+              explicitGst: item.gstPercent,
+              productId: item.productId,
+              variantLabel: item.variantLabel,
+              sameVoucherPaidGsts: paidLookup.gsts,
+              catalogProduct: prod,
+            );
+            final unitRateWithGst = _rateWithGst(taxableRate, gstPct);
+            final grossWithGst = qty * unitRateWithGst;
+            final discVal = grossWithGst * (effPct / 100.0);
             addLineIfQualifies(
               SchemeLineRecord(
                 sourceChannel: 'Salesman Order',
@@ -667,11 +827,11 @@ class SchemeCalculationService {
                 unitsPerCase: item.unitsPerCase > 0 ? item.unitsPerCase : 1,
                 paidUnits: qty,
                 freeUnits: 0,
-                unitRate: item.rate,
-                gstPercent: item.gstPercent,
+                unitRate: unitRateWithGst,
+                gstPercent: gstPct,
                 discountPercent: effPct,
-                grossAmount: item.grossSubtotal,
-                discountSchemeAmount: item.discountAmount,
+                grossAmount: grossWithGst,
+                discountSchemeAmount: discVal,
                 freeGiftValue: 0.0,
                 schemeTag: item.schemeShareSummary.isNotEmpty
                     ? item.schemeShareSummary
@@ -1105,8 +1265,8 @@ class SchemeCalculationService {
       'Stores',
       'Paid Units',
       'Free Units',
-      'Avg Rate (Rs.)',
-      'Gross Sale (Rs.)',
+      'Avg Rate Incl. GST (Rs.)',
+      'Gross Incl. GST (Rs.)',
       'Discount Scheme (Rs.)',
       'Free Gift Value (Rs.)',
       'Total Scheme (Rs.)',
@@ -1162,8 +1322,8 @@ class SchemeCalculationService {
       'Scheme Tag',
       'Paid Units',
       'Free Units',
-      'Rate (Rs.)',
-      'Gross (Rs.)',
+      'Rate Incl. GST (Rs.)',
+      'Gross Incl. GST (Rs.)',
       'Disc %',
       'Discount Scheme (Rs.)',
       'Free Gift Value (Rs.)',
@@ -1284,7 +1444,7 @@ class SchemeCalculationService {
                   ),
                   pw.Text(
                     sanitizePdfText(
-                      'Firm: ${result.firmLabel} | Supplier Co: ${result.supplierCompanyLabel} | Period: ${formatPeriodLabel(result.fromDate, result.toDate)} | Source: ${result.sourceFilter.label}',
+                      'Firm: ${result.firmLabel} | Supplier Co: ${result.supplierCompanyLabel} | Period: ${formatPeriodLabel(result.fromDate, result.toDate)} | Source: ${result.sourceFilter.label} | Rate Basis: Sale Rate (Incl. GST)',
                     ),
                     style: const pw.TextStyle(
                       fontSize: 8,
