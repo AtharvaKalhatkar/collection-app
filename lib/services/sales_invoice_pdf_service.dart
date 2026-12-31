@@ -109,11 +109,13 @@ class SalesInvoicePdfService {
   static Future<Uint8List> generateSalesInvoicePdfBytes(
     SalesBillModel bill, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
     List<({String billNumber, double balanceDue})>? previousDues,
   }) async {
     return generateCombinedSalesInvoicesPdfBytes(
       [bill],
       twoUpLandscape: twoUpLandscape,
+      singleCopy: singleCopy,
       previousDuesByBillId: previousDues == null
           ? null
           : {bill.id: previousDues},
@@ -123,6 +125,7 @@ class SalesInvoicePdfService {
   static Future<Uint8List> generateCombinedSalesInvoicesPdfBytes(
     List<SalesBillModel> bills, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
     Map<String, List<({String billNumber, double balanceDue})>>?
     previousDuesByBillId,
   }) async {
@@ -187,6 +190,7 @@ class SalesInvoicePdfService {
         bill,
         fonts: fonts,
         twoUpLandscape: twoUpLandscape,
+        singleCopy: singleCopy,
         shapedImages: shapedImages,
         previousDues: resolvedPreviousDues[bill.id] ?? const [],
       );
@@ -205,6 +209,7 @@ class SalesInvoicePdfService {
     })
     fonts,
     required bool twoUpLandscape,
+    bool singleCopy = false,
     Map<String, ShapedPdfTextImage> shapedImages = const {},
     List<({String billNumber, double balanceDue})> previousDues = const [],
   }) {
@@ -536,6 +541,22 @@ class SalesInvoicePdfService {
           plan = compactPlan;
         }
       }
+      // When Single Copy uses 2-Up Landscape (Left = first chunk, Right = serial
+      // continuation on the SAME sheet), fit up to ~54 items onto 1 sheet if 2
+      // slots barely overflowed onto a 3rd slot.
+      if (singleCopy && plan.pages.length > 2) {
+        final singleSheetPlan = planPages(
+          contentSize: 5.7,
+          detailSize: 5.3,
+          headerContentSize: 5.9,
+          headerDetailSize: 5.4,
+          rowVertPad: 0.7,
+          compactChrome: true,
+        );
+        if (singleSheetPlan.pages.length < plan.pages.length) {
+          plan = singleSheetPlan;
+        }
+      }
     } else if (plan.pages.length > 1) {
       const a4SinglePagePresets = <
           ({
@@ -577,6 +598,91 @@ class SalesInvoicePdfService {
       horizontal: 1.5,
       vertical: plan.rowVertPad,
     );
+
+    if (twoUpLandscape && singleCopy) {
+      for (int i = 0; i < plan.pages.length; i += 2) {
+        final leftChunk = plan.pages[i];
+        final rightChunk = (i + 1 < plan.pages.length)
+            ? plan.pages[i + 1]
+            : null;
+        final String leftTag = plan.pages.length == 1
+            ? (hideGst ? 'INVOICE' : 'TAX INVOICE')
+            : 'PAGE ${i + 1} OF ${plan.pages.length}';
+        final String rightTag = 'PAGE ${i + 2} OF ${plan.pages.length}';
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat.a4.landscape,
+            margin: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            build: (_) => pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                pw.Expanded(
+                  child: _buildTallyInvoiceCopy(
+                    bill: bill,
+                    firmInfo: firmInfo,
+                    copyTag: leftTag,
+                    itemsSlice: leftChunk.slice,
+                    startIndex: leftChunk.startIdx,
+                    showTotals: leftChunk.isLast,
+                    continuationText: rightChunk != null
+                        ? 'Continued on right ->'
+                        : 'Continued on next page',
+                    baseStyle: st.baseStyle,
+                    boldStyle: st.boldStyle,
+                    smallStyle: st.smallStyle,
+                    smallBold: st.smallBold,
+                    headerBaseStyle: st.headerBaseStyle,
+                    headerBoldStyle: st.headerBoldStyle,
+                    headerSmallStyle: st.headerSmallStyle,
+                    headerSmallBold: st.headerSmallBold,
+                    rupeePrefix: rupee,
+                    shapedImages: shapedImages,
+                    buyerMaxWidthPt: 195.0,
+                    previousDues: previousDues,
+                    columnFlexOverride: plan.columnFlex,
+                    rowPadding: rowPadding,
+                    compactChrome: plan.compactChrome,
+                  ),
+                ),
+                _buildCenterCutLine(
+                  st.headerSmallStyle,
+                  label: rightChunk != null ? 'CONT' : 'CUT',
+                ),
+                pw.Expanded(
+                  child: rightChunk == null
+                      ? pw.SizedBox()
+                      : _buildTallyInvoiceCopy(
+                          bill: bill,
+                          firmInfo: firmInfo,
+                          copyTag: rightTag,
+                          itemsSlice: rightChunk.slice,
+                          startIndex: rightChunk.startIdx,
+                          showTotals: rightChunk.isLast,
+                          continuationText: 'Continued on next page',
+                          baseStyle: st.baseStyle,
+                          boldStyle: st.boldStyle,
+                          smallStyle: st.smallStyle,
+                          smallBold: st.smallBold,
+                          headerBaseStyle: st.headerBaseStyle,
+                          headerBoldStyle: st.headerBoldStyle,
+                          headerSmallStyle: st.headerSmallStyle,
+                          headerSmallBold: st.headerSmallBold,
+                          rupeePrefix: rupee,
+                          shapedImages: shapedImages,
+                          buyerMaxWidthPt: 195.0,
+                          previousDues: previousDues,
+                          columnFlexOverride: plan.columnFlex,
+                          rowPadding: rowPadding,
+                          compactChrome: plan.compactChrome,
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     for (final pageChunk in plan.pages) {
       if (twoUpLandscape) {
@@ -676,14 +782,17 @@ class SalesInvoicePdfService {
     }
   }
 
-  static pw.Widget _buildCenterCutLine(pw.TextStyle smallStyle) {
+  static pw.Widget _buildCenterCutLine(
+    pw.TextStyle smallStyle, {
+    String label = 'CUT',
+  }) {
     return pw.Container(
       width: 14,
       margin: const pw.EdgeInsets.symmetric(horizontal: 2),
       child: pw.Column(
         children: [
           pw.Text(
-            'CUT',
+            label,
             style: smallStyle.copyWith(fontSize: 4.5, color: PdfColors.grey600),
           ),
           pw.SizedBox(height: 2),
@@ -1273,6 +1382,7 @@ class SalesInvoicePdfService {
     required List<ErpBillLineItem> itemsSlice,
     required int startIndex,
     required bool showTotals,
+    String continuationText = 'Continued on next page',
     required pw.TextStyle baseStyle,
     required pw.TextStyle boldStyle,
     required pw.TextStyle smallStyle,
@@ -1443,7 +1553,7 @@ class SalesInvoicePdfService {
                     compactChrome ? 1.5 : 3.0,
                   ),
                   child: pw.Text(
-                    showTotals ? prepared.words : 'Continued on next page',
+                    showTotals ? prepared.words : continuationText,
                     style: boldStyle,
                   ),
                 ),
@@ -2473,6 +2583,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     SalesBillModel bill, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
@@ -2480,6 +2591,7 @@ class SalesInvoicePdfService {
       final bytes = await generateSalesInvoicePdfBytes(
         invoice,
         twoUpLandscape: twoUpLandscape,
+        singleCopy: singleCopy,
         previousDues: prevMap[invoice.id],
       );
       final fileName = _safePdfName('Invoice', bill.billNumber);
@@ -2497,6 +2609,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     SalesBillModel bill, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
   }) async {
     try {
       final invoice = _resolveSalesmanPhone(context, bill);
@@ -2504,6 +2617,7 @@ class SalesInvoicePdfService {
       final bytes = await generateSalesInvoicePdfBytes(
         invoice,
         twoUpLandscape: twoUpLandscape,
+        singleCopy: singleCopy,
         previousDues: prevMap[invoice.id],
       );
       final fileName = _safePdfName('Invoice', bill.billNumber);
@@ -2559,7 +2673,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     SalesBillModel bill,
   ) async {
-    bool twoUp = true;
+    bool singleCopy = false;
     final shopDisplay = _bilingualNameDisplay(bill.shopName);
     await showDialog<void>(
       context: context,
@@ -2569,11 +2683,11 @@ class SalesInvoicePdfService {
             const SingleActivator(LogicalKeyboardKey.escape): () =>
                 Navigator.pop(dlgCtx),
             const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
-                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+                printSalesInvoice(ctx, bill, singleCopy: singleCopy),
             const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () =>
-                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+                printSalesInvoice(ctx, bill, singleCopy: singleCopy),
             const SingleActivator(LogicalKeyboardKey.keyP): () =>
-                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+                printSalesInvoice(ctx, bill, singleCopy: singleCopy),
           },
           child: Focus(
             autofocus: true,
@@ -2635,28 +2749,28 @@ class SalesInvoicePdfService {
                             children: [
                               ChoiceChip(
                                 label: const Text(
-                                  '2-Up Landscape (2 Copies)',
+                                  'Double (2 Copies)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
-                                selected: twoUp,
+                                selected: !singleCopy,
                                 onSelected: (_) =>
-                                    setDlgState(() => twoUp = true),
+                                    setDlgState(() => singleCopy = false),
                               ),
                               ChoiceChip(
                                 label: const Text(
-                                  '1 Copy (Single Page)',
+                                  'Single (1 Copy · 2-Up)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
-                                selected: !twoUp,
+                                selected: singleCopy,
                                 onSelected: (_) =>
-                                    setDlgState(() => twoUp = false),
+                                    setDlgState(() => singleCopy = true),
                               ),
                               FilledButton.icon(
                                 key: const ValueKey('preview_dialog_print_btn'),
                                 onPressed: () => printSalesInvoice(
                                   ctx,
                                   bill,
-                                  twoUpLandscape: twoUp,
+                                  singleCopy: singleCopy,
                                 ),
                                 icon: const Icon(
                                   Icons.print_outlined,
@@ -2675,7 +2789,7 @@ class SalesInvoicePdfService {
                                 onPressed: () => downloadSalesInvoicePdf(
                                   ctx,
                                   bill,
-                                  twoUpLandscape: twoUp,
+                                  singleCopy: singleCopy,
                                 ),
                                 icon: const Icon(
                                   Icons.download_outlined,
@@ -2715,7 +2829,7 @@ class SalesInvoicePdfService {
                             )
                           : PdfPreview(
                               key: ValueKey(
-                                'sales_pdf_preview_${bill.id}_$twoUp',
+                                'sales_pdf_preview_${bill.id}_$singleCopy',
                               ),
                               build: (_) {
                                 final invoice = _resolveSalesmanPhone(
@@ -2728,7 +2842,8 @@ class SalesInvoicePdfService {
                                 );
                                 return generateSalesInvoicePdfBytes(
                                   invoice,
-                                  twoUpLandscape: twoUp,
+                                  twoUpLandscape: true,
+                                  singleCopy: singleCopy,
                                   previousDues: prevMap[invoice.id],
                                 );
                               },
@@ -2740,9 +2855,7 @@ class SalesInvoicePdfService {
                               canChangeOrientation: false,
                               canChangePageFormat: false,
                               canDebug: false,
-                              initialPageFormat: twoUp
-                                  ? PdfPageFormat.a4.landscape
-                                  : PdfPageFormat.a4,
+                              initialPageFormat: PdfPageFormat.a4.landscape,
                             ),
                     ),
                   ],
@@ -2989,6 +3102,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     List<SalesBillModel> bills, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
   }) async {
     if (bills.isEmpty) return;
     try {
@@ -2998,6 +3112,7 @@ class SalesInvoicePdfService {
       final bytes = await generateCombinedSalesInvoicesPdfBytes(
         resolvedBills,
         twoUpLandscape: twoUpLandscape,
+        singleCopy: singleCopy,
         previousDuesByBillId: _resolvePreviousDuesMap(context, resolvedBills),
       );
       final fileName = 'Sales_Bills_${bills.length}.pdf';
@@ -3026,6 +3141,7 @@ class SalesInvoicePdfService {
     BuildContext context,
     List<SalesBillModel> bills, {
     bool twoUpLandscape = true,
+    bool singleCopy = false,
   }) async {
     if (bills.isEmpty) return;
     try {
@@ -3035,6 +3151,7 @@ class SalesInvoicePdfService {
       final bytes = await generateCombinedSalesInvoicesPdfBytes(
         resolvedBills,
         twoUpLandscape: twoUpLandscape,
+        singleCopy: singleCopy,
         previousDuesByBillId: _resolvePreviousDuesMap(context, resolvedBills),
       );
       final fileName = 'Sales_Bills_${bills.length}.pdf';

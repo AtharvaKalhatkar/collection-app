@@ -268,7 +268,7 @@ void main() {
   );
 
   test(
-    '1 Copy (Single Page A4) fits 39 real items onto 1 single page without OFFICE COPY while default remains 2-Up Landscape',
+    'Single (1 Copy · 2-Up Landscape) continues serially from Left half to Right half on 1 sheet for 39 items while default remains Double (2 Copies)',
     () async {
       const sampleNames = <String>[
         'DETTOL IN FOAMING HWASH ALOE COCO 250ML Rs.109 CL24',
@@ -316,25 +316,71 @@ void main() {
         grandTotal: 22220.0,
       );
 
-      // Single copy mode (twoUpLandscape: false): 1 copy only + all 39 items on 1 page
+      // Single Copy (2-Up Landscape): Page 1 Left = 1..26 (Continued on right), Page 1 Right = 27..39 (Grand Total) on ONE sheet
       final singlePdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
         bill39,
-        twoUpLandscape: false,
+        twoUpLandscape: true,
+        singleCopy: true,
       );
       final singleText = await _extractPdfText(singlePdf);
       final singlePages =
           singleText.split('\f').where((p) => p.trim().isNotEmpty).toList();
       expect(singlePages.length, 1);
-      expect(singleText, contains('TAX INVOICE'));
+      expect(singleText, contains('PAGE 1 OF 2'));
+      expect(singleText, contains('PAGE 2 OF 2'));
       expect(singleText, isNot(contains('OFFICE COPY')));
       expect(singleText, isNot(contains('CUSTOMER COPY')));
-      expect(singleText, isNot(contains('Continued on next page')));
+      expect(singleText, contains('Continued on right ->'));
       expect(singleText, contains('22,220.00'));
       for (int i = 1; i <= 39; i++) {
         expect(singleText, contains('SKU$i '));
       }
 
-      // Default mode remains 2-Up Landscape (2 copies, continuing remaining items cleanly)
+      // 43 items also fit serially across Left + Right on 1 single 2-Up Landscape sheet
+      final items43 = List<ErpBillLineItem>.generate(
+        43,
+        (i) => ErpBillLineItem(
+          productId: 'p43_$i',
+          productName: 'SKU${i + 1} ${sampleNames[i % sampleNames.length]}',
+          company: 'Reckitt',
+          hsnCode: i % 2 == 0 ? '34013090' : '38089199',
+          unit: 'PCS',
+          unitsPerCase: 24,
+          cases: 0,
+          units: 6,
+          rate: 83.97,
+          discountPercent: 0.0,
+          gstPercent: 18.0,
+        ),
+      );
+      final single43Pdf =
+          await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+            bill39.copyWith(items: items43),
+            twoUpLandscape: true,
+            singleCopy: true,
+          );
+      final single43Text = await _extractPdfText(single43Pdf);
+      final single43Pages =
+          single43Text.split('\f').where((p) => p.trim().isNotEmpty).toList();
+      expect(single43Pages.length, 1);
+      for (int i = 1; i <= 43; i++) {
+        expect(single43Text, contains('SKU$i '));
+      }
+
+      // Small single-copy bill only prints Left half (no duplicate OFFICE COPY)
+      final smallBill = bill39.copyWith(items: items39.take(5).toList());
+      final smallSinglePdf =
+          await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+            smallBill,
+            twoUpLandscape: true,
+            singleCopy: true,
+          );
+      final smallSingleText = await _extractPdfText(smallSinglePdf);
+      expect(smallSingleText, contains('TAX INVOICE'));
+      expect(smallSingleText, isNot(contains('OFFICE COPY')));
+      expect('SKU1 '.allMatches(smallSingleText).length, 1);
+
+      // Default mode remains Double (2-Up Landscape: CUSTOMER COPY + OFFICE COPY on 2 pages)
       final defaultPdf =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill39);
       final defaultText = await _extractPdfText(defaultPdf);
@@ -397,25 +443,25 @@ void main() {
         find.textContaining('Tax Invoice Preview • #PE-2612-027'),
         findsOneWidget,
       );
-      final twoUpChip = tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, '2-Up Landscape (2 Copies)'),
+      final doubleChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'Double (2 Copies)'),
       );
-      expect(twoUpChip.selected, isTrue);
-      final oneCopyFinder = find.widgetWithText(
+      expect(doubleChip.selected, isTrue);
+      final singleChipFinder = find.widgetWithText(
         ChoiceChip,
-        '1 Copy (Single Page)',
+        'Single (1 Copy · 2-Up)',
       );
-      expect(oneCopyFinder, findsOneWidget);
-      await tester.tap(oneCopyFinder);
+      expect(singleChipFinder, findsOneWidget);
+      await tester.tap(singleChipFinder);
       await tester.pumpAndSettle();
       expect(
-        tester.widget<ChoiceChip>(oneCopyFinder).selected,
+        tester.widget<ChoiceChip>(singleChipFinder).selected,
         isTrue,
       );
       expect(
         tester
             .widget<ChoiceChip>(
-              find.widgetWithText(ChoiceChip, '2-Up Landscape (2 Copies)'),
+              find.widgetWithText(ChoiceChip, 'Double (2 Copies)'),
             )
             .selected,
         isFalse,

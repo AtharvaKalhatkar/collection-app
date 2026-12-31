@@ -3745,13 +3745,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             SalesInvoicePdfService.printBatchSalesInvoices(
               context,
               selectedBills,
-              twoUpLandscape: false,
+              singleCopy: true,
             );
           } else if (cursorBill != null) {
             SalesInvoicePdfService.printSalesInvoice(
               context,
               cursorBill,
-              twoUpLandscape: false,
+              singleCopy: true,
             );
           }
         },
@@ -3984,13 +3984,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             SalesInvoicePdfService.printBatchSalesInvoices(
               context,
               selectedBills,
-              twoUpLandscape: !singleCopy,
+              singleCopy: singleCopy,
             );
           } else {
             SalesInvoicePdfService.printSalesInvoice(
               context,
               activeBill,
-              twoUpLandscape: !singleCopy,
+              singleCopy: singleCopy,
             );
           }
           return KeyEventResult.handled;
@@ -4336,7 +4336,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                       SalesInvoicePdfService.printBatchSalesInvoices(
                                         context,
                                         selectedBills,
-                                        twoUpLandscape: false,
+                                        singleCopy: true,
                                       ),
                                   icon: const Icon(
                                     Icons.article_outlined,
