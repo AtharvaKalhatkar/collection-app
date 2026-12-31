@@ -85,7 +85,10 @@ void main() {
         expect(text, contains('Tax Invoice'));
         expect(text, contains('Akash Sales'));
         expect(text, isNot(contains('7620995547')));
-        expect(text.indexOf('Mahalaxmi Sales Corporation'), lessThan(text.indexOf('GSTIN/UIN: 27AABCU9603R1ZM')));
+        expect(
+          text.indexOf('Mahalaxmi Sales Corporation'),
+          lessThan(text.indexOf('GSTIN/UIN: 27AABCU9603R1ZM')),
+        );
         expect(text, contains('GSTIN/UIN: 27AABCU9603R1ZM'));
         expect(text, contains('HSN'));
         expect(text, contains('18%'));
@@ -150,10 +153,16 @@ void main() {
           gstPercent: 18.0,
         ),
       );
-      final singleFitBill = _buildSampleBill(
-        billingType: BillingType.withoutGst,
-        items: fit16Items,
-      ).copyWith(subtotal: 320.0, totalGst: 57.6, roundOff: 0.4, grandTotal: 378.0);
+      final singleFitBill =
+          _buildSampleBill(
+            billingType: BillingType.withoutGst,
+            items: fit16Items,
+          ).copyWith(
+            subtotal: 320.0,
+            totalGst: 57.6,
+            roundOff: 0.4,
+            grandTotal: 378.0,
+          );
       final singleFitBytes =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
             singleFitBill,
@@ -163,7 +172,10 @@ void main() {
           .split('\f')
           .where((p) => p.trim().isNotEmpty)
           .toList();
-      expect(singleFitPages.length, 2);
+      expect(singleFitPages.length, 1);
+      expect(singleFitPages.single, contains('CUSTOMER COPY'));
+      expect(singleFitPages.single, contains('OFFICE COPY'));
+      expect('PRODUCT ITEM 16'.allMatches(singleFitText).length, 2);
       expect(singleFitText, contains('PRODUCT ITEM 16'));
       expect(singleFitText, contains('INR Three Hundred Seventy Eight Only'));
       expect(singleFitText, isNot(contains('Continued on next page')));
@@ -186,10 +198,16 @@ void main() {
           gstPercent: 18.0,
         ),
       );
-      final multiPageBill = _buildSampleBill(
-        billingType: BillingType.withoutGst,
-        items: manyItems,
-      ).copyWith(subtotal: 1400.0, totalGst: 252.0, roundOff: 0.0, grandTotal: 1652.0);
+      final multiPageBill =
+          _buildSampleBill(
+            billingType: BillingType.withoutGst,
+            items: manyItems,
+          ).copyWith(
+            subtotal: 1400.0,
+            totalGst: 252.0,
+            roundOff: 0.0,
+            grandTotal: 1652.0,
+          );
       final multiBytes =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
             multiPageBill,
@@ -197,10 +215,18 @@ void main() {
       final multiText = await _extractPdfText(multiBytes);
       expect(multiText, contains('Continued on'));
       for (int i = 1; i <= 70; i++) {
-        expect('LONG PRODUCT ITEM DESCRIPTION LINE $i PACK'.allMatches(multiText).length, 2);
+        expect(
+          'LONG PRODUCT ITEM DESCRIPTION LINE $i PACK'
+              .allMatches(multiText)
+              .length,
+          2,
+        );
       }
       expect(multiText, contains('LONG PRODUCT ITEM DESCRIPTION LINE 70 PACK'));
-      expect(multiText, contains('INR One Thousand Six Hundred Fifty Two Only'));
+      expect(
+        multiText,
+        contains('INR One Thousand Six Hundred Fifty Two Only'),
+      );
       expect(multiText, isNot(contains('Tax Invoice')));
       expect(multiText, isNot(contains('CGST')));
       expect(multiText, isNot(contains('Without GST')));
@@ -388,6 +414,29 @@ void main() {
       expect(smallSingleText, isNot(contains('OFFICE COPY')));
       expect('SKU1 '.allMatches(smallSingleText).length, 1);
 
+      // Short bills share one sheet: customer left, office right.
+      for (final count in [1, 5]) {
+        final shortPdf =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+              smallBill.copyWith(items: items39.take(count).toList()),
+            );
+        final shortText = await _extractPdfText(shortPdf);
+        final shortPages = shortText
+            .split('\f')
+            .where((p) => p.trim().isNotEmpty)
+            .toList();
+        expect(shortPages.length, 1);
+        expect(shortPages.single, contains('CUSTOMER COPY'));
+        expect(shortPages.single, contains('OFFICE COPY'));
+        for (var i = 1; i <= count; i++) {
+          expect('SKU$i '.allMatches(shortText).length, 2);
+        }
+        if (Platform.environment['INVOICE_SHORT_PDF_PROOF']
+            case final String proofPath) {
+          await File(proofPath).writeAsBytes(shortPdf);
+        }
+      }
+
       // Default mode remains Double (2-Up Landscape: CUSTOMER COPY + OFFICE COPY on 2 pages)
       final defaultPdf =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill39);
@@ -442,7 +491,10 @@ void main() {
       }
 
       await openPreview(withoutGstBill);
-      expect(find.textContaining('Invoice Preview • #PE-2612-027'), findsOneWidget);
+      expect(
+        find.textContaining('Invoice Preview • #PE-2612-027'),
+        findsOneWidget,
+      );
       expect(find.textContaining('Tax Invoice Preview'), findsNothing);
       expect(find.textContaining('8.84'), findsOneWidget);
       expect(find.textContaining('CGST'), findsNothing);
@@ -469,10 +521,7 @@ void main() {
       expect(singleChipFinder, findsOneWidget);
       await tester.tap(singleChipFinder);
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<ChoiceChip>(singleChipFinder).selected,
-        isTrue,
-      );
+      expect(tester.widget<ChoiceChip>(singleChipFinder).selected, isTrue);
       expect(
         tester
             .widget<ChoiceChip>(

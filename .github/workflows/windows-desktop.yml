@@ -142,7 +142,7 @@ jobs:
 
           Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
 
-          Invoice updates: salesman selection for both firms; buyer name above GSTIN; complete Customer and Office copy sets selected by default; read-only invoice numbers with shared server claims; blank invoice reservations; cancellation clears active products and restores held stock once; deleted numbers stay reserved. Tally Send is disabled after all selected bills are accepted, and retries exclude accepted bills.
+          Invoice updates: salesman selection for both firms; buyer name above GSTIN; Customer and Office copies selected by default, side by side for short bills and complete separate sets for long bills; read-only invoice numbers with shared server claims; blank invoice reservations; cancellation clears active products and restores held stock once; deleted numbers stay reserved. Tally Send is disabled after all selected bills are accepted, and retries exclude accepted bills.
 
           Install this update on every billing PC. New invoice creation and blank reservations require internet access to claim a unique number. Existing invoice numbers are preserved. Includes the previous sequential Tally sending and recovery fixes.
 

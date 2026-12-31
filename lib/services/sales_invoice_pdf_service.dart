@@ -189,22 +189,24 @@ class SalesInvoicePdfService {
           in singleCopy
               ? const ['CUSTOMER COPY']
               : const ['CUSTOMER COPY', 'OFFICE COPY']) {
-        _appendSalesBillPages(
+        final pairedCopies = _appendSalesBillPages(
           pdf,
           bill,
           fonts: fonts,
           twoUpLandscape: twoUpLandscape,
           singleCopy: true,
+          pairShortCopies: !singleCopy,
           copyLabel: copyLabel,
           shapedImages: shapedImages,
           previousDues: resolvedPreviousDues[bill.id] ?? const [],
         );
+        if (pairedCopies) break;
       }
     }
     return pdf.save();
   }
 
-  static void _appendSalesBillPages(
+  static bool _appendSalesBillPages(
     pw.Document pdf,
     SalesBillModel bill, {
     required ({
@@ -216,6 +218,7 @@ class SalesInvoicePdfService {
     fonts,
     required bool twoUpLandscape,
     bool singleCopy = false,
+    bool pairShortCopies = false,
     String copyLabel = 'CUSTOMER COPY',
     Map<String, ShapedPdfTextImage> shapedImages = const {},
     List<({String billNumber, double balanceDue})> previousDues = const [],
@@ -355,7 +358,9 @@ class SalesInvoicePdfService {
           rowVertPad: rowVertPad,
           compactChrome: compactChrome,
           columnFlex: prepared.columnFlex,
-          pages: [(slice: const <ErpBillLineItem>[], startIdx: 0, isLast: true)],
+          pages: [
+            (slice: const <ErpBillLineItem>[], startIdx: 0, isLast: true),
+          ],
         );
       }
 
@@ -616,7 +621,9 @@ class SalesInvoicePdfService {
       vertical: plan.rowVertPad,
     );
 
-    if (twoUpLandscape && singleCopy) {
+    final pairedCopies =
+        twoUpLandscape && pairShortCopies && plan.pages.length == 1;
+    if (twoUpLandscape && singleCopy && !pairedCopies) {
       for (int i = 0; i < plan.pages.length; i += 2) {
         final leftChunk = plan.pages[i];
         final rightChunk = (i + 1 < plan.pages.length)
@@ -698,7 +705,7 @@ class SalesInvoicePdfService {
           ),
         );
       }
-      return;
+      return false;
     }
 
     for (final pageChunk in plan.pages) {
@@ -714,7 +721,7 @@ class SalesInvoicePdfService {
                   child: _buildTallyInvoiceCopy(
                     bill: bill,
                     firmInfo: firmInfo,
-                    copyTag: 'CUSTOMER COPY',
+                    copyTag: copyLabel,
                     itemsSlice: pageChunk.slice,
                     startIndex: pageChunk.startIdx,
                     showTotals: pageChunk.isLast,
@@ -740,7 +747,10 @@ class SalesInvoicePdfService {
                   child: _buildTallyInvoiceCopy(
                     bill: bill,
                     firmInfo: firmInfo,
-                    copyTag: 'OFFICE COPY',
+                    copyTag: copyLabel.replaceAll(
+                      'CUSTOMER COPY',
+                      'OFFICE COPY',
+                    ),
                     itemsSlice: pageChunk.slice,
                     startIndex: pageChunk.startIdx,
                     showTotals: pageChunk.isLast,
@@ -797,6 +807,7 @@ class SalesInvoicePdfService {
         );
       }
     }
+    return pairedCopies;
   }
 
   static pw.Widget _buildCenterCutLine(
@@ -960,10 +971,7 @@ class SalesInvoicePdfService {
         pw.Align(
           alignment: pw.Alignment.centerRight,
           child: pw.Container(
-            padding: const pw.EdgeInsets.symmetric(
-              horizontal: 4,
-              vertical: 1,
-            ),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 1),
             decoration: pw.BoxDecoration(
               border: pw.Border.all(color: PdfColors.grey700, width: 0.5),
             ),
@@ -1081,7 +1089,10 @@ class SalesInvoicePdfService {
                         style: smallStyle,
                       ),
                       if (firmInfo.email.isNotEmpty)
-                        pw.Text('E-Mail : ${firmInfo.email}', style: smallStyle),
+                        pw.Text(
+                          'E-Mail : ${firmInfo.email}',
+                          style: smallStyle,
+                        ),
                       if (firmInfo.mobileNumber.isNotEmpty)
                         pw.Text(
                           'Mob: ${_formatInvoicePhone(firmInfo.mobileNumber)}',
@@ -1779,9 +1790,7 @@ class SalesInvoicePdfService {
         }
         record(
           3,
-          RatePrecision.format(
-            _effectiveInvoiceUnitRate(item, hideGst: true),
-          ),
+          RatePrecision.format(_effectiveInvoiceUnitRate(item, hideGst: true)),
         );
         record(
           4,
@@ -2008,18 +2017,9 @@ class SalesInvoicePdfService {
             ? pw.FittedBox(
                 fit: pw.BoxFit.scaleDown,
                 alignment: boxAlign,
-                child: pw.Text(
-                  text,
-                  textAlign: align,
-                  style: style,
-                ),
+                child: pw.Text(text, textAlign: align, style: style),
               )
-            : pw.Text(
-                text,
-                textAlign: align,
-                style: style,
-                maxLines: maxLines,
-              ),
+            : pw.Text(text, textAlign: align, style: style, maxLines: maxLines),
       ),
     );
   }
@@ -2844,8 +2844,9 @@ class SalesInvoicePdfService {
                               bill,
                               shopDisplay,
                               previousDues:
-                                  _resolvePreviousDuesMap(context, [bill])[bill
-                                      .id] ??
+                                  _resolvePreviousDuesMap(context, [
+                                    bill,
+                                  ])[bill.id] ??
                                   const [],
                             )
                           : PdfPreview(
