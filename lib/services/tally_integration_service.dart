@@ -1006,11 +1006,29 @@ class TallyIntegrationService {
     // Tally sign convention:
     // Sales   -> Party Debit (-), Sales Ledger Credit (+), GST Credit (+), Inventory OUT (No, +taxable)
     // Purchase -> Party Credit (+), Purchase Ledger Debit (-), GST Debit (-), Inventory IN (Yes, -taxable)
+    // Use exact integer paise for every 2-decimal XML <AMOUNT> so multi-line
+    // discount rounding never causes a ±0.01..0.05 Debit/Credit mismatch in Tally.
+    final int partyPaise = (grandTotal * 100).round();
+    final int gstPaise = (totalGst * 100).round();
+    final int cgstPaise = gstPaise > 0 ? (gstPaise ~/ 2) : 0;
+    final int sgstPaise = gstPaise > 0 ? (gstPaise - cgstPaise) : 0;
+    final List<({ErpBillLineItem item, int paise})> itemAmounts = [
+      for (final item in items)
+        (item: item, paise: (item.taxableAmount * 100).round()),
+    ];
+    final int itemsPaiseTotal = itemAmounts.fold<int>(
+      0,
+      (sum, entry) => sum + entry.paise,
+    );
+    final int effectiveRoundOffPaise =
+        partyPaise - (itemsPaiseTotal + cgstPaise + sgstPaise);
+
+    String paiseStr(int signedPaise) => (signedPaise / 100.0).toStringAsFixed(2);
+    String signedAcctPaise(int p) => paiseStr(isSales ? p : -p);
+
     final partyDeemedPos = isSales ? 'Yes' : 'No';
     final acctDeemedPos = isSales ? 'No' : 'Yes';
-    final partyAmount = (isSales ? -grandTotal : grandTotal).toStringAsFixed(2);
-
-    String signedAcctAmount(double v) => (isSales ? v : -v).toStringAsFixed(2);
+    final partyAmount = paiseStr(isSales ? -partyPaise : partyPaise);
 
     buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
     buffer.writeln(
@@ -1052,14 +1070,7 @@ class TallyIntegrationService {
     buffer.writeln('          </LEDGERENTRIES.LIST>');
 
     // 2. GST Duty Ledgers (CGST + SGST) with exact odd-paise split
-    final double roundedGst = double.parse(totalGst.toStringAsFixed(2));
-    final double cgstTotal = roundedGst > 0
-        ? double.parse((roundedGst / 2.0).toStringAsFixed(2))
-        : 0.0;
-    final double sgstTotal = roundedGst > 0
-        ? double.parse((roundedGst - cgstTotal).toStringAsFixed(2))
-        : 0.0;
-    if (cgstTotal.abs() > 0.005) {
+    if (cgstPaise.abs() > 0) {
       const cgstName = 'CGST';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
       buffer.writeln('            <LEDGERNAME>$cgstName</LEDGERNAME>');
@@ -1067,11 +1078,11 @@ class TallyIntegrationService {
         '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
       );
       buffer.writeln(
-        '            <AMOUNT>${signedAcctAmount(cgstTotal)}</AMOUNT>',
+        '            <AMOUNT>${signedAcctPaise(cgstPaise)}</AMOUNT>',
       );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
-    if (sgstTotal.abs() > 0.005) {
+    if (sgstPaise.abs() > 0) {
       const sgstName = 'SGST';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
       buffer.writeln('            <LEDGERNAME>$sgstName</LEDGERNAME>');
@@ -1079,28 +1090,31 @@ class TallyIntegrationService {
         '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
       );
       buffer.writeln(
-        '            <AMOUNT>${signedAcctAmount(sgstTotal)}</AMOUNT>',
+        '            <AMOUNT>${signedAcctPaise(sgstPaise)}</AMOUNT>',
       );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
 
-    // 3. Round Off ledger if present
-    if (roundOff.abs() > 0.005) {
-      final roundAmt = isSales ? roundOff : -roundOff;
-      final roundPos = roundAmt < 0 ? 'Yes' : 'No';
+    // 3. Round Off ledger (absorbs any 2-decimal multi-line rounding residual)
+    if (effectiveRoundOffPaise != 0) {
+      final signedRoundPaise = isSales
+          ? effectiveRoundOffPaise
+          : -effectiveRoundOffPaise;
+      final roundPos = signedRoundPaise < 0 ? 'Yes' : 'No';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
       buffer.writeln('            <LEDGERNAME>ROUNDING OFF</LEDGERNAME>');
       buffer.writeln(
         '            <ISDEEMEDPOSITIVE>$roundPos</ISDEEMEDPOSITIVE>',
       );
       buffer.writeln(
-        '            <AMOUNT>${roundAmt.toStringAsFixed(2)}</AMOUNT>',
+        '            <AMOUNT>${paiseStr(signedRoundPaise)}</AMOUNT>',
       );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
 
     // 4. Inventory entries + mapped Sales/Purchase GST accounting allocations
-    for (final item in items) {
+    for (final entry in itemAmounts) {
+      final item = entry.item;
       // Company Tally keeps a single SALES/PURCHASE ledger (exact Tally
       // names); tax is posted separately to CGST + SGST ledgers (above),
       // so item amounts must allocate to 'SALES' / 'PURCHASE'.
@@ -1109,7 +1123,7 @@ class TallyIntegrationService {
       // not part of the product's name in Tally.
       final stockName = xmlEscape(stockNameOverrides[item.tallyBillDisplayName] ?? item.tallyBillDisplayName);
       final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
-      final taxableStr = signedAcctAmount(item.taxableAmount);
+      final taxableStr = signedAcctPaise(entry.paise);
 
       buffer.writeln('          <ALLINVENTORYENTRIES.LIST>');
       buffer.writeln('            <STOCKITEMNAME>$stockName</STOCKITEMNAME>');

@@ -781,4 +781,93 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'Tally XML strictly balances Debit and Credit to 0.00 even with multi-line discount rounding drift (M262707755 regression)',
+    () {
+      // Matches live Jagdamba Mart bill M262707755 where unrounded discounted
+      // lines summed to 12775.1628 vs 2dp XML item sum 12775.18 (+0.02 drift).
+      final jagdambaItems = [
+        const ErpBillLineItem(productId: 'i0', productName: 'Item 0', units: 24, rate: 35.27, gstPercent: 5),
+        const ErpBillLineItem(productId: 'i1', productName: 'Item 1', units: 12, rate: 160.49, gstPercent: 5),
+        const ErpBillLineItem(productId: 'i2', productName: 'Item 2', units: 2, rate: 99.38, discountPercent: 3, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i3', productName: 'Item 3', units: 2, rate: 99.38, discountPercent: 3, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i4', productName: 'Item 4', units: 2, rate: 99.38, discountPercent: 3, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i5', productName: 'Item 5', units: 3, rate: 177.19, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i6', productName: 'Item 6', units: 3, rate: 92.45, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i7', productName: 'Item 7', units: 3, rate: 92.45, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i8', productName: 'Item 8', cases: 2, unitsPerCase: 24, rate: 84.74, discountPercent: 4, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i9', productName: 'Item 9', units: 6, rate: 139.79, gstPercent: 5),
+        const ErpBillLineItem(productId: 'i10', productName: 'Item 10', units: 6, rate: 92.44, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i11', productName: 'Item 11', units: 3, rate: 176.42, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i12', productName: 'Item 12', units: 6, rate: 61.63, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i13', productName: 'Item 13', units: 12, rate: 70.99, discountPercent: 5, gstPercent: 5),
+        const ErpBillLineItem(productId: 'i14', productName: 'Item 14', units: 6, rate: 76.28, discountPercent: 3, gstPercent: 18),
+        const ErpBillLineItem(productId: 'i15', productName: 'Item 15', units: 12, rate: 76.26, discountPercent: 3, gstPercent: 18),
+      ];
+      final sb = SalesBillModel(
+        id: 'sb_m262707755',
+        billNumber: 'M262707755',
+        firm: 'Manas Sales',
+        routeId: 'r',
+        routeName: 'Kuruli Nighoje',
+        shopId: 's_jagdamba',
+        shopName: 'Jagdamba Mart',
+        billDate: DateTime(2026, 12, 31),
+        items: jagdambaItems,
+        subtotal: 12775.1628,
+        totalGst: 1724.879124,
+        roundOff: -0.041924,
+        grandTotal: 14500.0,
+        pendingBillId: 'pb_m262707755',
+      );
+
+      final salesXml = TallyIntegrationService.generateSalesBillsXml(
+        bills: [sb],
+        companyName: 'Manas Sales',
+      );
+      final salesDoc = XmlDocument.parse(salesXml);
+      final voucher = salesDoc.findAllElements('VOUCHER').single;
+
+      int sumLedgerPaise = 0;
+      for (final le in voucher.findElements('LEDGERENTRIES.LIST')) {
+        final amt = double.parse(le.findElements('AMOUNT').single.innerText);
+        sumLedgerPaise += (amt * 100).round();
+      }
+      int sumInventoryPaise = 0;
+      for (final ie in voucher.findElements('ALLINVENTORYENTRIES.LIST')) {
+        final amt = double.parse(ie.findElements('AMOUNT').single.innerText);
+        sumInventoryPaise += (amt * 100).round();
+      }
+      expect(sumLedgerPaise + sumInventoryPaise, 0);
+
+      final pb = PurchaseBillModel(
+        id: 'pb_drift',
+        billNumber: 'PUR-DRIFT-1',
+        firm: 'Manas Sales',
+        supplierName: 'Reckitt',
+        purchaseDate: DateTime(2026, 12, 31),
+        items: jagdambaItems,
+        subtotal: 12775.1628,
+        totalGst: 1724.879124,
+        roundOff: -0.041924,
+        grandTotal: 14500.0,
+      );
+      final purchaseXml = TallyIntegrationService.generatePurchaseBillsXml(
+        bills: [pb],
+        companyName: 'Manas Sales',
+      );
+      final purchaseDoc = XmlDocument.parse(purchaseXml);
+      final pv = purchaseDoc.findAllElements('VOUCHER').single;
+      int pLedger = 0;
+      for (final le in pv.findElements('LEDGERENTRIES.LIST')) {
+        pLedger += (double.parse(le.findElements('AMOUNT').single.innerText) * 100).round();
+      }
+      int pInv = 0;
+      for (final ie in pv.findElements('ALLINVENTORYENTRIES.LIST')) {
+        pInv += (double.parse(ie.findElements('AMOUNT').single.innerText) * 100).round();
+      }
+      expect(pLedger + pInv, 0);
+    },
+  );
 }
