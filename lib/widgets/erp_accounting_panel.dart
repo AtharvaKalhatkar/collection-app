@@ -11,6 +11,7 @@ import '../services/receipt_accounting_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/file_download/file_download.dart';
 import '../screens/collection_details_dialog.dart';
+import 'erp_scheme_calculation_panel.dart';
 import 'tally_ledger_browser_panel.dart';
 
 class ErpAccountingPanel extends StatefulWidget {
@@ -46,6 +47,7 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
     'Stock summary',
     'Debit / Credit notes',
     'Monthly sales',
+    'Scheme calculation',
   ];
   String _firm = 'Purva Enterprises', _report = reports.first, _query = '';
   String? _ledger;
@@ -54,12 +56,14 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
   CollectionProvider? _provider;
   ErpAccountingBooks? _cachedBooks;
   final _horizontal = ScrollController();
+  late final ValueNotifier<String> _accountingFirmNotifier;
   @override
   void initState() {
     super.initState();
     _firm = widget.firmNotifier?.value == 'Manas Sales'
         ? 'Manas Sales'
         : 'Purva Enterprises';
+    _accountingFirmNotifier = ValueNotifier<String>(_firm);
     widget.firmNotifier?.addListener(_firmChanged);
   }
 
@@ -90,19 +94,23 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
   }
 
   void _firmChanged() {
-    if (mounted)
+    if (mounted) {
+      final next = widget.firmNotifier?.value == 'Manas Sales'
+          ? 'Manas Sales'
+          : 'Purva Enterprises';
+      _accountingFirmNotifier.value = next;
       setState(() {
-        _firm = widget.firmNotifier?.value == 'Manas Sales'
-            ? 'Manas Sales'
-            : 'Purva Enterprises';
+        _firm = next;
         _ledger = null;
       });
+    }
   }
 
   @override
   void dispose() {
     widget.firmNotifier?.removeListener(_firmChanged);
     _provider?.removeListener(_dataChanged);
+    _accountingFirmNotifier.dispose();
     _horizontal.dispose();
     super.dispose();
   }
@@ -676,15 +684,35 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
         children: [
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             color: const Color(0xFF234D83),
-            child: const Text(
-              'ACCOUNTING & REPORTS',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'ACCOUNTING & REPORTS',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('accounting_quick_scheme_calc_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                    backgroundColor: _report == 'Scheme calculation'
+                        ? const Color(0xFF0F766E)
+                        : Colors.transparent,
+                  ),
+                  onPressed: () =>
+                      setState(() => _report = 'Scheme calculation'),
+                  icon: const Icon(Icons.calculate_outlined, size: 17),
+                  label: const Text('Scheme Calculation'),
+                ),
+              ],
             ),
           ),
           Padding(
@@ -718,7 +746,8 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
                         _firm = f!;
                         _ledger = null;
                       });
-                      widget.firmNotifier?.value = f!;
+                      _accountingFirmNotifier.value = f!;
+                      widget.firmNotifier?.value = f;
                     },
                   ),
                 ),
@@ -744,6 +773,7 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
                     onChanged: (r) => setState(() => _report = r!),
                   ),
                 ),
+                if (_report != 'Scheme calculation') ...[
                 OutlinedButton.icon(
                   icon: const Icon(Icons.date_range, size: 18),
                   label: Text(
@@ -909,9 +939,18 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
                       ),
                     ),
                   ),
+                ],
               ],
             ),
           ),
+          if (_report == 'Scheme calculation')
+            Expanded(
+              child: ErpSchemeCalculationPanel(
+                firmNotifier: _accountingFirmNotifier,
+                showFirmSelector: false,
+              ),
+            )
+          else ...[
           if (books.issues.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1021,6 +1060,7 @@ class _ErpAccountingPanelState extends State<ErpAccountingPanel> {
                     ),
                   ),
           ),
+          ],
         ],
       ),
     );

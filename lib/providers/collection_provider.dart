@@ -269,6 +269,7 @@ class CollectionProvider extends ChangeNotifier {
       _keyDirtyBills: _dirtyBillIds.toList(),
       _keyDirtyOrders: _dirtyOrderIds.toList(),
       _keyDirtySalesBills: _dirtySalesBillIds.toList(),
+      _keyDirtyForceSaleFlag: _dirtyForceSaleFlag,
       _keyDirtyComboRulesFlag: _dirtyComboRulesFlag,
       _keyDirtyAdvanceDeductionsFlag: _dirtyAdvanceDeductionsFlag,
       _keyDirtyPurchaseBills: _dirtyPurchaseBillIds.toList(),
@@ -482,6 +483,7 @@ class CollectionProvider extends ChangeNotifier {
       'dirty_legacy_order_stock_flag_v1';
   static const String _keyDirtyProductSchemesFlag =
       'dirty_product_schemes_flag_v1';
+  static const String _keyDirtyForceSaleFlag = 'dirty_force_sale_rules_flag_v1';
   static const String _keyDirtyComboRulesFlag = 'dirty_combo_rules_flag_v1';
   static const String _keyDirtyAdvanceDeductionsFlag =
       'dirty_advance_deductions_flag_v1';
@@ -555,6 +557,8 @@ class CollectionProvider extends ChangeNotifier {
   Map<String, double> _legacyOrderStock = {};
   bool _dirtyProductSchemesFlag = false;
   List<ProductSchemeRule> _productSchemeRules = [];
+  bool _dirtyForceSaleFlag = false;
+  List<ForceSaleRule> _forceSaleRules = [];
   bool _dirtyComboRulesFlag = false;
   List<ParentChildComboRule> _comboRules = [];
   bool _dirtyAdvanceDeductionsFlag = false;
@@ -687,6 +691,9 @@ class CollectionProvider extends ChangeNotifier {
     );
     _productSchemeRules = await _storage.loadProductSchemes();
     OrderCatalogService.setProductSchemeRules(_productSchemeRules);
+    _dirtyForceSaleFlag = await _storage.loadBoolFlag(_keyDirtyForceSaleFlag);
+    _forceSaleRules = await _storage.loadForceSaleRules();
+    OrderCatalogService.setForceSaleRules(_forceSaleRules);
     _dirtyComboRulesFlag = await _storage.loadBoolFlag(_keyDirtyComboRulesFlag);
     _comboRules = await _storage.loadComboRules();
     OrderCatalogService.setComboRules(_comboRules);
@@ -1034,7 +1041,8 @@ class CollectionProvider extends ChangeNotifier {
     await _loadErpSettings();
     _salesOrders = await _storage.loadSalesOrders();
     _purchaseBills = await _storage.loadPurchaseBills();
-    _salesBills = await _storage.loadSalesBills();
+    _salesBills = await _storage.loadSalesBills()
+      ..sort(SalesBillModel.compareBySerialDesc);
     _deliveryDispatches = await _storage.loadDeliveryDispatches();
     _creditNotes = await _storage.loadCreditNotes();
     _debitNotes = await _storage.loadDebitNotes();
@@ -2355,6 +2363,12 @@ class CollectionProvider extends ChangeNotifier {
       _employees = await _storage.loadEmployees();
       _purchaseParties = await _storage.loadPurchaseParties();
       _tallyLedgers = await _storage.loadTallyLedgers();
+      _productSchemeRules = await _storage.loadProductSchemes();
+      OrderCatalogService.setProductSchemeRules(_productSchemeRules);
+      _forceSaleRules = await _storage.loadForceSaleRules();
+      OrderCatalogService.setForceSaleRules(_forceSaleRules);
+      _comboRules = await _storage.loadComboRules();
+      OrderCatalogService.setComboRules(_comboRules);
       _locallyDeletedBillIds = await _storage.loadDeletedBillIds();
       _locallyDeletedCollectionIds = await _storage.loadDeletedCollectionIds();
       _locallyDeletedShopIds = await _storage.loadDeletedShopIds();
@@ -2434,7 +2448,8 @@ class CollectionProvider extends ChangeNotifier {
       await _loadErpSettings();
       _salesOrders = await _storage.loadSalesOrders();
       _purchaseBills = await _storage.loadPurchaseBills();
-      _salesBills = await _storage.loadSalesBills();
+      _salesBills = await _storage.loadSalesBills()
+        ..sort(SalesBillModel.compareBySerialDesc);
       _deliveryDispatches = await _storage.loadDeliveryDispatches();
       _creditNotes = await _storage.loadCreditNotes();
       _debitNotes = await _storage.loadDebitNotes();
@@ -4315,6 +4330,29 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      if (_dirtyForceSaleFlag) {
+        if (await _syncWrite(
+          () => _supabase.saveForceSaleRules(_forceSaleRules),
+        )) {
+          _dirtyForceSaleFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyForceSaleFlag, false);
+        }
+      } else if (shouldPullDesignSchemes) {
+        final fsRes = await _syncRead(
+          () => _supabase.fetchForceSaleRulesWithStatus(),
+        );
+        if (fsRes.success) {
+          final nextList = List<ForceSaleRule>.from(fsRes.items);
+          if (jsonEncode(nextList.map((e) => e.toJson()).toList()) !=
+              jsonEncode(_forceSaleRules.map((e) => e.toJson()).toList())) {
+            _forceSaleRules = nextList;
+            OrderCatalogService.setForceSaleRules(_forceSaleRules);
+            await _storage.saveForceSaleRules(_forceSaleRules);
+            hasDataChanged = true;
+          }
+        }
+      }
+
       _syncCheckpoint();
 
       // 7. Synchronize Cash Handovers
@@ -4661,7 +4699,7 @@ class CollectionProvider extends ChangeNotifier {
             pruneMissingSynced: true,
           );
           if (merged != null) {
-            merged.sort((a, b) => b.billDate.compareTo(a.billDate));
+            merged.sort(SalesBillModel.compareBySerialDesc);
             _salesBills = merged;
             await _storage.saveSalesBills(_salesBills);
             hasDataChanged = true;
@@ -11516,6 +11554,59 @@ _Daily Collection Pro Cash Verification_
     } catch (_) {}
   }
 
+  List<ForceSaleRule> get forceSaleRules => List.unmodifiable(_forceSaleRules);
+
+  Future<void> saveForceSaleRule(ForceSaleRule rule) =>
+      saveForceSaleRulesForProducts([rule]);
+
+  /// Upserts Force Sale rules (with inclusive start/end dates) for one or more
+  /// products, updating local storage and pushing to Supabase.
+  Future<void> saveForceSaleRulesForProducts(
+    List<ForceSaleRule> rulesToSave,
+  ) async {
+    if (rulesToSave.isEmpty) return;
+    final next = List<ForceSaleRule>.from(_forceSaleRules);
+    for (final rule in rulesToSave) {
+      if (rule.productId.trim().isEmpty) continue;
+      next.removeWhere((r) => r.id.toLowerCase() == rule.id.toLowerCase());
+      next.add(rule);
+    }
+    await _commitForceSaleRules(next);
+  }
+
+  Future<void> removeForceSaleRule(String ruleId) =>
+      removeForceSaleRules([ruleId]);
+
+  Future<void> removeForceSaleRules(Iterable<String> ruleIds) async {
+    final targets = ruleIds
+        .map((id) => id.trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (targets.isEmpty) return;
+    final next = _forceSaleRules
+        .where((r) => !targets.contains(r.id.toLowerCase()))
+        .toList();
+    if (next.length == _forceSaleRules.length) return;
+    await _commitForceSaleRules(next);
+  }
+
+  Future<void> _commitForceSaleRules(List<ForceSaleRule> next) async {
+    _forceSaleRules = next;
+    _dirtyForceSaleFlag = true;
+    OrderCatalogService.setForceSaleRules(_forceSaleRules);
+    await _storage.saveForceSaleRules(_forceSaleRules);
+    await _storage.saveBoolFlag(_keyDirtyForceSaleFlag, true);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    try {
+      if (await _supabase.saveForceSaleRules(_forceSaleRules)) {
+        _dirtyForceSaleFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyForceSaleFlag, false);
+      }
+    } catch (_) {}
+  }
+
   Future<void> deleteCustomProduct(String productId) async {
     final cleanId = productId.trim();
     if (cleanId.isEmpty) return;
@@ -13569,6 +13660,41 @@ _Daily Collection Pro Cash Verification_
     notifyListeners();
   }
 
+  /// Earliest selectable voucher date for [firm] once a forward date has been locked.
+  DateTime? minWorkingDateForFirm(String firm) =>
+      _erpSettings.minWorkingDateForFirm(firm);
+
+  /// Default voucher date for [firm]: the firm's forward locked date if ahead
+  /// of [now], otherwise today.
+  DateTime effectiveVoucherDateForFirm(String firm, {DateTime? now}) {
+    final today = ErpSettings.dateOnly(now ?? DateTime.now());
+    final locked = minWorkingDateForFirm(firm);
+    return (locked != null && locked.isAfter(today)) ? locked : today;
+  }
+
+  /// Whether [date] falls before [firm]'s locked minimum date.
+  bool isDateBeforeFirmLock(String firm, DateTime date) {
+    final locked = minWorkingDateForFirm(firm);
+    if (locked == null) return false;
+    return ErpSettings.dateOnly(date).isBefore(locked);
+  }
+
+  /// Permanently advances [firm]'s minimum selectable date when a forward date
+  /// later than [now] (and any previous lock) is chosen.
+  Future<bool> lockFirmForwardDateIfNeeded(
+    String firm,
+    DateTime selectedDate, {
+    DateTime? now,
+  }) async {
+    final picked = ErpSettings.dateOnly(selectedDate);
+    final today = ErpSettings.dateOnly(now ?? DateTime.now());
+    if (!picked.isAfter(today)) return false;
+    final current = minWorkingDateForFirm(firm);
+    if (current != null && !picked.isAfter(current)) return false;
+    await updateErpSettings(_erpSettings.withMinWorkingDate(firm, picked));
+    return true;
+  }
+
   /// Keeps the series' next number ahead of the bill just saved.
   Future<void> advanceSalesInvoiceSeries(String firm, String billNumber) async {
     final series = _erpSettings.seriesFor(firm);
@@ -13592,50 +13718,8 @@ _Daily Collection Pro Cash Verification_
     );
   }
 
-  /// Remember only rates explicitly corrected in the bill editor. Historical
-  /// orders, bill splits, free scheme rows and unchanged invoice rates must not
-  /// silently replace the current product price. Bill rates are per-piece,
-  /// before discount and GST; quantity/stock is handled separately.
-  Future<Set<String>> _rememberCorrectedSalesRates(
-    SalesBillModel bill,
-    Set<String> itemKeys,
-  ) async {
-    final touched = <String>{};
-    for (final item in bill.items) {
-      if (!itemKeys.contains(item.itemKey) ||
-          item.isSchemeFree ||
-          item.totalUnits <= 0 ||
-          !item.rate.isFinite ||
-          item.rate <= 0) {
-        continue;
-      }
-      final product = OrderCatalogService.findProductById(item.productId);
-      if (product == null ||
-          product.firm.trim().toLowerCase() != bill.firm.trim().toLowerCase()) {
-        continue;
-      }
-      // The catalog's legacy resolver falls back to the first variant for an
-      // unknown label. Never let a correction change a different pack.
-      final label = item.variantLabel?.trim().toLowerCase() ?? '';
-      if (product.hasVariants &&
-          (label.isEmpty ||
-              !product.variants.any(
-                (v) => v.label.trim().toLowerCase() == label,
-              ))) {
-        continue;
-      }
-      final updated = OrderCatalogService.applyStockAndRates(
-        productId: item.productId,
-        variantLabel: item.variantLabel,
-        batchId: item.batchId,
-        batchNo: item.batchNo,
-        saleRate: item.rate,
-      );
-      await _upsertUpdatedProductOverride(updated);
-      if (updated != null) touched.add(updated.id);
-    }
-    return touched;
-  }
+  /// Remember-rate-back-to-catalog hook removed: per-bill sale rate edits
+  /// must apply only to that invoice, never overwriting system master rates.
 
   /// Creates a Sales Bill, deducts live inventory, and generates a linked PendingBill
   /// for Delivery Dispatch and Collection tracking.
@@ -13755,14 +13839,11 @@ _Daily Collection Pro Cash Verification_
     await _clearSalesBillTombstones([persistedBill.id]);
     _salesBills.removeWhere((b) => b.id == persistedBill.id);
     _salesBills.insert(0, persistedBill);
-    _salesBills.sort((a, b) => b.billDate.compareTo(a.billDate));
+    _salesBills.sort(SalesBillModel.compareBySerialDesc);
     _dirtySalesBillIds.add(persistedBill.id);
 
     await _storage.saveSalesBills(_salesBills);
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
-    touchedProductIds.addAll(
-      await _rememberCorrectedSalesRates(persistedBill, saleRateUpdateItemKeys),
-    );
     await advanceSalesInvoiceSeries(
       persistedBill.firm,
       persistedBill.billNumber,
@@ -14342,9 +14423,6 @@ _Daily Collection Pro Cash Verification_
 
     await _syncLinkedRecordsForUpdatedSalesBill(finalSaved);
     await _reconcileOutletAdvanceDeductions();
-    touchedProductIds.addAll(
-      await _rememberCorrectedSalesRates(finalSaved, saleRateUpdateItemKeys),
-    );
     _syncOpenOrderStockReservations();
     notifyListeners();
     await _flushDirtyCustomProducts(touchedProductIds);
@@ -14368,7 +14446,7 @@ _Daily Collection Pro Cash Verification_
     } else {
       _salesBills.insert(0, savedBill);
     }
-    _salesBills.sort((a, b) => b.billDate.compareTo(a.billDate));
+    _salesBills.sort(SalesBillModel.compareBySerialDesc);
     _dirtySalesBillIds.add(savedBill.id);
     await _storage.saveSalesBills(_salesBills);
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
@@ -14796,7 +14874,7 @@ _Daily Collection Pro Cash Verification_
         .firstOrNull;
     if (existingInvoice != null) return existingInvoice;
     final now = DateTime.now();
-    final bDate = billDate ?? now;
+    final bDate = billDate ?? effectiveVoucherDateForFirm(order.firm, now: now);
     final cleanItems = items.where((i) => i.totalUnits > 0).toList();
     final subtotal = cleanItems.fold<double>(
       0.0,

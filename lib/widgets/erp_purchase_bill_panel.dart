@@ -619,6 +619,21 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     setState(() {});
   }
 
+  DateTime? _effectiveMinPurchaseDate(CollectionProvider provider) {
+    final firmMin = provider.minWorkingDateForFirm(_firm);
+    if (firmMin == null) return null;
+    final editing = _editingBill;
+    if (editing != null) {
+      final orig = DateTime(
+        editing.purchaseDate.year,
+        editing.purchaseDate.month,
+        editing.purchaseDate.day,
+      );
+      return orig.isBefore(firmMin) ? orig : firmMin;
+    }
+    return firmMin;
+  }
+
   DateTime? _resolveEnteredPurchaseDate() {
     final raw = _dateController.text.trim();
     if (raw.isEmpty) return null;
@@ -755,6 +770,25 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _focusAndSelect(_dateFocus, _dateController);
       return;
     }
+    final provider = context.read<CollectionProvider>();
+    final minAllowed = _effectiveMinPurchaseDate(provider);
+    final dateOnlyResolved = DateTime(
+      resolvedDate.year,
+      resolvedDate.month,
+      resolvedDate.day,
+    );
+    if (minAllowed != null && dateOnlyResolved.isBefore(minAllowed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Date cannot be earlier than ${TallyIntegrationService.formatDisplayDate(minAllowed)} for $_firm.',
+          ),
+        ),
+      );
+      _focusAndSelect(_dateFocus, _dateController);
+      return;
+    }
     if (_lines.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -822,6 +856,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         saleRateOverridesByItemKey: saleOverrides,
         mrpOverridesByItemKey: mrpOverrides,
       );
+      if (!wasEditing) {
+        await provider.lockFirmForwardDateIfNeeded(_firm, saved.purchaseDate);
+      }
 
       for (final l in _lines) {
         l.dispose();
@@ -1583,6 +1620,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         onPreviousFocus: () => _focusAndSelect(_firmFocus),
                       ),
                     );
+                    final provider = context.read<CollectionProvider>();
                     final dateField = SizedBox(
                       width: 120,
                       child: TallyKeyboardDateField(
@@ -1593,10 +1631,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         hintText: 'DD-MM-YYYY',
                         allowEmpty: false,
                         sharpAccountingStyle: true,
-                        pickerInitialDate: _purchaseDate ?? DateTime.now(),
+                        pickerInitialDate:
+                            _purchaseDate ??
+                            provider.effectiveVoucherDateForFirm(_firm),
+                        minDate: _effectiveMinPurchaseDate(provider),
                         onFocusGained: () => _setSideContext('date'),
                         onDateChanged: (d) =>
                             setState(() => _purchaseDate = d),
+                        onDateCommitted: (d) {
+                          if (_editingBill == null) {
+                            unawaited(
+                              provider.lockFirmForwardDateIfNeeded(_firm, d),
+                            );
+                          }
+                        },
                         onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
                         onPreviousFocus: () =>
                             _focusAndSelect(_billNoFocus, _billNoController),

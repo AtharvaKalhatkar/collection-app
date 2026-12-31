@@ -611,6 +611,55 @@ class SalesBillModel {
   int get totalCases => items.fold(0, (s, i) => s + i.cases);
   int get totalLooseUnits => items.fold(0, (s, i) => s + i.units);
 
+  static final RegExp _serialTokenRe = RegExp(r'\d+|\D+');
+
+  /// Compares two voucher/bill numbers descending using numeric chunks so
+  /// serial sequences like M262707759..M262707753 or PE-2612-10..PE-2612-1
+  /// stay in true numeric order instead of raw timestamp or lexical order.
+  static int compareVoucherNumberDesc(String aNo, String bNo) {
+    final aTokens = _serialTokenRe
+        .allMatches(aNo.trim())
+        .map((m) => m.group(0)!)
+        .toList();
+    final bTokens = _serialTokenRe
+        .allMatches(bNo.trim())
+        .map((m) => m.group(0)!)
+        .toList();
+    final minLen = aTokens.length < bTokens.length
+        ? aTokens.length
+        : bTokens.length;
+    for (int i = 0; i < minLen; i++) {
+      final aTok = aTokens[i];
+      final bTok = bTokens[i];
+      final aNum = BigInt.tryParse(aTok);
+      final bNum = BigInt.tryParse(bTok);
+      if (aNum != null && bNum != null) {
+        final cmp = bNum.compareTo(aNum);
+        if (cmp != 0) return cmp;
+        continue;
+      }
+      final strCmp = bTok.toLowerCase().compareTo(aTok.toLowerCase());
+      if (strCmp != 0) return strCmp;
+    }
+    return bTokens.length.compareTo(aTokens.length);
+  }
+
+  /// Sorts sales bills newest calendar day first, then descending by bill
+  /// serial number within the same day (ignoring intraday time jitter).
+  static int compareBySerialDesc(SalesBillModel a, SalesBillModel b) {
+    final aDay = DateTime(a.billDate.year, a.billDate.month, a.billDate.day);
+    final bDay = DateTime(b.billDate.year, b.billDate.month, b.billDate.day);
+    final dayCmp = bDay.compareTo(aDay);
+    if (dayCmp != 0) return dayCmp;
+
+    final serialCmp = compareVoucherNumberDesc(a.billNumber, b.billNumber);
+    if (serialCmp != 0) return serialCmp;
+
+    final createdCmp = b.createdAt.compareTo(a.createdAt);
+    if (createdCmp != 0) return createdCmp;
+    return b.billDate.compareTo(a.billDate);
+  }
+
   SalesBillModel copyWith({
     BillingType? billingType,
     String? buyerGstin,

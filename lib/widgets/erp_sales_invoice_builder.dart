@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -94,16 +95,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
   Iterable<_SalesDraftRow> get _includedRows => _rows.where((r) => r.included);
 
-  Set<String> get _correctedSaleRateItemKeys => {
-    for (final row in _includedRows)
-      if (row.totalUnits > 0 &&
-          (RatePrecision.round(row.taxableUnitRate(_rateIncludesGst)) -
-                      RatePrecision.round(row.originalTaxableRate))
-                  .abs() >
-              0.00005)
-        row.itemKey,
-  };
-
   @override
   void initState() {
     super.initState();
@@ -156,6 +147,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         );
       }
     } else if (order != null) {
+      _billDate = provider.effectiveVoucherDateForFirm(_firm);
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       _selectedShop = provider.getShopById(order.shopId);
       _selectedRouteId = order.routeId;
@@ -180,6 +172,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         _rows.add(row);
       }
     } else {
+      _billDate = provider.effectiveVoucherDateForFirm(_firm);
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       final initialCustomers = provider.allBillingCustomers;
       if (initialCustomers.isNotEmpty) {
@@ -201,6 +194,29 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     });
   }
 
+  DateTime? _effectiveMinBillDate(CollectionProvider provider) {
+    final firmMin = provider.minWorkingDateForFirm(_firm);
+    if (firmMin == null) return null;
+    final existing = widget.existingBill;
+    if (existing != null) {
+      final orig = ErpSettings.dateOnly(existing.billDate);
+      return orig.isBefore(firmMin) ? orig : firmMin;
+    }
+    return firmMin;
+  }
+
+  void _switchFirmState(CollectionProvider provider, String nextFirm) {
+    _firm = nextFirm;
+    widget.firmNotifier?.value = nextFirm;
+    if (!_billNoManuallyEdited) {
+      _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+    }
+    if (widget.existingBill == null) {
+      _billDate = provider.effectiveVoucherDateForFirm(_firm);
+      _billDateCtrl.text = TallyIntegrationService.formatDisplayDate(_billDate);
+    }
+  }
+
   void _onExternalFirmChanged() {
     final nextFirm = widget.firmNotifier?.value;
     if (!mounted ||
@@ -211,12 +227,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       return;
     }
     final provider = context.read<CollectionProvider>();
-    setState(() {
-      _firm = nextFirm;
-      if (!_billNoManuallyEdited) {
-        _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
-      }
-    });
+    setState(() => _switchFirmState(provider, nextFirm));
   }
 
   @override
@@ -358,15 +369,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           ],
           onSelected: (val) {
             if (widget.sourceOrder != null) return;
-            setState(() {
-              _firm = val;
-              widget.firmNotifier?.value = val;
-              if (!_billNoManuallyEdited) {
-                _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(
-                  _firm,
-                );
-              }
-            });
+            setState(() => _switchFirmState(provider, val));
             _focusAndSelect(_billNoFocus, _billNoCtrl);
           },
         );
@@ -469,15 +472,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         label: 'Company',
         highlighted: _sideContext == 'firm',
         onPressed: () {
-          setState(() {
-            _firm = _firm == OrderCatalogService.purva
-                ? OrderCatalogService.manas
-                : OrderCatalogService.purva;
-            widget.firmNotifier?.value = _firm;
-            if (!_billNoManuallyEdited) {
-              _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
-            }
-          });
+          final nextFirm = _firm == OrderCatalogService.purva
+              ? OrderCatalogService.manas
+              : OrderCatalogService.purva;
+          setState(() => _switchFirmState(provider, nextFirm));
         },
       ),
     TallyFKeyAction(
@@ -567,6 +565,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     _notesCtrl.clear();
     _billNoManuallyEdited = false;
     _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+    _billDate = provider.effectiveVoucherDateForFirm(_firm);
+    _billDateCtrl.text = TallyIntegrationService.formatDisplayDate(_billDate);
     _selectedShop = null;
     _shopSearchCtrl.clear();
     setState(() {});
@@ -1025,7 +1025,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         context,
         title: 'Accept Sales Voucher?',
         message:
-            'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\n${_correctedSaleRateItemKeys.isEmpty ? "" : "Corrected sale rates will become the item defaults.\n"}Press Enter to Save now, or Preview first.',
+            'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\nPress Enter to Save now, or Preview first.',
       );
     } finally {
       _acceptDialogOpen = false;
@@ -1070,6 +1070,94 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     });
   }
 
+  double Function({
+    String? variantLabel,
+    String? batchId,
+    String? batchNo,
+  })
+  _buildLiveStockResolver(
+    CatalogProduct prod, {
+    _SalesDraftRow? excludingRow,
+    String? sameVariantLabel,
+    String? overrideScheme,
+    String? overrideFreeId,
+    String? overrideFreeVar,
+  }) {
+    return ({variantLabel, batchId, batchNo}) {
+      final vRes = prod.resolveVariant(prod.variantByLabel(variantLabel));
+      final matchesOverride =
+          sameVariantLabel != null &&
+          variantLabel?.trim() == sameVariantLabel.trim();
+      final schemeTxt = matchesOverride
+          ? (overrideScheme ?? vRes.scheme)
+          : vRes.scheme;
+      final freeId = matchesOverride ? overrideFreeId : vRes.freeProductId;
+      final freeVar = matchesOverride
+          ? overrideFreeVar
+          : vRes.freeVariantLabel;
+      return FreeQuantityScheme.maxPaidUnitsForStock(
+        schemeTxt,
+        _remainingAvailableStockFor(
+          productId: prod.id,
+          variantLabel: variantLabel,
+          batchId: batchId,
+          batchNo: batchNo,
+          itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
+          excludingRow: excludingRow,
+        ),
+        sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
+          paidProductId: prod.id,
+          paidVariantLabel: variantLabel,
+          freeProductId: freeId,
+          freeVariantLabel: freeVar,
+        ),
+      ).toDouble();
+    };
+  }
+
+  _SalesDraftRow _buildSalesRowFromAllocation({
+    required CatalogProduct base,
+    required TallyItemAllocationResult alloc,
+    bool included = true,
+  }) {
+    final finalVar = alloc.variant;
+    final finalVarRes = base.resolveVariant(finalVar);
+    final finalBatch = alloc.batch;
+    final finalRes = finalBatch != null
+        ? finalVarRes.resolveBatch(finalBatch)
+        : finalVarRes;
+    final row = _SalesDraftRow(
+      productId: base.id,
+      productName: base.name,
+      variantLabel: finalVar?.label,
+      company: base.company,
+      category: base.category,
+      subcategory: base.subcategory,
+      packing: finalRes.packing,
+      unit: finalRes.defaultUnit,
+      unitsPerCase: finalRes.unitsPerCase > 0 ? finalRes.unitsPerCase : 24,
+      cases: alloc.cases,
+      units: alloc.units,
+      mrp: finalRes.mrp,
+      rate: alloc.rate,
+      originalTaxableRate: finalRes.rate,
+      discountPercent: alloc.discountPercent,
+      gstPercent: alloc.gstPercent,
+      hsnCode: finalRes.hsnCode.isNotEmpty
+          ? finalRes.hsnCode
+          : (base.code ?? ''),
+      batchId: finalBatch?.id,
+      batchNo: finalBatch?.batchNo,
+      schemeOffer: finalRes.scheme,
+      freeProductId: finalRes.freeProductId,
+      freeVariantLabel: finalRes.freeVariantLabel,
+      freeProductName: finalRes.freeProductName,
+    );
+    row.included = included;
+    row.userOverrodeDisc = alloc.discountManuallyEdited;
+    return row;
+  }
+
   Future<void> _addCatalogItem(
     CatalogProduct base,
     ProductPackVariant? chosenVariant, [
@@ -1084,20 +1172,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final resolved = batch != null
         ? variantResolved.resolveBatch(batch)
         : variantResolved;
-    final key = OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo);
     final effectiveStock = _effectiveAvailableStockFor(
       productId: base.id,
       variantLabel: chosen?.label,
       batchId: batch?.id,
       batchNo: batch?.batchNo,
-      itemKey: key,
+      itemKey: OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo),
     );
     final remainingStock = _remainingAvailableStockFor(
       productId: base.id,
       variantLabel: chosen?.label,
       batchId: batch?.id,
       batchNo: batch?.batchNo,
-      itemKey: key,
+      itemKey: OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo),
     );
     final maxPaidUnits = FreeQuantityScheme.maxPaidUnitsForStock(
       resolved.scheme,
@@ -1150,25 +1237,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       fixedLedgerGst: fixedGst,
       isEditingRow: false,
       initialDiscountManuallyEdited: false,
-      liveStockResolver: ({variantLabel, batchId, batchNo}) {
-        final vRes = base.resolveVariant(base.variantByLabel(variantLabel));
-        return FreeQuantityScheme.maxPaidUnitsForStock(
-          vRes.scheme,
-          _remainingAvailableStockFor(
-            productId: base.id,
-            variantLabel: variantLabel,
-            batchId: batchId,
-            batchNo: batchNo,
-            itemKey: OrderItem.cartKeyFor(base.id, variantLabel, batchNo),
-          ),
-          sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
-            paidProductId: base.id,
-            paidVariantLabel: variantLabel,
-            freeProductId: vRes.freeProductId,
-            freeVariantLabel: vRes.freeVariantLabel,
-          ),
-        ).toDouble();
-      },
+      liveStockResolver: _buildLiveStockResolver(base),
     );
     if (!mounted) return;
     if (alloc == null) {
@@ -1176,46 +1245,105 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       return;
     }
 
-    final finalVar = alloc.variant;
-    final finalVarRes = base.resolveVariant(finalVar);
-    final finalBatch = alloc.batch;
-    final finalRes = finalBatch != null
-        ? finalVarRes.resolveBatch(finalBatch)
-        : finalVarRes;
-
     setState(() {
-      final newRow = _SalesDraftRow(
-        productId: base.id,
-        productName: base.name,
-        variantLabel: finalVar?.label,
-        company: base.company,
-        category: base.category,
-        subcategory: base.subcategory,
-        packing: finalRes.packing,
-        unit: finalRes.defaultUnit,
-        unitsPerCase: finalRes.unitsPerCase > 0
-            ? finalRes.unitsPerCase
-            : 24,
-        cases: alloc.cases,
-        units: alloc.units,
-        mrp: finalRes.mrp,
-        rate: alloc.rate,
-        originalTaxableRate: finalRes.rate,
-        discountPercent: alloc.discountPercent,
-        gstPercent: alloc.gstPercent,
-        hsnCode: finalRes.hsnCode.isNotEmpty
-            ? finalRes.hsnCode
-            : (base.code ?? ''),
-        batchId: finalBatch?.id,
-        batchNo: finalBatch?.batchNo,
-        schemeOffer: finalRes.scheme,
-        freeProductId: finalRes.freeProductId,
-        freeVariantLabel: finalRes.freeVariantLabel,
-        freeProductName: finalRes.freeProductName,
-      );
-      newRow.userOverrodeDisc = alloc.discountManuallyEdited;
+      final newRow = _buildSalesRowFromAllocation(base: base, alloc: alloc);
       _rows.add(newRow);
       _syncComboChildrenForParent(newRow);
+    });
+    _focusAndSelect(_itemSearchFocus);
+  }
+
+  Future<void> _changeOrEditRowProduct(_SalesDraftRow r) async {
+    if (_saving) return;
+    if (r.isAutoChild) {
+      await _editSalesRowViaPopup(r);
+      return;
+    }
+    final picked = await TallyStockListDialog.show(
+      context,
+      preferredFirm: _firm,
+      isSales: true,
+    );
+    if (!mounted) return;
+    if (picked == null) {
+      _focusAndSelect(_itemSearchFocus);
+      return;
+    }
+    final sameSku =
+        picked.product.id == r.productId &&
+        (picked.variant?.label.trim() ?? '') == (r.variantLabel?.trim() ?? '');
+    if (sameSku) {
+      await _editSalesRowViaPopup(r);
+      return;
+    }
+
+    final base = picked.product;
+    final chosen =
+        picked.variant ?? (base.hasVariants ? base.variants.first : null);
+    final variantResolved = base.resolveVariant(chosen);
+    final batch = variantResolved.activeBatchForSale(
+      variantLabel: chosen?.label,
+    );
+    final resolved = batch != null
+        ? variantResolved.resolveBatch(batch)
+        : variantResolved;
+    final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger);
+    final defaultCompanyScheme =
+        OrderCatalogService.resolveEffectiveSchemePercent(
+          firm: _firm,
+          company: resolved.company,
+          productId: base.id,
+          variantLabel: chosen?.label,
+          cases: 0,
+          units: 0,
+          unitsPerCase: resolved.unitsPerCase,
+        );
+
+    final alloc = await TallyItemAllocationDialog.show(
+      context,
+      product: base,
+      initialVariant: chosen,
+      initialBatch: batch,
+      isSales: true,
+      rateIncludesGst: _rateIncludesGst,
+      initialCases: null,
+      initialUnits: 0,
+      initialRate: null,
+      initialDiscountPercent: defaultCompanyScheme,
+      initialGstPercent: null,
+      fixedLedgerGst: fixedGst,
+      isEditingRow: false,
+      initialDiscountManuallyEdited: false,
+      liveStockResolver: _buildLiveStockResolver(base, excludingRow: r),
+    );
+    if (!mounted) return;
+    if (alloc == null) {
+      _focusAndSelect(_itemSearchFocus);
+      return;
+    }
+
+    setState(() {
+      final oldParentKey = r.parentRowKey;
+      final idx = _rows.indexOf(r);
+      final replacement = _buildSalesRowFromAllocation(
+        base: base,
+        alloc: alloc,
+        included: r.included,
+      );
+      if (idx != -1) {
+        _rows[idx] = replacement;
+      } else {
+        _rows.add(replacement);
+      }
+      final staleChildren = _rows
+          .where((c) => c.isAutoChild && c.comboParentRowKey == oldParentKey)
+          .toList();
+      for (final c in staleChildren) {
+        c.dispose();
+        _rows.remove(c);
+      }
+      r.dispose();
+      _syncComboChildrenForParent(replacement);
     });
     _focusAndSelect(_itemSearchFocus);
   }
@@ -1240,32 +1368,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       fixedLedgerGst: TallyLedgerCatalog.fixedGstForLedger(_salesLedger),
       isEditingRow: true,
       initialDiscountManuallyEdited: r.userOverrodeDisc,
-      liveStockResolver: ({variantLabel, batchId, batchNo}) {
-        final vRes = prod.resolveVariant(prod.variantByLabel(variantLabel));
-        final sameVariant = variantLabel?.trim() == r.variantLabel?.trim();
-        final schemeTxt = sameVariant ? r.schemeOffer : vRes.scheme;
-        final freeId = sameVariant ? r.freeProductId : vRes.freeProductId;
-        final freeVar = sameVariant
-            ? r.freeVariantLabel
-            : vRes.freeVariantLabel;
-        return FreeQuantityScheme.maxPaidUnitsForStock(
-          schemeTxt,
-          _remainingAvailableStockFor(
-            productId: prod.id,
-            variantLabel: variantLabel,
-            batchId: batchId,
-            batchNo: batchNo,
-            itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
-            excludingRow: r,
-          ),
-          sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
-            paidProductId: prod.id,
-            paidVariantLabel: variantLabel,
-            freeProductId: freeId,
-            freeVariantLabel: freeVar,
-          ),
-        ).toDouble();
-      },
+      liveStockResolver: _buildLiveStockResolver(
+        prod,
+        excludingRow: r,
+        sameVariantLabel: r.variantLabel,
+        overrideScheme: r.schemeOffer,
+        overrideFreeId: r.freeProductId,
+        overrideFreeVar: r.freeVariantLabel,
+      ),
     );
     if (!mounted || alloc == null) {
       if (mounted) _focusAndSelect(_itemSearchFocus);
@@ -1302,6 +1412,36 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   }
 
   Future<void> _saveBill({bool? printAfterSave}) async {
+    final provider = context.read<CollectionProvider>();
+    final rawDateText = _billDateCtrl.text.trim();
+    if (rawDateText.isNotEmpty) {
+      final parsedDate = TallyDateParser.parse(rawDateText);
+      if (parsedDate == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppTheme.balanceDueColor,
+            content: Text('Enter a valid Bill Date first.'),
+          ),
+        );
+        _focusAndSelect(_billDateFocus, _billDateCtrl);
+        return;
+      }
+      _billDate = parsedDate;
+    }
+    final minBillDate = _effectiveMinBillDate(provider);
+    if (minBillDate != null &&
+        ErpSettings.dateOnly(_billDate).isBefore(minBillDate)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Date cannot be earlier than ${TallyIntegrationService.formatDisplayDate(minBillDate)} for $_firm.',
+          ),
+        ),
+      );
+      _focusAndSelect(_billDateFocus, _billDateCtrl);
+      return;
+    }
     final shop = _selectedShop;
     if (shop == null && widget.sourceOrder == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1438,7 +1578,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         result = await provider.updateSalesBill(
           existingBill: existing,
           updatedDraft: draftUpdate,
-          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       } else if (widget.sourceOrder != null) {
         result = await provider.convertOrderToBill(
@@ -1450,7 +1589,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           roundOff: roundOff,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           createdBy: createdBy,
-          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       } else {
         final s = shop!;
@@ -1482,10 +1620,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 : _notesCtrl.text.trim(),
             createdBy: createdBy,
           ),
-          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       }
 
+      if (!mounted) return;
+      if (widget.existingBill == null) {
+        await provider.lockFirmForwardDateIfNeeded(_firm, result.billDate);
+      }
       if (!mounted) return;
       setState(() => _saving = false);
       if (printAfterSave == true || _autoPrintPdf) {
@@ -1859,6 +2000,43 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             color: Color(0xFFCCFBF1),
                           ),
                         ),
+                        if (provider.minWorkingDateForFirm(_firm) != null) ...[
+                          const SizedBox(width: 5),
+                          Tooltip(
+                            message:
+                                'Date locked ≥ ${TallyIntegrationService.formatDisplayDate(provider.minWorkingDateForFirm(_firm)!)} for $_firm',
+                            child: Container(
+                              key: const ValueKey('sales_date_lock_badge'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFDE68A),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.lock_outline,
+                                    size: 10,
+                                    color: Color(0xFF78350F),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    '≥ ${TallyIntegrationService.formatDisplayDate(provider.minWorkingDateForFirm(_firm)!)}',
+                                    style: const TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF78350F),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                         if (zeroStockCount > 0) ...[
                           const SizedBox(width: 6),
                           OutlinedButton.icon(
@@ -1955,6 +2133,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                         // Keep space for the party search alongside all metadata
                         // fields, including the billing-type selector.
                         final singleRow = metaBox.maxWidth >= 1400;
+                        final provider = context.read<CollectionProvider>();
+                        final minBillDate = _effectiveMinBillDate(provider);
                         final firmField = SizedBox(
                           width: 112,
                           child: TallyKeyboardDropdown<String>(
@@ -1967,16 +2147,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             enabled: widget.sourceOrder == null,
                             compactAccountingStyle: true,
                             onFocusGained: () => _setSideContext('firm'),
-                            onChanged: (v) {
-                              setState(() {
-                                _firm = v;
-                                widget.firmNotifier?.value = v;
-                                if (!_billNoManuallyEdited) {
-                                  _billNoCtrl.text = provider
-                                      .generateNextSalesInvoiceNumber(_firm);
-                                }
-                              });
-                            },
+                            onChanged: (v) =>
+                                setState(() => _switchFirmState(provider, v)),
                             onAdvanceFocus: () =>
                                 _focusAndSelect(_billNoFocus, _billNoCtrl),
                           ),
@@ -2012,9 +2184,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             allowEmpty: false,
                             sharpAccountingStyle: true,
                             pickerInitialDate: _billDate,
+                            minDate: minBillDate,
                             onFocusGained: () => _setSideContext('date'),
                             onDateChanged: (d) {
                               if (d != null) setState(() => _billDate = d);
+                            },
+                            onDateCommitted: (d) {
+                              if (widget.existingBill == null) {
+                                unawaited(
+                                  provider.lockFirmForwardDateIfNeeded(
+                                    _firm,
+                                    d,
+                                  ),
+                                );
+                              }
                             },
                             onSubmittedFocus: () =>
                                 _focusAndSelect(_ledgerFocus),
@@ -2797,7 +2980,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   ),
                                   DataCell(
                                     InkWell(
-                                      onTap: () => _editSalesRowViaPopup(r),
+                                      key: ValueKey(
+                                        'sales_row_item_tap_$origIdx',
+                                      ),
+                                      onTap: () => _changeOrEditRowProduct(r),
                                       child: SizedBox(
                                         width: itemColWidth,
                                         child: Column(
@@ -2818,7 +3004,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                               ),
                                             ),
                                             Text(
-                                              '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)',
+                                              r.isAutoChild
+                                                  ? '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)'
+                                                  : '${r.company} • ${r.unitsPerCase} UT/CS (Tap change / edit)',
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(

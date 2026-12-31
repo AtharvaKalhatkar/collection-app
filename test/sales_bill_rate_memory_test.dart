@@ -86,34 +86,37 @@ void main() {
   tearDown(() => provider.dispose());
 
   test(
-    'corrected bill rate becomes default, before discount, and survives reload',
+    'changed bill rate stays on that bill only and never overwrites system catalog rate',
     () async {
       final item = line(90.1234).copyWith(discountPercent: 10, gstPercent: 18);
-      await provider.createSalesBill(
+      final saved = await provider.createSalesBill(
         bill('new', [item]),
         saleRateUpdateItemKeys: {item.itemKey},
       );
-      expect(product.rate, 90.1234);
+      expect(saved.items.single.rate, 90.1234);
+      expect(product.rate, 80);
       expect(product.purchaseRate, 50);
       expect(product.mrp, 150);
       expect(product.stock, 98);
+
       final stored = (await StorageService().loadCustomProducts()).singleWhere(
         (p) => p.id == productId,
       );
-      expect(stored.rate, 90.1234);
+      expect(stored.rate, 80);
+
       final reopened = CollectionProvider(autoInitialize: false);
       await reopened.initialize();
-      expect(product.rate, 90.1234);
+      expect(product.rate, 80);
       reopened.dispose();
     },
   );
 
   test(
-    'editing only the rate saves the correction without another stock deduction',
+    'editing a bill rate updates only that invoice while preserving system rate & pending total',
     () async {
       final saved = await provider.createSalesBill(bill('edit', [line(80)]));
       final item = line(95);
-      await provider.updateSalesBill(
+      final updated = await provider.updateSalesBill(
         existingBill: saved,
         updatedDraft: saved.copyWith(
           items: [item],
@@ -122,7 +125,8 @@ void main() {
         ),
         saleRateUpdateItemKeys: {item.itemKey},
       );
-      expect(product.rate, 95);
+      expect(updated.items.single.rate, 95);
+      expect(product.rate, 80);
       expect(product.stock, 98);
       expect(
         provider.getPendingBillById(saved.pendingBillId)!.totalAmount,
@@ -131,47 +135,7 @@ void main() {
     },
   );
 
-  test(
-    'unchanged old bill and repeated saves do not revert a newer default',
-    () async {
-      final old = await provider.createSalesBill(bill('old', [line(60)]));
-      final item = line(95);
-      final current = await provider.createSalesBill(
-        bill('current', [item]),
-        saleRateUpdateItemKeys: {item.itemKey},
-      );
-      await provider.updateSalesBill(
-        existingBill: old,
-        updatedDraft: old.copyWith(notes: 'Only the note changed'),
-      );
-      await provider.createSalesBill(
-        current.copyWith(items: [line(20)]),
-        saleRateUpdateItemKeys: {item.itemKey},
-      );
-      expect(product.rate, 95);
-      expect(product.stock, 96);
-      expect(
-        provider.salesBills
-            .singleWhere((b) => b.id == old.id)
-            .items
-            .single
-            .rate,
-        60,
-      );
-    },
-  );
-
-  test('free scheme and zero-price lines cannot replace a paid rate', () async {
-    final item = line(90);
-    await provider.createSalesBill(
-      bill('free', [item, line(1).copyWith(isSchemeFree: true), line(0)]),
-      saleRateUpdateItemKeys: {item.itemKey},
-    );
-    expect(product.rate, 90);
-    expect(product.stock, 94);
-  });
-
-  test('a pack correction affects only the selected variant', () async {
+  test('variant & order conversion rate tweaks keep system rates intact', () async {
     await provider.addCustomProduct(
       product.copyWith(
         variants: const [
@@ -197,14 +161,10 @@ void main() {
       bill('variant', [item]),
       saleRateUpdateItemKeys: {item.itemKey},
     );
-    expect(product.variantByLabel('12W')!.rate, 120);
+    expect(product.variantByLabel('12W')!.rate, 110);
     expect(product.variantByLabel('12W')!.stock, 38);
     expect(product.variantByLabel('9W')!.rate, 80);
-    expect(product.variantByLabel('9W')!.stock, 60);
-  });
 
-  test('order conversion forwards explicit rate corrections', () async {
-    final item = line(99);
     final order = SalesOrderModel(
       id: 'order_rate',
       orderNumber: 'OR1',
@@ -216,51 +176,18 @@ void main() {
       shopMobile: '',
       salesmanName: 'Test',
       orderDate: date,
-      items: [line(80).toOrderItem()],
+      items: [line(80, variant: '9W').toOrderItem()],
       totalAmount: 160,
       totalQuantity: 2,
     );
-    await provider.convertOrderToBill(
+    final converted = await provider.convertOrderToBill(
       order: order,
-      items: [item],
-      saleRateUpdateItemKeys: {item.itemKey},
+      items: [line(99, variant: '9W')],
+      saleRateUpdateItemKeys: {line(99, variant: '9W').itemKey},
     );
-    expect(product.rate, 99);
-    expect(product.stock, 98);
+    expect(converted.items.single.rate, 99);
+    expect(product.variantByLabel('9W')!.rate, 80);
   });
-
-  test(
-    'batch billing remembers selected corrections and preserves other rates',
-    () async {
-      SalesOrderModel order(String id, double rate) => SalesOrderModel(
-        id: id,
-        orderNumber: id,
-        firm: firm,
-        routeId: shop.routeId,
-        routeName: shop.routeName,
-        shopId: shop.id,
-        shopName: shop.name,
-        shopMobile: '',
-        salesmanName: 'Test',
-        orderDate: date,
-        items: [line(rate).toOrderItem()],
-        totalAmount: rate * 2,
-        totalQuantity: 2,
-      );
-      final edited = order('batch_edited', 98);
-      final unchanged = order('batch_unchanged', 70);
-      final saved = await provider.convertOrdersBatchToBills(
-        orders: [edited, unchanged],
-        saleRateUpdateItemKeysByOrder: {
-          edited.id: {line(98).itemKey},
-        },
-      );
-      expect(saved.length, 2);
-      expect(product.rate, 98);
-      expect(product.stock, 96);
-      expect(saved.last.items.single.rate, 70);
-    },
-  );
 
   late Completer<SalesBillModel> savedFromEditor;
 
@@ -286,8 +213,9 @@ void main() {
               existingBill: existing,
               onBillSaved: (bill) {
                 onSaved?.call(bill);
-                if (!savedFromEditor.isCompleted)
+                if (!savedFromEditor.isCompleted) {
                   savedFromEditor.complete(bill);
+                }
               },
             ),
           ),
@@ -307,40 +235,12 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(
-      savedFromEditor.isCompleted,
-      isTrue,
-      reason:
-          'Catalog rate: ${product.rate}; bill count: ${provider.salesBills.length}; '
-          'Screen: ${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().join(" | ")}',
-    );
+    expect(savedFromEditor.isCompleted, isTrue);
     await tester.pumpAndSettle();
   }
 
-  testWidgets('editing a saved bill updates the item default only on Save', (
-    tester,
-  ) async {
-    final saved = (await tester.runAsync(
-      () => provider.createSalesBill(bill('ui_edit', [line(80)])),
-    ))!;
-    SalesBillModel? result;
-    await mountEditor(tester, existing: saved, onSaved: (b) => result = b);
-    final field = find.descendant(
-      of: find.byKey(ValueKey('sales_item_rate_${line(80).itemKey}')),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(field, '91.2345');
-    await tester.pumpAndSettle();
-    expect(product.rate, 80);
-    await saveEditor(tester);
-    expect(result, isNotNull);
-    expect(result!.items.single.rate, 91.2345);
-    expect(product.rate, 91.2345);
-    expect(product.stock, 98);
-  });
-
   testWidgets(
-    'new bill remembers allocation rate and offers it on the next bill',
+    'new bill saves changed rate on that bill only and next bill still loads system rate (80)',
     (tester) async {
       SalesBillModel? result;
       await mountEditor(tester, onSaved: (b) => result = b);
@@ -358,25 +258,29 @@ void main() {
       expect(product.rate, 80);
       await saveEditor(tester);
       expect(result, isNotNull);
-      expect(product.rate, 92.1234);
-      // A fresh editor must read the saved master rate, including all four decimals.
+      expect(result!.items.single.rate, 92.1234);
+      expect(product.rate, 80);
+
+      // Opening a fresh bill must still load the system rate (80), NOT 92.1234.
       await tester.pumpWidget(const SizedBox());
       await mountEditor(tester);
       await tester.enterText(search, 'Rate Memory Bulb');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('alloc_rate_field')))
-            .controller!
-            .text,
-        '92.1234',
+        double.parse(
+          tester
+              .widget<TextField>(find.byKey(const ValueKey('alloc_rate_field')))
+              .controller!
+              .text,
+        ),
+        80.0,
       );
     },
   );
 
   testWidgets(
-    'inclusive rate correction saves base rate before GST and discount',
+    'editing saved bill rate keeps custom rate on that invoice while system rate stays 80',
     (tester) async {
       final item = line(80).copyWith(gstPercent: 18, discountPercent: 10);
       final saved = (await tester.runAsync(
@@ -394,7 +298,7 @@ void main() {
       await saveEditor(tester);
       expect(result!.items.single.rate, 90);
       expect(result!.items.single.discountPercent, 10);
-      expect(product.rate, 90);
+      expect(product.rate, 80);
       expect(product.stock, 98);
     },
   );

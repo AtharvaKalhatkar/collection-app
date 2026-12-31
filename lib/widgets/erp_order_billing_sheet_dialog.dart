@@ -1065,18 +1065,6 @@ class _ErpOrderBillingSheetDialogState
       final bills = await provider.convertOrdersBatchToBills(
         orders: updatedOrders,
         allocatedUnitsByOrderAndItemKey: allocatedByOrder,
-        saleRateUpdateItemKeysByOrder: {
-          for (final order in updatedOrders)
-            order.id: {
-              for (final line
-                  in (_linesByOrder[order.id]?.values ??
-                      const <_MutableLineState>[]))
-                if (line.userEditedRate &&
-                    line.toBeBilledQty > 0 &&
-                    (line.rate - line.initialRate).abs() > 0.00005)
-                  line.itemKey,
-            },
-        },
         removeZeros: true,
         createdBy: auth.currentUser?.plainName ?? 'Office Staff',
       );

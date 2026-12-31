@@ -181,7 +181,21 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
       );
     }
 
-    entries.sort((a, b) => b.date.compareTo(a.date));
+    entries.sort((a, b) {
+      final aDay = DateTime(a.date.year, a.date.month, a.date.day);
+      final bDay = DateTime(b.date.year, b.date.month, b.date.day);
+      final dayCmp = bDay.compareTo(aDay);
+      if (dayCmp != 0) return dayCmp;
+      if (a.salesBill != null && b.salesBill != null) {
+        return SalesBillModel.compareBySerialDesc(a.salesBill!, b.salesBill!);
+      }
+      final vchCmp = SalesBillModel.compareVoucherNumberDesc(
+        a.voucherNo,
+        b.voucherNo,
+      );
+      if (vchCmp != 0) return vchCmp;
+      return b.date.compareTo(a.date);
+    });
 
     final activeFirm = widget.firmNotifier?.value;
     final filtered = entries.where((e) {

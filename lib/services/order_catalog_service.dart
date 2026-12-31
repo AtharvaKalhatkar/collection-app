@@ -58,6 +58,9 @@ class OrderCatalogService {
   // Per-product scheme % rules (with 'PCS' or 'CV' unit scope)
   static final List<ProductSchemeRule> _productSchemeRules = [];
 
+  // Scheduled Force Sale products with date interval + 'NEW' badge
+  static final List<ForceSaleRule> _forceSaleRules = [];
+
   // Parent -> Child combo product rules (synced across devices)
   static final List<ParentChildComboRule> _comboRules = [];
 
@@ -163,6 +166,111 @@ class OrderCatalogService {
         rules.where((r) => r.productId.trim().isNotEmpty && r.percent > 0),
       );
   }
+
+  static void setForceSaleRules(Iterable<ForceSaleRule> rules) {
+    _forceSaleRules
+      ..clear()
+      ..addAll(rules.where((r) => r.productId.trim().isNotEmpty));
+    _catalogRevision++;
+  }
+
+  static List<ForceSaleRule> get forceSaleRules =>
+      List.unmodifiable(_forceSaleRules);
+
+  static ForceSaleRule? forceSaleRuleFor({
+    required String firm,
+    required String productId,
+    String? variantLabel,
+  }) {
+    final fLower = firm.trim().toLowerCase();
+    final pLower = productId.trim().toLowerCase();
+    final cleanVar = (variantLabel ?? '').trim().toLowerCase();
+    ForceSaleRule? fallbackWholeProduct;
+    for (final r in _forceSaleRules) {
+      if (r.firm.trim().toLowerCase() != fLower ||
+          r.productId.trim().toLowerCase() != pLower) {
+        continue;
+      }
+      final rVar = (r.variantLabel ?? '').trim().toLowerCase();
+      if (cleanVar.isNotEmpty && rVar == cleanVar) {
+        return r;
+      }
+      if (rVar.isEmpty) {
+        fallbackWholeProduct ??= r;
+      } else if (cleanVar.isEmpty) {
+        fallbackWholeProduct ??= r;
+      }
+    }
+    return fallbackWholeProduct;
+  }
+
+  static ForceSaleRule? activeForceSaleRuleFor({
+    required String firm,
+    required String productId,
+    String? variantLabel,
+    DateTime? asOf,
+  }) {
+    final fLower = firm.trim().toLowerCase();
+    final pLower = productId.trim().toLowerCase();
+    final cleanVar = (variantLabel ?? '').trim().toLowerCase();
+    ForceSaleRule? fallbackWholeProduct;
+    for (final r in _forceSaleRules) {
+      if (!r.isActiveOn(asOf)) continue;
+      if (r.firm.trim().toLowerCase() != fLower ||
+          r.productId.trim().toLowerCase() != pLower) {
+        continue;
+      }
+      final rVar = (r.variantLabel ?? '').trim().toLowerCase();
+      if (cleanVar.isNotEmpty && rVar == cleanVar) {
+        return r;
+      }
+      if (rVar.isEmpty || cleanVar.isEmpty) {
+        fallbackWholeProduct ??= r;
+      }
+    }
+    return fallbackWholeProduct;
+  }
+
+  static bool isForceSaleActiveForProduct(
+    CatalogProduct product, {
+    ProductPackVariant? variant,
+    DateTime? asOf,
+  }) {
+    if (variant != null) {
+      return activeForceSaleRuleFor(
+            firm: product.firm,
+            productId: product.id,
+            variantLabel: variant.label,
+            asOf: asOf,
+          ) !=
+          null;
+    }
+    if (activeForceSaleRuleFor(
+          firm: product.firm,
+          productId: product.id,
+          asOf: asOf,
+        ) !=
+        null) {
+      return true;
+    }
+    for (final v in product.variants) {
+      if (activeForceSaleRuleFor(
+            firm: product.firm,
+            productId: product.id,
+            variantLabel: v.label,
+            asOf: asOf,
+          ) !=
+          null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool isForceSaleActiveForGroup(
+    OrderProductGroup group, {
+    DateTime? asOf,
+  }) => group.skus.any((s) => isForceSaleActiveForProduct(s, asOf: asOf));
 
   static List<ProductSchemeRule> get productSchemeRules =>
       List.unmodifiable(_productSchemeRules);
@@ -4014,6 +4122,7 @@ class OrderCatalogService {
     List<CatalogProduct> products, {
     Map<String, int>? orderCountsByProductId,
     Map<String, int>? unitsSoldByProductId,
+    DateTime? asOf,
   }) {
     final groupsByKey = <String, List<CatalogProduct>>{};
     final groupTitles = <String, String>{};
@@ -4052,7 +4161,12 @@ class OrderCatalogService {
         .map((key) {
           final list = groupsByKey[key]!;
           if (list.length > 1) {
-            list.sort(_compareGroupedManasSkus);
+            list.sort((a, b) {
+              final fa = isForceSaleActiveForProduct(a, asOf: asOf);
+              final fb = isForceSaleActiveForProduct(b, asOf: asOf);
+              if (fa != fb) return fa ? -1 : 1;
+              return _compareGroupedManasSkus(a, b);
+            });
           }
           final title = list.length == 1 && !hasCustomTitle.contains(key)
               ? list.first.name
@@ -4113,15 +4227,20 @@ class OrderCatalogService {
       return sum;
     }
 
-    final meta = <String, ({int orders, int units, double stock, int catRank})>{
-      for (final g in builtGroups)
-        g.groupKey: (
-          orders: groupOrdersCount(g),
-          units: groupUnitsSold(g),
-          stock: groupStockSum(g),
-          catRank: _catalogHotGroupRank(g),
-        ),
-    };
+    final meta =
+        <
+          String,
+          ({bool forceSale, int orders, int units, double stock, int catRank})
+        >{
+          for (final g in builtGroups)
+            g.groupKey: (
+              forceSale: isForceSaleActiveForGroup(g, asOf: asOf),
+              orders: groupOrdersCount(g),
+              units: groupUnitsSold(g),
+              stock: groupStockSum(g),
+              catRank: _catalogHotGroupRank(g),
+            ),
+        };
 
     final indexed = builtGroups.asMap().entries.toList();
     indexed.sort((ea, eb) {
@@ -4129,6 +4248,8 @@ class OrderCatalogService {
       final b = eb.value;
       final ma = meta[a.groupKey]!;
       final mb = meta[b.groupKey]!;
+
+      if (ma.forceSale != mb.forceSale) return ma.forceSale ? -1 : 1;
 
       final aIsTest = a.title.trim().toLowerCase() == 'test item';
       final bIsTest = b.title.trim().toLowerCase() == 'test item';

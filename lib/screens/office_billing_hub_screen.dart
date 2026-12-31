@@ -27,6 +27,7 @@ import '../widgets/assign_routes_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/divide_sales_bill_dialog.dart';
 import '../widgets/erp_catalog_hierarchy_panel.dart';
+import '../widgets/erp_force_sale_panel.dart';
 import '../widgets/erp_schemes_combos_panel.dart';
 import '../widgets/erp_debit_credit_note_panel.dart';
 import '../widgets/erp_order_billing_sheet_dialog.dart';
@@ -50,7 +51,7 @@ import '../widgets/tally_voucher_widgets.dart';
 
 enum _SalesSubMode { menu, orderToBill, manualBill, register, itemWise }
 
-enum _StockMasterView { summary, hierarchy, ledgers, schemes }
+enum _StockMasterView { summary, hierarchy, ledgers, schemes, forceSale }
 
 /// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
 /// 1. Sales Billing (F8): Order -> Bill | Manual Bill | Sales Register
@@ -1478,7 +1479,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 if (MediaQuery.sizeOf(context).width >= 480) ...[
                   const SizedBox(width: 6),
                   Text(
-                    DateFormat('EEE, d MMM yyyy').format(DateTime.now()),
+                    () {
+                      final activeDate =
+                          provider.effectiveVoucherDateForFirm(_activeFirm);
+                      final isLocked =
+                          provider.minWorkingDateForFirm(_activeFirm) != null;
+                      final label =
+                          DateFormat('EEE, d MMM yyyy').format(activeDate);
+                      return isLocked ? '$label (Locked)' : label;
+                    }(),
                     style: const TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
@@ -3616,7 +3625,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       }
       return search.matchesFields([sb.billNumber, sb.shopName, sb.routeName,
           provider.englishNameOverrideFor(sb.shopName)]);
-    }).toList();
+    }).toList()..sort(SalesBillModel.compareBySerialDesc);
 
     final activeBills = bills
         .where((b) => b.status.trim().toLowerCase() != 'cancelled')
@@ -5731,7 +5740,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _ItemWiseSaleRow row,
   ) {
     final entries = [...row.entries]
-      ..sort((a, b) => b.bill.billDate.compareTo(a.bill.billDate));
+      ..sort((a, b) => SalesBillModel.compareBySerialDesc(a.bill, b.bill));
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
@@ -6475,6 +6484,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     );
                 if (searchRankCompare != 0) return searchRankCompare;
               }
+              final forceA = OrderCatalogService.isForceSaleActiveForProduct(
+                a.product,
+                variant: a.variant,
+              );
+              final forceB = OrderCatalogService.isForceSaleActiveForProduct(
+                b.product,
+                variant: b.variant,
+              );
+              if (forceA != forceB) return forceA ? -1 : 1;
               final pa = priorityFor(a);
               final pb = priorityFor(b);
               if (pa != pb) return pa.compareTo(pb);
@@ -6559,6 +6577,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 onSelected: (_) =>
                     setState(() => _stockMasterView = _StockMasterView.schemes),
               ),
+              ChoiceChip(
+                key: const ValueKey('stock_view_force_sale_chip'),
+                avatar: const Icon(Icons.local_fire_department_rounded, size: 15),
+                label: const Text(
+                  'Force Sale',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                selected: _stockMasterView == _StockMasterView.forceSale,
+                onSelected: (_) => setState(
+                  () => _stockMasterView = _StockMasterView.forceSale,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -6575,6 +6605,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           else if (_stockMasterView == _StockMasterView.schemes)
             Expanded(
               child: ErpSchemesCombosPanel(firmNotifier: _activeFirmNotifier),
+            )
+          else if (_stockMasterView == _StockMasterView.forceSale)
+            Expanded(
+              child: ErpForceSalePanel(firmNotifier: _activeFirmNotifier),
             )
           else ...[
             Container(
@@ -6755,12 +6789,45 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                label,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 2,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    label,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  if (OrderCatalogService
+                                      .isForceSaleActiveForProduct(
+                                        item.product,
+                                        variant: item.variant,
+                                      ))
+                                    Container(
+                                      key: ValueKey(
+                                        'stock_summary_new_tag_${item.product.id}_${item.variant?.label ?? "base"}',
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDC2626),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text(
+                                        'NEW',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                               Text(
                                 () {

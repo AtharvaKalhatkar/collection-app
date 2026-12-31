@@ -542,12 +542,14 @@ class ErpSettings {
   final Map<String, InvoiceSeriesConfig> salesSeries;
   final ErpPrintSettings print;
   final ErpLoadSheetSettings loadSheet;
+  final Map<String, String> minWorkingDates;
 
   const ErpSettings({
     required this.firmProfiles,
     required this.salesSeries,
     required this.print,
     this.loadSheet = const ErpLoadSheetSettings(),
+    this.minWorkingDates = const {},
   });
 
   static ErpSettings get defaults => ErpSettings(
@@ -562,7 +564,30 @@ class ErpSettings {
     },
     print: const ErpPrintSettings(),
     loadSheet: const ErpLoadSheetSettings(),
+    minWorkingDates: const {},
   );
+
+  static DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  static String formatIsoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  static DateTime? parseIsoDate(String? raw) {
+    final s = raw?.trim() ?? '';
+    if (s.isEmpty) return null;
+    final parts = s.split('-');
+    if (parts.length != 3) return null;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    final parsed = DateTime(y, m, d);
+    if (parsed.year != y || parsed.month != m || parsed.day != d) return null;
+    return parsed;
+  }
 
   FirmBillProfile profileFor(String id) =>
       firmProfiles[id] ??
@@ -578,17 +603,36 @@ class ErpSettings {
       salesSeries[seriesKeyForFirm(firmName)] ??
       InvoiceSeriesConfig.defaultsFor(seriesKeyForFirm(firmName));
 
+  DateTime? minWorkingDateForFirm(String firmName) =>
+      parseIsoDate(minWorkingDates[seriesKeyForFirm(firmName)]);
+
+  ErpSettings withMinWorkingDate(String firmName, DateTime date) {
+    final key = seriesKeyForFirm(firmName);
+    final candidate = dateOnly(date);
+    final existing = minWorkingDateForFirm(firmName);
+    final effective =
+        (existing != null && existing.isAfter(candidate)) ? existing : candidate;
+    return copyWith(
+      minWorkingDates: {
+        ...minWorkingDates,
+        key: formatIsoDate(effective),
+      },
+    );
+  }
+
   ErpSettings copyWith({
     Map<String, FirmBillProfile>? firmProfiles,
     Map<String, InvoiceSeriesConfig>? salesSeries,
     ErpPrintSettings? print,
     ErpLoadSheetSettings? loadSheet,
+    Map<String, String>? minWorkingDates,
   }) {
     return ErpSettings(
       firmProfiles: firmProfiles ?? this.firmProfiles,
       salesSeries: salesSeries ?? this.salesSeries,
       print: print ?? this.print,
       loadSheet: loadSheet ?? this.loadSheet,
+      minWorkingDates: minWorkingDates ?? this.minWorkingDates,
     );
   }
 
@@ -598,6 +642,7 @@ class ErpSettings {
     'salesSeries': salesSeries.map((k, v) => MapEntry(k, v.toJson())),
     'print': print.toJson(),
     'loadSheet': loadSheet.toJson(),
+    if (minWorkingDates.isNotEmpty) 'minWorkingDates': minWorkingDates,
   };
 
   factory ErpSettings.fromJson(Map<String, dynamic> json) {
@@ -606,6 +651,7 @@ class ErpSettings {
     final seriesJson = json['salesSeries'];
     final printJson = json['print'];
     final loadSheetJson = json['loadSheet'];
+    final minDatesJson = json['minWorkingDates'];
     return ErpSettings(
       firmProfiles: {
         ...base.firmProfiles,
@@ -631,6 +677,14 @@ class ErpSettings {
               Map<String, dynamic>.from(loadSheetJson),
             )
           : base.loadSheet,
+      minWorkingDates: {
+        if (minDatesJson is Map)
+          for (final entry in minDatesJson.entries)
+            if (parseIsoDate(entry.value?.toString()) != null)
+              entry.key.toString(): formatIsoDate(
+                parseIsoDate(entry.value?.toString())!,
+              ),
+      },
     );
   }
 }

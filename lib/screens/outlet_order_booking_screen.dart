@@ -371,7 +371,37 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         }
       }
     }
+    for (final v in sorted) {
+      if (OrderCatalogService.activeForceSaleRuleFor(
+            firm: product.firm,
+            productId: product.id,
+            variantLabel: v.label,
+          ) !=
+          null) {
+        return v;
+      }
+    }
     return sorted.first;
+  }
+
+  Widget _buildForceSaleNewBadge({Key? key}) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFDC2626),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: const Text(
+        'NEW',
+        style: TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.4,
+          color: Colors.white,
+        ),
+      ),
+    );
   }
 
   CatalogProduct _activeSkuForGroup(OrderProductGroup group) {
@@ -527,6 +557,45 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           .toList(growable: false);
     }
 
+    final sortedOptions = List.of(options);
+    if (sortedOptions.length > 1) {
+      final forceFirst = <
+          ({
+            String value,
+            String label,
+            CatalogProduct resolvedProduct,
+            String? variantLabel,
+            OrderItem? cartItem,
+          })>[];
+      final regularRest = <
+          ({
+            String value,
+            String label,
+            CatalogProduct resolvedProduct,
+            String? variantLabel,
+            OrderItem? cartItem,
+          })>[];
+      for (final opt in sortedOptions) {
+        final isForce = OrderCatalogService.activeForceSaleRuleFor(
+              firm: opt.resolvedProduct.firm,
+              productId: opt.resolvedProduct.id,
+              variantLabel: opt.variantLabel,
+            ) !=
+            null;
+        if (isForce) {
+          forceFirst.add(opt);
+        } else {
+          regularRest.add(opt);
+        }
+      }
+      if (forceFirst.isNotEmpty) {
+        sortedOptions
+          ..clear()
+          ..addAll(forceFirst)
+          ..addAll(regularRest);
+      }
+    }
+
     final String selectedValue = hasGroupedMultiVariants
         ? (baseProduct.hasMultiVariants && activeVariant != null
               ? '${baseProduct.id}\u0001${activeVariant.label}'
@@ -536,7 +605,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return (
       isGroupedManas: isGroupedManas,
       hasGroupedMultiVariants: hasGroupedMultiVariants,
-      options: options,
+      options: sortedOptions,
       selectedValue: selectedValue,
     );
   }
@@ -829,15 +898,35 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          opt.label,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
-                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                opt.label,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                            if (OrderCatalogService.activeForceSaleRuleFor(
+                                  firm: prod.firm,
+                                  productId: prod.id,
+                                  variantLabel: opt.variantLabel,
+                                ) !=
+                                null) ...[
+                              const SizedBox(width: 6),
+                              _buildForceSaleNewBadge(
+                                key: ValueKey(
+                                  'modal_force_sale_tag_${opt.value}',
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 3),
                         Text(
@@ -2309,6 +2398,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             color: Color(0xFF64748B),
                           ),
                         ),
+                        if (entry.groups.any(
+                          OrderCatalogService.isForceSaleActiveForGroup,
+                        ))
+                          _buildForceSaleNewBadge(
+                            key: ValueKey(
+                              'order_company_force_sale_tag_${entry.company}',
+                            ),
+                          ),
                         if (entry.orderedQty > 0)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -2431,6 +2528,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           ),
                         ),
                       ),
+                      if (OrderCatalogService.isForceSaleActiveForGroup(
+                        group,
+                      )) ...[
+                        const SizedBox(width: 4),
+                        _buildForceSaleNewBadge(
+                          key: ValueKey(
+                            'order_force_sale_tag_${group.groupKey}',
+                          ),
+                        ),
+                      ],
                       const Spacer(),
                       Icon(
                         hasQuantity
@@ -4900,21 +5007,40 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         productGroups,
                                         index,
                                       ),
-                                      child: Text(
-                                        group.hasCustomOrderGroup
-                                            ? group.title
-                                            : _bookingName(
-                                                baseProduct,
-                                                activeVariant,
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              group.hasCustomOrderGroup
+                                                  ? group.title
+                                                  : _bookingName(
+                                                      baseProduct,
+                                                      activeVariant,
+                                                    ),
+                                              key: ValueKey(
+                                                'order_card_title_$index',
                                               ),
-                                        key: ValueKey(
-                                          'order_card_title_$index',
-                                        ),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 13.5,
-                                          color: Color(0xFF0F172A),
-                                        ),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 13.5,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                          if (OrderCatalogService
+                                              .isForceSaleActiveForGroup(
+                                                group,
+                                              )) ...[
+                                            const SizedBox(width: 6),
+                                            _buildForceSaleNewBadge(
+                                              key: ValueKey(
+                                                'order_desktop_force_sale_tag_${group.groupKey}',
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                     if (group.hasCustomOrderGroup) ...[

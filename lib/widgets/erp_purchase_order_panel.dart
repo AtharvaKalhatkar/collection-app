@@ -100,6 +100,7 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
     if (initialFirm != null && initialFirm.isNotEmpty) {
       _firm = initialFirm;
     }
+    _poDate = _provider.effectiveVoucherDateForFirm(_firm);
     _dateCtrl.text = TallyDateParser.formatDisplay(_poDate);
     widget.firmNotifier?.addListener(_onExternalFirmChanged);
     unawaited(PurchaseItemMappingStore.load());
@@ -123,6 +124,8 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
     setState(() {
       _firm = next;
       _company = 'All Companies';
+      _poDate = _provider.effectiveVoucherDateForFirm(next);
+      _dateCtrl.text = TallyDateParser.formatDisplay(_poDate);
       _clearEntryFields();
     });
   }
@@ -361,6 +364,23 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
 
   Future<void> _acceptPo() async {
     if (_saving) return;
+    final typedDate = TallyDateParser.parse(_dateCtrl.text.trim());
+    if (typedDate == null) {
+      _error('Enter a valid PO Date first.');
+      _dateFocus.requestFocus();
+      return;
+    }
+    _poDate = typedDate;
+    final minAllowed = _provider.minWorkingDateForFirm(_firm);
+    if (minAllowed != null &&
+        DateTime(typedDate.year, typedDate.month, typedDate.day)
+            .isBefore(minAllowed)) {
+      _error(
+        'Date cannot be earlier than ${TallyDateParser.formatDisplay(minAllowed)} for $_firm.',
+      );
+      _dateFocus.requestFocus();
+      return;
+    }
     final entries = _buildShortageEntries();
     final items = <PurchaseOrderItem>[];
     for (final e in entries) {
@@ -394,6 +414,7 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
         poDate: _poDate,
         items: items,
       );
+      await _provider.lockFirmForwardDateIfNeeded(_firm, order.poDate);
       if (!mounted) return;
       setState(() {
         _saving = false;
@@ -629,6 +650,8 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
                 setState(() {
                   _firm = v;
                   _company = 'All Companies';
+                  _poDate = _provider.effectiveVoucherDateForFirm(v);
+                  _dateCtrl.text = TallyDateParser.formatDisplay(_poDate);
                   _clearEntryFields();
                 });
                 widget.firmNotifier?.value = v;
@@ -647,9 +670,12 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
               allowEmpty: false,
               sharpAccountingStyle: true,
               pickerInitialDate: _poDate,
+              minDate: _provider.minWorkingDateForFirm(_firm),
               onDateChanged: (d) {
                 if (d != null) setState(() => _poDate = d);
               },
+              onDateCommitted: (d) =>
+                  unawaited(_provider.lockFirmForwardDateIfNeeded(_firm, d)),
               onSubmittedFocus: () => _companyFocus.requestFocus(),
               onPreviousFocus: () => _firmFocus.requestFocus(),
             ),

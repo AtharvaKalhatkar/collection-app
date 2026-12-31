@@ -2326,3 +2326,133 @@ class ProductSchemeRule {
     );
   }
 }
+
+/// A scheduled Force Sale promotion rule created from ERP (`Stock & Catalog >
+/// Force Sale`). Within the inclusive calendar-day interval
+/// `[startDate, endDate]`, matching products and their order-booking groups
+/// float to the top of their company with a `NEW` badge across ERP and Order
+/// Booking logins.
+class ForceSaleRule {
+  final String id;
+  final String firm;
+  final String company;
+  final String productId;
+  final String? variantLabel;
+  final String productName;
+  final DateTime startDate;
+  final DateTime endDate;
+
+  const ForceSaleRule({
+    required this.id,
+    required this.firm,
+    required this.company,
+    required this.productId,
+    this.variantLabel,
+    required this.productName,
+    required this.startDate,
+    required this.endDate,
+  });
+
+  static DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  static String ruleKey(String firm, String productId, [String? variantLabel]) {
+    final cleanVar = (variantLabel ?? '').trim().toLowerCase();
+    return '${firm.trim().toLowerCase()}::${productId.trim().toLowerCase()}::$cleanVar';
+  }
+
+  bool isActiveOn([DateTime? reference]) {
+    final day = dateOnly(reference ?? DateTime.now());
+    final start = dateOnly(startDate);
+    final end = dateOnly(endDate);
+    return !day.isBefore(start) && !day.isAfter(end);
+  }
+
+  bool isUpcomingOn([DateTime? reference]) {
+    final day = dateOnly(reference ?? DateTime.now());
+    return day.isBefore(dateOnly(startDate));
+  }
+
+  bool isExpiredOn([DateTime? reference]) {
+    final day = dateOnly(reference ?? DateTime.now());
+    return day.isAfter(dateOnly(endDate));
+  }
+
+  bool matchesProduct({
+    required String targetFirm,
+    required String targetProductId,
+    String? targetVariantLabel,
+  }) {
+    if (firm.trim().toLowerCase() != targetFirm.trim().toLowerCase()) {
+      return false;
+    }
+    if (productId.trim().toLowerCase() !=
+        targetProductId.trim().toLowerCase()) {
+      return false;
+    }
+    final ruleVar = (variantLabel ?? '').trim().toLowerCase();
+    if (ruleVar.isEmpty) return true;
+    return ruleVar == (targetVariantLabel ?? '').trim().toLowerCase();
+  }
+
+  ForceSaleRule copyWith({
+    String? id,
+    String? firm,
+    String? company,
+    String? productId,
+    String? variantLabel,
+    bool clearVariantLabel = false,
+    String? productName,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) => ForceSaleRule(
+    id: id ?? this.id,
+    firm: firm ?? this.firm,
+    company: company ?? this.company,
+    productId: productId ?? this.productId,
+    variantLabel: clearVariantLabel
+        ? null
+        : (variantLabel ?? this.variantLabel),
+    productName: productName ?? this.productName,
+    startDate: dateOnly(startDate ?? this.startDate),
+    endDate: dateOnly(endDate ?? this.endDate),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'firm': firm,
+    'company': company,
+    'productId': productId,
+    if (variantLabel != null && variantLabel!.trim().isNotEmpty)
+      'variantLabel': variantLabel!.trim(),
+    'productName': productName,
+    'startDate': dateOnly(startDate).toIso8601String(),
+    'endDate': dateOnly(endDate).toIso8601String(),
+  };
+
+  factory ForceSaleRule.fromJson(Map<String, dynamic> json) {
+    final firm = json['firm'] as String? ?? 'Purva Enterprises';
+    final productId = json['productId'] as String? ?? '';
+    final variantLabel = json['variantLabel'] as String?;
+    final rawId = (json['id'] as String? ?? '').trim();
+    final now = DateTime.now();
+    final parsedStart =
+        DateTime.tryParse(json['startDate']?.toString() ?? '') ?? now;
+    final parsedEnd =
+        DateTime.tryParse(json['endDate']?.toString() ?? '') ?? parsedStart;
+    final startDay = dateOnly(parsedStart);
+    final rawEndDay = dateOnly(parsedEnd);
+    final endDay = rawEndDay.isBefore(startDay) ? startDay : rawEndDay;
+    return ForceSaleRule(
+      id: rawId.isNotEmpty
+          ? rawId
+          : ForceSaleRule.ruleKey(firm, productId, variantLabel),
+      firm: firm,
+      company: json['company'] as String? ?? '',
+      productId: productId,
+      variantLabel: variantLabel,
+      productName: json['productName'] as String? ?? '',
+      startDate: startDay,
+      endDate: endDay,
+    );
+  }
+}

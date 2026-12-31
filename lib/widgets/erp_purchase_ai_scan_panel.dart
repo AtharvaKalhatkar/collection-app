@@ -850,6 +850,20 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       _dateFocus.requestFocus();
       return false;
     }
+    final provider = context.read<CollectionProvider>();
+    if (provider.isDateBeforeFirmLock(_firm, _invoiceDate!)) {
+      final minD = provider.minWorkingDateForFirm(_firm)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Date cannot be earlier than ${TallyIntegrationService.formatDisplayDate(minD)} for $_firm.',
+          ),
+        ),
+      );
+      _dateFocus.requestFocus();
+      return false;
+    }
 
     final unresolved = _rows.where((r) => r.needsUserAction).toList();
     if (unresolved.isNotEmpty) {
@@ -982,6 +996,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       );
 
       if (!mounted) return;
+      await provider.lockFirmForwardDateIfNeeded(_firm, saved.purchaseDate);
       _clearScannedDraft();
       final shouldPrint = await TallyPostSavePrintDialog.show(
         context,
@@ -1733,8 +1748,21 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               labelText: 'Invoice Date *',
               hintText: 'DD-MM-YYYY',
               allowEmpty: false,
-              pickerInitialDate: _invoiceDate ?? DateTime.now(),
+              pickerInitialDate:
+                  _invoiceDate ??
+                  context.read<CollectionProvider>().effectiveVoucherDateForFirm(
+                    _firm,
+                  ),
+              minDate: context.read<CollectionProvider>().minWorkingDateForFirm(
+                _firm,
+              ),
               onDateChanged: (d) => setState(() => _invoiceDate = d),
+              onDateCommitted: (d) => unawaited(
+                context.read<CollectionProvider>().lockFirmForwardDateIfNeeded(
+                  _firm,
+                  d,
+                ),
+              ),
               onSubmittedFocus: () => _supplierFocus.requestFocus(),
             ),
           ),

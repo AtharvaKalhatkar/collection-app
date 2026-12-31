@@ -2527,7 +2527,10 @@ class TallyKeyboardDateField extends StatefulWidget {
   final String hintText;
   final bool allowEmpty;
   final DateTime? pickerInitialDate;
+  final DateTime? minDate;
+  final DateTime? maxDate;
   final ValueChanged<DateTime?> onDateChanged;
+  final ValueChanged<DateTime>? onDateCommitted;
   final VoidCallback? onSubmittedFocus;
   final VoidCallback? onPreviousFocus;
   final VoidCallback? onFocusGained;
@@ -2542,7 +2545,10 @@ class TallyKeyboardDateField extends StatefulWidget {
     this.hintText = 'DD-MM-YYYY',
     this.allowEmpty = true,
     this.pickerInitialDate,
+    this.minDate,
+    this.maxDate,
     required this.onDateChanged,
+    this.onDateCommitted,
     this.onSubmittedFocus,
     this.onPreviousFocus,
     this.onFocusGained,
@@ -2670,6 +2676,28 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
     super.dispose();
   }
 
+  DateTime? get _effectiveMinDate {
+    final m = widget.minDate;
+    return m == null ? null : DateTime(m.year, m.month, m.day);
+  }
+
+  DateTime get _effectiveFirstPickerDate => _effectiveMinDate ?? DateTime(2020);
+
+  DateTime get _effectiveLastPickerDate {
+    final l = widget.maxDate ?? DateTime(2035);
+    final first = _effectiveFirstPickerDate;
+    return l.isBefore(first) ? first : l;
+  }
+
+  bool _isBeforeMin(DateTime d) {
+    final minD = _effectiveMinDate;
+    if (minD == null) return false;
+    return DateTime(d.year, d.month, d.day).isBefore(minD);
+  }
+
+  String _lockedMessage() =>
+      'Min ${TallyDateParser.formatDisplay(_effectiveMinDate!)}';
+
   void _onFocusChange() {
     final next = widget.focusNode.hasFocus;
     if (next != _hasFocus && mounted) {
@@ -2685,7 +2713,7 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
       }
       return;
     }
-    // On blur, normalize formatted text if valid
+    // On blur, normalize formatted text if valid and permitted by minDate
     final raw = widget.controller.text.trim();
     if (raw.isEmpty) {
       if (_errorText != null) setState(() => _errorText = null);
@@ -2693,11 +2721,16 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
     }
     final parsed = TallyDateParser.parse(raw);
     if (parsed != null) {
+      if (_isBeforeMin(parsed)) {
+        if (mounted) setState(() => _errorText = _lockedMessage());
+        return;
+      }
       final formatted = TallyDateParser.formatDisplay(parsed);
       if (widget.controller.text != formatted) {
         widget.controller.text = formatted;
       }
       widget.onDateChanged(parsed);
+      widget.onDateCommitted?.call(parsed);
       if (_errorText != null) setState(() => _errorText = null);
     }
   }
@@ -2721,9 +2754,15 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
       widget.focusNode.requestFocus();
       return;
     }
+    if (_isBeforeMin(parsed)) {
+      setState(() => _errorText = _lockedMessage());
+      widget.focusNode.requestFocus();
+      return;
+    }
     widget.controller.text = TallyDateParser.formatDisplay(parsed);
     setState(() => _errorText = null);
     widget.onDateChanged(parsed);
+    widget.onDateCommitted?.call(parsed);
     widget.onSubmittedFocus?.call();
   }
 
@@ -2776,6 +2815,10 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
           }
           final parsed = TallyDateParser.parse(t);
           if (parsed != null) {
+            if (_isBeforeMin(parsed)) {
+              setState(() => _errorText = _lockedMessage());
+              return;
+            }
             if (_errorText != null) setState(() => _errorText = null);
             widget.onDateChanged(parsed);
           }
@@ -2835,20 +2878,26 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
               color: Color(0xFF475569),
             ),
             onPressed: () async {
-              final init =
+              final rawInit =
                   TallyDateParser.parse(widget.controller.text) ??
                   widget.pickerInitialDate ??
                   DateTime.now();
+              final first = _effectiveFirstPickerDate;
+              final last = _effectiveLastPickerDate;
+              var init = DateTime(rawInit.year, rawInit.month, rawInit.day);
+              if (init.isBefore(first)) init = first;
+              if (init.isAfter(last)) init = last;
               final picked = await showDatePicker(
                 context: context,
                 initialDate: init,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(2035),
+                firstDate: first,
+                lastDate: last,
               );
               if (picked != null && mounted) {
                 widget.controller.text = TallyDateParser.formatDisplay(picked);
                 setState(() => _errorText = null);
                 widget.onDateChanged(picked);
+                widget.onDateCommitted?.call(picked);
                 widget.onSubmittedFocus?.call();
               }
             },

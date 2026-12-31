@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../screens/multi_bill_payment_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -264,6 +265,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
           collectorName: auth.currentUser?.plainName ?? 'Office Staff',
         );
       }
+      if (!mounted) return;
+      final firmTarget = res.mode == PaymentMode.cash
+          ? res.bill.businessName
+          : res.receivingFirm;
+      await provider.lockFirmForwardDateIfNeeded(firmTarget, res.receiptDate);
       if (!mounted) return;
       final discApplied = res.discountAmount;
       final advAdded = res.advanceCredited;
@@ -1599,6 +1605,12 @@ class _TallyReceiptVoucherDialogState
     }
   }
 
+  String get _activeReceiptFirm =>
+      _mode == PaymentMode.cash ? _selectedBill.businessName : _receivingFirm;
+
+  DateTime? get _effectiveMinReceiptDate =>
+      widget.provider.minWorkingDateForFirm(_activeReceiptFirm);
+
   @override
   void initState() {
     super.initState();
@@ -1606,8 +1618,16 @@ class _TallyReceiptVoucherDialogState
     _receivingFirm = _selectedBill.businessName == OrderCatalogService.manas
         ? OrderCatalogService.manas
         : OrderCatalogService.purva;
-    _receiptDate = widget.initialDate;
-    _chequeDate = widget.initialDate;
+    final minDate = _effectiveMinReceiptDate;
+    final initDay = DateTime(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    );
+    _receiptDate = (minDate != null && initDay.isBefore(minDate))
+        ? minDate
+        : widget.initialDate;
+    _chequeDate = _receiptDate;
     _dateCtrl.text = TallyDateParser.formatDisplay(_receiptDate);
     _chequeDateCtrl.text = TallyDateParser.formatDisplay(_chequeDate);
     if (widget.initialBill != null) {
@@ -1722,6 +1742,27 @@ class _TallyReceiptVoucherDialogState
   }
 
   Future<void> _submitAcceptOnce() async {
+    final parsedDate = TallyDateParser.parse(_dateCtrl.text.trim());
+    if (parsedDate == null) {
+      _dateFocus.requestFocus();
+      return;
+    }
+    _receiptDate = parsedDate;
+    final minAllowed = _effectiveMinReceiptDate;
+    if (minAllowed != null &&
+        DateTime(parsedDate.year, parsedDate.month, parsedDate.day)
+            .isBefore(minAllowed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Date cannot be earlier than ${TallyDateParser.formatDisplay(minAllowed)} for $_activeReceiptFirm.',
+          ),
+        ),
+      );
+      _dateFocus.requestFocus();
+      return;
+    }
     final amt = double.tryParse(_amtCtrl.text.trim()) ?? 0.0;
     final typedDis = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
     final adj = computePaymentAdjustments(
@@ -2059,11 +2100,18 @@ class _TallyReceiptVoucherDialogState
                               allowEmpty: false,
                               sharpAccountingStyle: true,
                               pickerInitialDate: _receiptDate,
+                              minDate: _effectiveMinReceiptDate,
                               onDateChanged: (d) {
                                 if (d != null) {
                                   setState(() => _receiptDate = d);
                                 }
                               },
+                              onDateCommitted: (d) => unawaited(
+                                widget.provider.lockFirmForwardDateIfNeeded(
+                                  _activeReceiptFirm,
+                                  d,
+                                ),
+                              ),
                               onPreviousFocus: () =>
                                   _billSearchFocus.requestFocus(),
                               onSubmittedFocus: _selectAllAndFocusAmt,

@@ -202,6 +202,7 @@ class StorageService {
   static const String _keyCompanySchemes = 'app_company_schemes_v1';
   static const String _keyLegacyOrderStock = 'app_legacy_order_stock_v1';
   static const String _keyProductSchemes = 'app_product_schemes_v1';
+  static const String _keyForceSaleRules = 'app_force_sale_rules_v1';
   static const String _keyComboRules = 'app_combo_rules_v1';
   static const String _keyOutletAdvanceDeductions =
       'app_outlet_advance_deductions_v1';
@@ -1468,6 +1469,37 @@ class StorageService {
       _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage product schemes save notice: $e');
+    }
+  }
+
+  Future<List<ForceSaleRule>> loadForceSaleRules() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawList = prefs.getStringList(_keyForceSaleRules) ?? const [];
+      return rawList
+          .map(
+            (s) => ForceSaleRule.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            ),
+          )
+          .where((r) => r.productId.trim().isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('LocalStorage force sale rules load notice: $e');
+      return [];
+    }
+  }
+
+  Future<void> saveForceSaleRules(List<ForceSaleRule> rules) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _keyForceSaleRules,
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage force sale rules save notice: $e');
     }
   }
 

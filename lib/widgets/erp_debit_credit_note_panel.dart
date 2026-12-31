@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -132,6 +134,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     if (initialFirm != null && initialFirm.isNotEmpty) {
       _firm = initialFirm;
     }
+    _noteDate = _provider.effectiveVoucherDateForFirm(_firm);
     _dateCtrl.text = TallyDateParser.formatDisplay(_noteDate);
     widget.firmNotifier?.addListener(_onExternalFirmChanged);
     widget.typeTriggerNotifier?.addListener(_onExternalTypeTriggered);
@@ -169,7 +172,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     if (!mounted || next == null || next == _firm) return;
     setState(() {
       _firm = next;
-      _resetVoucherFields(keepDate: true);
+      _resetVoucherFields();
     });
   }
 
@@ -355,7 +358,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     _narrationCtrl.clear();
     _agstRef = true;
     if (!keepDate) {
-      _noteDate = DateTime.now();
+      _noteDate = _provider.effectiveVoucherDateForFirm(_firm);
       _dateCtrl.text = TallyDateParser.formatDisplay(_noteDate);
     }
     _clearItems(notify: false);
@@ -513,6 +516,23 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
   Future<void> _accept() async {
     if (_saving) return;
     if (_mode != _NoteMode.newVoucher) return;
+    final parsedDate = TallyDateParser.parse(_dateCtrl.text.trim());
+    if (parsedDate == null) {
+      _error('Enter a valid Voucher Date first.');
+      _dateFocus.requestFocus();
+      return;
+    }
+    _noteDate = parsedDate;
+    final minAllowed = _provider.minWorkingDateForFirm(_firm);
+    if (minAllowed != null &&
+        DateTime(parsedDate.year, parsedDate.month, parsedDate.day)
+            .isBefore(minAllowed)) {
+      _error(
+        'Date cannot be earlier than ${TallyDateParser.formatDisplay(minAllowed)} for $_firm.',
+      );
+      _dateFocus.requestFocus();
+      return;
+    }
     if (_partyName.trim().isEmpty) {
       _error('Select Party A/c Name (type and choose from the list).');
       _partyFocus.requestFocus();
@@ -588,6 +608,8 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
           firm: _firm,
         );
       }
+      if (!mounted) return;
+      await _provider.lockFirmForwardDateIfNeeded(_firm, note.noteDate);
       if (!mounted) return;
       final label = _isDebit ? 'Debit Note' : 'Credit Note';
       final stockEffect = _isDebit
@@ -984,7 +1006,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
               onChanged: (v) {
                 setState(() {
                   _firm = v;
-                  _resetVoucherFields(keepDate: true);
+                  _resetVoucherFields();
                 });
                 widget.firmNotifier?.value = v;
               },
@@ -1002,9 +1024,12 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
               allowEmpty: false,
               sharpAccountingStyle: true,
               pickerInitialDate: _noteDate,
+              minDate: _provider.minWorkingDateForFirm(_firm),
               onDateChanged: (d) {
                 if (d != null) setState(() => _noteDate = d);
               },
+              onDateCommitted: (d) =>
+                  unawaited(_provider.lockFirmForwardDateIfNeeded(_firm, d)),
               onSubmittedFocus: () => _partyFocus.requestFocus(),
               onPreviousFocus: () => _firmFocus.requestFocus(),
             ),

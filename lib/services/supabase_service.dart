@@ -1136,6 +1136,7 @@ using (bucket_id = 'product-images');
         id == 'cfg_company_schemes' ||
         id == 'cfg_legacy_order_stock' ||
         id == 'cfg_product_schemes' ||
+        id == 'cfg_force_sale_products' ||
         id == 'cfg_combo_rules' ||
         role == 'custom_product') {
       return 'app_users:products';
@@ -2675,6 +2676,34 @@ using (bucket_id = 'product-images');
       saveStringListConfig(
         'cfg_product_schemes',
         'Per-Product Design Scheme Percents',
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+
+  Future<CloudFetchResult<ForceSaleRule>> fetchForceSaleRulesWithStatus() async {
+    final res = await fetchStringListConfigWithStatus(
+      'cfg_force_sale_products',
+    );
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <ForceSaleRule>[];
+    for (final raw in res.items) {
+      try {
+        final r = ForceSaleRule.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (r.productId.trim().isNotEmpty) {
+          items.add(r);
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> saveForceSaleRules(List<ForceSaleRule> rules) =>
+      saveStringListConfig(
+        'cfg_force_sale_products',
+        'Force Sale Products and Periods',
         rules.map((r) => jsonEncode(r.toJson())).toList(),
       );
 
