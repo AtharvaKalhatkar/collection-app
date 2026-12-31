@@ -124,20 +124,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _selectedRouteId = existing.routeId.isNotEmpty ? existing.routeId : null;
       _selectedShop = provider.getShopById(existing.shopId);
       _notesCtrl.text = existing.notes ?? '';
-      final autoExpandedKeys = <String>{};
+      final remainingAuto = <String, int>{};
       for (final paid in existing.items.where((item) => !item.isSchemeFree)) {
         final exp = FreeQuantityScheme.expandLineItem(paid);
         for (final part in exp.skip(1)) {
           if (part.isSchemeFree) {
-            autoExpandedKeys.add(
-              '${part.itemKey}::${part.totalUnits}::${part.schemeOffer}',
-            );
+            final k = '${part.itemKey}::${part.totalUnits}::${part.schemeOffer}';
+            remainingAuto[k] = (remainingAuto[k] ?? 0) + 1;
           }
         }
       }
-      final remainingAuto = Map<String, int>.fromEntries(
-        autoExpandedKeys.map((k) => MapEntry(k, 1)),
-      );
       for (final it in existing.items) {
         if (it.isSchemeFree) {
           final k = '${it.itemKey}::${it.totalUnits}::${it.schemeOffer}';
@@ -689,7 +685,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
   void _syncComboChildrenForParent(_SalesDraftRow parentRow) {
     if (parentRow.isAutoChild) return;
-    final parentKey = parentRow.itemKey;
+    final parentKey = parentRow.parentRowKey;
     final parentProduct = OrderCatalogService.findProductById(parentRow.productId);
     final parentResolved = parentProduct?.resolveVariant(
       parentProduct.variantByLabel(parentRow.variantLabel),
@@ -875,7 +871,61 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     return live + existingQty;
   }
 
+  int _allocatedStockUnitsInRows(
+    String itemKey, {
+    _SalesDraftRow? excludingRow,
+  }) {
+    var total = 0;
+    for (final row in _rows) {
+      if (identical(row, excludingRow) || !row.included) continue;
+      if (row.itemKey == itemKey) {
+        total += row.stockUnits;
+      } else if (!row.isSameItemFree &&
+          row.freeUnits > 0 &&
+          row.freeProductId != null &&
+          OrderItem.cartKeyFor(row.freeProductId!, row.freeVariantLabel) ==
+              itemKey) {
+        total += row.freeUnits;
+      }
+    }
+    return total;
+  }
+
+  double _remainingAvailableStockFor({
+    required String productId,
+    String? variantLabel,
+    String? batchId,
+    String? batchNo,
+    required String itemKey,
+    _SalesDraftRow? excludingRow,
+  }) {
+    final totalAvail = _effectiveAvailableStockFor(
+      productId: productId,
+      variantLabel: variantLabel,
+      batchId: batchId,
+      batchNo: batchNo,
+      itemKey: itemKey,
+    );
+    final usedOther = _allocatedStockUnitsInRows(
+      itemKey,
+      excludingRow: excludingRow,
+    );
+    return (totalAvail - usedOther).clamp(0.0, totalAvail);
+  }
+
   List<_SalesDraftRow> _findInsufficientStockRows(List<_SalesDraftRow> rows) {
+    final neededByKey = <String, int>{};
+    for (final r in rows) {
+      if (!r.included || r.totalUnits <= 0) continue;
+      neededByKey[r.itemKey] = (neededByKey[r.itemKey] ?? 0) + r.stockUnits;
+      if (!r.isSameItemFree && r.freeUnits > 0 && r.freeProductId != null) {
+        final freeKey = OrderItem.cartKeyFor(
+          r.freeProductId!,
+          r.freeVariantLabel,
+        );
+        neededByKey[freeKey] = (neededByKey[freeKey] ?? 0) + r.freeUnits;
+      }
+    }
     return rows.where((r) {
       if (!r.included || r.totalUnits <= 0) return false;
       final avail = _effectiveAvailableStockFor(
@@ -885,20 +935,33 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         batchNo: r.batchNo,
         itemKey: r.itemKey,
       );
-      if (r.stockUnits > avail + 0.0001) return true;
+      if ((neededByKey[r.itemKey] ?? r.stockUnits) > avail + 0.0001) {
+        return true;
+      }
       if (!r.isSameItemFree && r.freeUnits > 0 && r.freeProductId != null) {
+        final freeKey = OrderItem.cartKeyFor(
+          r.freeProductId!,
+          r.freeVariantLabel,
+        );
         final freeAvail = _effectiveAvailableStockFor(
           productId: r.freeProductId!,
           variantLabel: r.freeVariantLabel,
-          itemKey: OrderItem.cartKeyFor(r.freeProductId!, r.freeVariantLabel),
+          itemKey: freeKey,
         );
-        if (r.freeUnits > freeAvail + 0.0001) return true;
+        if ((neededByKey[freeKey] ?? r.freeUnits) > freeAvail + 0.0001) {
+          return true;
+        }
       }
       return false;
     }).toList();
   }
 
   String _stockShortageMessage(List<_SalesDraftRow> rows) {
+    final neededByKey = <String, int>{};
+    for (final r in _includedRows) {
+      if (r.totalUnits <= 0) continue;
+      neededByKey[r.itemKey] = (neededByKey[r.itemKey] ?? 0) + r.stockUnits;
+    }
     return rows
         .map((row) {
           final available = _effectiveAvailableStockFor(
@@ -908,14 +971,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             batchNo: row.batchNo,
             itemKey: row.itemKey,
           );
-          if (row.stockUnits > available + 0.0001) {
+          final needed = neededByKey[row.itemKey] ?? row.stockUnits;
+          if (needed > available + 0.0001) {
             if (available <= 0.0001) {
               return '${row.displayName} Out of Stock (0 UT)';
             }
             final schemeDetail = row.isSameItemFree && row.freeUnits > 0
                 ? ' (${row.totalUnits} billed + ${row.freeUnits} free)'
                 : '';
-            return '${row.displayName}$schemeDetail needs ${row.stockUnits} UT; ${available.floor()} UT available';
+            return '${row.displayName}$schemeDetail needs $needed UT; ${available.floor()} UT available';
           }
           final freeAvail = _effectiveAvailableStockFor(
             productId: row.freeProductId ?? row.productId,
@@ -1028,9 +1092,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       batchNo: batch?.batchNo,
       itemKey: key,
     );
+    final remainingStock = _remainingAvailableStockFor(
+      productId: base.id,
+      variantLabel: chosen?.label,
+      batchId: batch?.id,
+      batchNo: batch?.batchNo,
+      itemKey: key,
+    );
     final maxPaidUnits = FreeQuantityScheme.maxPaidUnitsForStock(
       resolved.scheme,
-      effectiveStock,
+      remainingStock,
       sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
         paidProductId: base.id,
         paidVariantLabel: chosen?.label,
@@ -1038,12 +1109,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         freeVariantLabel: resolved.freeVariantLabel,
       ),
     );
-    if (effectiveStock <= 0.0001 || maxPaidUnits <= 0) {
+    if (remainingStock <= 0.0001 || maxPaidUnits <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
           content: Text(
-            'Cannot bill ${base.name}: Live Stock is 0 ${resolved.defaultUnit}. Enter Purchase Inward first.',
+            effectiveStock <= 0.0001
+                ? 'Cannot bill ${base.name}: Live Stock is 0 ${resolved.defaultUnit}. Enter Purchase Inward first.'
+                : 'Cannot add another ${base.name}: all ${effectiveStock.floor()} ${resolved.defaultUnit} already allocated in bill.',
           ),
         ),
       );
@@ -1051,11 +1124,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       return;
     }
 
-    final existingIdx = _rows.indexWhere(
-      (r) => !r.isAutoChild && r.itemKey == key,
-    );
     final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger);
-    final existingRow = existingIdx != -1 ? _rows[existingIdx] : null;
     final defaultCompanyScheme =
         OrderCatalogService.resolveEffectiveSchemePercent(
           firm: _firm,
@@ -1073,19 +1142,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialBatch: batch,
       isSales: true,
       rateIncludesGst: _rateIncludesGst,
-      initialCases: existingRow?.cases,
-      initialUnits: existingRow?.units ?? 0,
-      initialRate: existingRow?.rate,
-      initialDiscountPercent: existingRow?.disc ?? defaultCompanyScheme,
-      initialGstPercent: existingRow?.gstPercent,
+      initialCases: null,
+      initialUnits: 0,
+      initialRate: null,
+      initialDiscountPercent: defaultCompanyScheme,
+      initialGstPercent: null,
       fixedLedgerGst: fixedGst,
-      isEditingRow: existingRow != null,
-      initialDiscountManuallyEdited: existingRow?.userOverrodeDisc ?? false,
+      isEditingRow: false,
+      initialDiscountManuallyEdited: false,
       liveStockResolver: ({variantLabel, batchId, batchNo}) {
         final vRes = base.resolveVariant(base.variantByLabel(variantLabel));
         return FreeQuantityScheme.maxPaidUnitsForStock(
           vRes.scheme,
-          _effectiveAvailableStockFor(
+          _remainingAvailableStockFor(
             productId: base.id,
             variantLabel: variantLabel,
             batchId: batchId,
@@ -1113,69 +1182,40 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final finalRes = finalBatch != null
         ? finalVarRes.resolveBatch(finalBatch)
         : finalVarRes;
-    final finalKey = OrderItem.cartKeyFor(
-      base.id,
-      finalVar?.label,
-      finalBatch?.batchNo,
-    );
-    final replaceIdx = _rows.indexWhere(
-      (r) => !r.isAutoChild && r.itemKey == finalKey,
-    );
 
     setState(() {
-      late final _SalesDraftRow affectedRow;
-      if (replaceIdx != -1) {
-        final target = _rows[replaceIdx];
-        target.csCtrl.text = '${alloc.cases}';
-        target.utCtrl.text = '${alloc.units}';
-        target.rateCtrl.text = RatePrecision.format(alloc.rate);
-        target.discCtrl.text = alloc.discountPercent == 0
-            ? '0'
-            : alloc.discountPercent.toStringAsFixed(2);
-        target.userOverrodeDisc = alloc.discountManuallyEdited;
-        target.gstPercent = alloc.gstPercent;
-        target.batchId = finalBatch?.id;
-        target.batchNo = finalBatch?.batchNo;
-        target.schemeOffer = finalRes.scheme;
-        target.freeProductId = finalRes.freeProductId;
-        target.freeVariantLabel = finalRes.freeVariantLabel;
-        target.freeProductName = finalRes.freeProductName;
-        affectedRow = target;
-      } else {
-        final newRow = _SalesDraftRow(
-          productId: base.id,
-          productName: base.name,
-          variantLabel: finalVar?.label,
-          company: base.company,
-          category: base.category,
-          subcategory: base.subcategory,
-          packing: finalRes.packing,
-          unit: finalRes.defaultUnit,
-          unitsPerCase: finalRes.unitsPerCase > 0
-              ? finalRes.unitsPerCase
-              : 24,
-          cases: alloc.cases,
-          units: alloc.units,
-          mrp: finalRes.mrp,
-          rate: alloc.rate,
-          originalTaxableRate: finalRes.rate,
-          discountPercent: alloc.discountPercent,
-          gstPercent: alloc.gstPercent,
-          hsnCode: finalRes.hsnCode.isNotEmpty
-              ? finalRes.hsnCode
-              : (base.code ?? ''),
-          batchId: finalBatch?.id,
-          batchNo: finalBatch?.batchNo,
-          schemeOffer: finalRes.scheme,
-          freeProductId: finalRes.freeProductId,
-          freeVariantLabel: finalRes.freeVariantLabel,
-          freeProductName: finalRes.freeProductName,
-        );
-        newRow.userOverrodeDisc = alloc.discountManuallyEdited;
-        _rows.add(newRow);
-        affectedRow = newRow;
-      }
-      _syncComboChildrenForParent(affectedRow);
+      final newRow = _SalesDraftRow(
+        productId: base.id,
+        productName: base.name,
+        variantLabel: finalVar?.label,
+        company: base.company,
+        category: base.category,
+        subcategory: base.subcategory,
+        packing: finalRes.packing,
+        unit: finalRes.defaultUnit,
+        unitsPerCase: finalRes.unitsPerCase > 0
+            ? finalRes.unitsPerCase
+            : 24,
+        cases: alloc.cases,
+        units: alloc.units,
+        mrp: finalRes.mrp,
+        rate: alloc.rate,
+        originalTaxableRate: finalRes.rate,
+        discountPercent: alloc.discountPercent,
+        gstPercent: alloc.gstPercent,
+        hsnCode: finalRes.hsnCode.isNotEmpty
+            ? finalRes.hsnCode
+            : (base.code ?? ''),
+        batchId: finalBatch?.id,
+        batchNo: finalBatch?.batchNo,
+        schemeOffer: finalRes.scheme,
+        freeProductId: finalRes.freeProductId,
+        freeVariantLabel: finalRes.freeVariantLabel,
+        freeProductName: finalRes.freeProductName,
+      );
+      newRow.userOverrodeDisc = alloc.discountManuallyEdited;
+      _rows.add(newRow);
+      _syncComboChildrenForParent(newRow);
     });
     _focusAndSelect(_itemSearchFocus);
   }
@@ -1210,12 +1250,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             : vRes.freeVariantLabel;
         return FreeQuantityScheme.maxPaidUnitsForStock(
           schemeTxt,
-          _effectiveAvailableStockFor(
+          _remainingAvailableStockFor(
             productId: prod.id,
             variantLabel: variantLabel,
             batchId: batchId,
             batchNo: batchNo,
             itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
+            excludingRow: r,
           ),
           sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
             paidProductId: prod.id,
@@ -2686,7 +2727,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       '${r.comboParentRowKey}::${r.itemKey}',
                                     );
                                   } else if (!r.isAutoChild) {
-                                    final parentK = r.itemKey;
+                                    final parentK = r.parentRowKey;
                                     final orphanChildren = _rows
                                         .where(
                                           (c) =>
@@ -2729,7 +2770,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 batchNo: r.batchNo,
                                 itemKey: r.itemKey,
                               );
-                              final isOver = r.stockUnits > stk;
+                              final combinedUsed = r.included
+                                  ? _allocatedStockUnitsInRows(r.itemKey)
+                                  : r.stockUnits;
+                              final isOver = combinedUsed > stk;
                               return DataRow(
                                 cells: [
                                   DataCell(
@@ -3073,7 +3117,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   DataCell(
                                     TallyGridNumField(
                                       key: ValueKey(
-                                        'sales_item_rate_${r.itemKey}',
+                                        _rows.indexWhere(
+                                                  (x) => x.itemKey == r.itemKey,
+                                                ) ==
+                                                origIdx
+                                            ? 'sales_item_rate_${r.itemKey}'
+                                            : 'sales_item_rate_${r.itemKey}#$origIdx',
                                       ),
                                       controller: r.rateCtrl,
                                       width: 64,
@@ -3400,6 +3449,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 }
 
 class _SalesDraftRow {
+  static int _nextUid = 0;
+  final String rowUid;
   final String productId;
   final String productName;
   final String? variantLabel;
@@ -3464,7 +3515,8 @@ class _SalesDraftRow {
     this.comboParentRowKey,
     this.comboParentLabel,
     this.isComboFree = false,
-  }) : originalTaxableRate = originalTaxableRate ?? rate,
+  }) : rowUid = 'srow_${++_nextUid}',
+       originalTaxableRate = originalTaxableRate ?? rate,
        csCtrl = TextEditingController(text: '$cases'),
        utCtrl = TextEditingController(text: '$units'),
        rateCtrl = TextEditingController(
@@ -3542,6 +3594,7 @@ class _SalesDraftRow {
   }
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
+  String get parentRowKey => '$itemKey::$rowUid';
   String get displayName => ErpBillLineItem.formatTallyStockItemName(
     productId: productId,
     productName: productName,
