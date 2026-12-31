@@ -69,6 +69,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   final FocusNode _billNoFocus = FocusNode();
   final FocusNode _billDateFocus = FocusNode();
   final FocusNode _ledgerFocus = FocusNode();
+  final FocusNode _salesmanFocus = FocusNode();
+  String _salesmanName = '';
+  String _newBillId = 'sb_${const Uuid().v4()}';
   final FocusNode _routeFocus = FocusNode();
   final FocusNode _shopSearchFocus = FocusNode();
   final FocusNode _itemSearchFocus = FocusNode();
@@ -101,6 +104,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final provider = context.read<CollectionProvider>();
     final order = widget.sourceOrder;
     final existing = widget.existingBill;
+    final previousSalesman =
+        existing?.salesmanName ?? order?.salesmanName ?? '';
+    final staff = context.read<AuthProvider>().users;
+    final isBillingLogin = staff.any(
+      (u) => u.plainName == previousSalesman && !u.isSalesman && !u.isOrder,
+    );
+    _salesmanName = isBillingLogin || previousSalesman == 'Office Staff'
+        ? ''
+        : previousSalesman;
     _billingType = existing?.billingType ?? BillingType.withGst;
     _firm =
         existing?.firm ??
@@ -206,6 +218,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   }
 
   void _switchFirmState(CollectionProvider provider, String nextFirm) {
+    if (widget.existingBill != null || _saving) return;
     _firm = nextFirm;
     widget.firmNotifier?.value = nextFirm;
     if (!_billNoManuallyEdited) {
@@ -261,6 +274,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     _notesCtrl.dispose();
     _shopSearchCtrl.dispose();
     _firmFocus.dispose();
+    _salesmanFocus.dispose();
     _billNoFocus.dispose();
     _billDateFocus.dispose();
     _ledgerFocus.dispose();
@@ -510,7 +524,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     TallyFKeyAction(
       keyCode: 'Alt+P',
       label: 'New Party',
-      enabled: widget.sourceOrder == null,
+      enabled: widget.sourceOrder == null && widget.existingBill == null && !_saving,
       onPressed: () => _openCreateOutletDialog(provider),
     ),
     TallyFKeyAction(
@@ -562,6 +576,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       r.dispose();
     }
     _rows.clear();
+    _newBillId = 'sb_${const Uuid().v4()}';
     _notesCtrl.clear();
     _billNoManuallyEdited = false;
     _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
@@ -589,16 +604,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final totalGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
     final exact = subtotal + totalGst;
     final rounded = exact.roundToDouble();
-    final salesmanName =
-        srcOrder?.salesmanName ??
-        existing?.salesmanName ??
-        auth.currentUser?.plainName ??
-        'Office Staff';
-    final salesmanPhone = (srcOrder?.salesmanPhone.trim().isNotEmpty ?? false)
-        ? srcOrder!.salesmanPhone
-        : (existing?.salesmanPhone.trim().isNotEmpty ?? false)
-        ? existing!.salesmanPhone
-        : _resolveSalesmanPhone(auth, salesmanName);
+    final salesmanName = _salesmanName;
+    final salesmanPhone = _resolveSalesmanPhone(auth, salesmanName);
     return SalesBillModel(
       billingType: _billingType,
       buyerGstin: _billingType == BillingType.withGst && shop != null
@@ -1412,6 +1419,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   }
 
   Future<void> _saveBill({bool? printAfterSave}) async {
+    if (_saving) return;
     final provider = context.read<CollectionProvider>();
     final rawDateText = _billDateCtrl.text.trim();
     if (rawDateText.isNotEmpty) {
@@ -1559,10 +1567,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           shopName: s?.name ?? existing.shopName,
           shopMobile: s?.mobileNumber ?? existing.shopMobile,
           shopAddress: s?.address ?? existing.shopAddress,
-          salesmanName: existing.salesmanName,
-          salesmanPhone: existing.salesmanPhone.isNotEmpty
-              ? existing.salesmanPhone
-              : _resolveSalesmanPhone(auth, existing.salesmanName),
+          salesmanName: _salesmanName,salesmanPhone
+              : _resolveSalesmanPhone(auth, _salesmanName),
           billDate: _billDate,
           items: validItems,
           subtotal: subtotal,
@@ -1583,6 +1589,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         result = await provider.convertOrderToBill(
           billingType: _billingType,
           order: widget.sourceOrder!,
+          salesmanName: _salesmanName,
+          salesmanPhone: _resolveSalesmanPhone(auth, _salesmanName),
           items: validItems,
           invoiceNumber: _billNoCtrl.text.trim(),
           billDate: _billDate,
@@ -1595,7 +1603,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         result = await provider.createSalesBill(
           SalesBillModel(
             billingType: _billingType,
-            id: 'sb_${const Uuid().v4()}',
+            id: _newBillId,
             billNumber: _billNoCtrl.text.trim().isEmpty
                 ? provider.generateNextSalesInvoiceNumber(_firm)
                 : _billNoCtrl.text.trim(),
@@ -1606,8 +1614,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             shopName: s.name,
             shopMobile: s.mobileNumber,
             shopAddress: s.address,
-            salesmanName: createdBy,
-            salesmanPhone: auth.currentUser?.phone ?? '',
+            salesmanName: _salesmanName,
+            salesmanPhone: _resolveSalesmanPhone( auth, _salesmanName),
             billDate: _billDate,
             items: validItems,
             subtotal: subtotal,
@@ -1662,6 +1670,77 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _reserveBlankInvoice() async {
+    if (_saving) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reserve a blank invoice?'),
+        content: const Text(
+          'This reserves the next invoice number only. No products, stock or payment will be recorded. You can fill it later from the sales register. Any items on this form will not be saved.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reserve number'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _saving) return;
+    setState(() => _saving = true);
+    final provider = context.read<CollectionProvider>();
+    try {
+      final result = await provider.createSalesBill(
+        SalesBillModel(
+          id: _newBillId,
+          billNumber: _billNoCtrl.text,
+          firm: _firm,
+          routeId: '',
+          routeName: '',
+          shopId: '',
+          shopName: 'Blank invoice',
+          shopMobile: '',
+          billDate: provider.effectiveVoucherDateForFirm(_firm),
+          items: const [],
+          subtotal: 0,
+          totalGst: 0,
+          grandTotal: 0,
+          pendingBillId: '',
+          status: 'Reserved',
+          salesmanName: '',
+          createdBy:
+              context.read<AuthProvider>().currentUser?.plainName ??
+              'Office Staff',
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Invoice ${result.billNumber} reserved. Open it in the register to fill it later.',
+          ),
+        ),
+      );
+      if (widget.onBillSaved != null) {
+        widget.onBillSaved!(result);
+      } else {
+        _resetForNextManualBill(provider);
+      }
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not reserve invoice: $e')),
+        );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -2132,7 +2211,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                       builder: (context, metaBox) {
                         // Keep space for the party search alongside all metadata
                         // fields, including the billing-type selector.
-                        final singleRow = metaBox.maxWidth >= 1400;
+                        final singleRow = metaBox.maxWidth >= 1580;
                         final provider = context.read<CollectionProvider>();
                         final minBillDate = _effectiveMinBillDate(provider);
                         final firmField = SizedBox(
@@ -2154,9 +2233,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           ),
                         );
                         final billNoField = SizedBox(
-                          width: 82,
+                          width: 110,
                           child: TallyHeaderTextField(
                             controller: _billNoCtrl,
+                            readOnly: true,
                             focusNode: _billNoFocus,
                             sharpAccountingStyle: true,
                             style: const TextStyle(
@@ -2167,8 +2247,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             onAdvanceFocus: () =>
                                 _focusAndSelect(_billDateFocus, _billDateCtrl),
                             onPreviousFocus: () => _focusAndSelect(_firmFocus),
-                            onChanged: (_) => _billNoManuallyEdited = true,
-                            decoration: _fieldDecoration('Bill No'),
+                            decoration: _fieldDecoration('Bill No · Auto'),
                           ),
                         );
                         final billDateField = SizedBox(
@@ -2227,12 +2306,39 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             onChanged: (val) =>
                                 setState(() => _applySalesLedgerGst(val)),
                             onAdvanceFocus: () => _focusAndSelect(
-                              widget.sourceOrder == null
-                                  ? _routeFocus
-                                  : _itemSearchFocus,
+                              _salesmanFocus,
                             ),
                             onPreviousFocus: () =>
                                 _focusAndSelect(_billDateFocus, _billDateCtrl),
+                          ),
+                        );
+                        final salesmen = <String>{
+                          '',
+                          ...context
+                              .watch<AuthProvider>()
+                              .users
+                              .where(
+                                (u) =>
+                                    u.isActive && (u.isSalesman || u.isOrder),
+                              )
+                              .map((u) => u.plainName),
+                          if (_salesmanName.isNotEmpty) _salesmanName,
+                        }.toList();
+                        final salesmanField = SizedBox(
+                          width: 140,
+                          child: TallyKeyboardDropdown<String>(
+                            fieldKey: const ValueKey('sales_invoice_salesman'),
+                            focusNode: _salesmanFocus,
+                            value: _salesmanName,
+                            items: salesmen,
+                            labelText: 'Salesman',
+                            itemLabel: (v) => v.isEmpty ? 'Not selected' : v,
+                            enabled: !_saving,
+                            compactAccountingStyle: true,
+                            onChanged: (v) => setState(() => _salesmanName = v),
+                            onAdvanceFocus: () => _focusAndSelect(_routeFocus),
+                            onPreviousFocus: () =>
+                                _focusAndSelect(_ledgerFocus),
                           ),
                         );
                         final rateModeChip = Tooltip(
@@ -2529,6 +2635,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               const SizedBox(width: 3),
                               billingTypeField,
                               const SizedBox(width: 3),
+                              salesmanField,
+                              const SizedBox(width: 3),
                               rateModeChip,
                               const SizedBox(width: 3),
                               if (widget.sourceOrder == null) ...[
@@ -2555,6 +2663,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             billDateField,
                             salesLedgerField,
                             billingTypeField,
+                            salesmanField,
                             rateModeChip,
                             if (widget.sourceOrder == null) ...[
                               routeField!,
@@ -2890,7 +2999,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 ),
                               ),
                               DataColumn(
-                                label: Text('', style: TextStyle(fontSize: 11)),
+                                label: Text('', style: TextStyle(fontSize: 11),),
                               ),
                             ],
                             rows: List.generate(displayedRows.length, (i) {
@@ -2932,7 +3041,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 if (_rows.isEmpty) {
                                   _focusAndSelect(_itemSearchFocus);
                                 } else {
-                                  final nextIdx = i.clamp(0, _rows.length - 1);
+                                  final nextIdx = i.clamp(0, _rows.length - 1,);
                                   _focusAndSelect(
                                     _rows[nextIdx].csFocus,
                                     _rows[nextIdx].csCtrl,
@@ -2975,7 +3084,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   DataCell(
                                     Text(
                                       '${i + 1}',
-                                      style: const TextStyle(fontSize: 11.5),
+                                      style: const TextStyle(fontSize: 11.5,),
                                     ),
                                   ),
                                   DataCell(
@@ -3023,8 +3132,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                                   fontSize: 10,
                                                   fontWeight: FontWeight.w800,
                                                   color: r.isComboFree
-                                                      ? const Color(0xFF15803D)
-                                                      : const Color(0xFF1D4ED8),
+                                                      ? const Color(0xFF15803D,)
+                                                      : const Color(0xFF1D4ED8,),
                                                 ),
                                               )
                                             else if (r.freeUnits > 0)
@@ -3181,7 +3290,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                             : isOver
                                             ? const Color(0xFFFEF3C7)
                                             : const Color(0xFFDCFCE7),
-                                        borderRadius: BorderRadius.circular(5),
+                                        borderRadius: BorderRadius.circular(5,),
                                       ),
                                       child: Text(
                                         '${stk.toInt()} UT',
@@ -3209,7 +3318,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       onFocusGained: () =>
                                           _setSideContext('items'),
                                       onAdvance: () =>
-                                          _focusAndSelect(r.utFocus, r.utCtrl),
+                                          _focusAndSelect(r.utFocus, r.utCtrl,),
                                       onPrevious: () =>
                                           _focusAndSelect(_itemSearchFocus),
                                       onMoveUp: prevRow != null
@@ -3247,7 +3356,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                         r.rateCtrl,
                                       ),
                                       onPrevious: () =>
-                                          _focusAndSelect(r.csFocus, r.csCtrl),
+                                          _focusAndSelect(r.csFocus, r.csCtrl,),
                                       onMoveUp: prevRow != null
                                           ? () => _focusAndSelect(
                                               prevRow.utFocus,
@@ -3325,7 +3434,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                         r.discCtrl,
                                       ),
                                       onPrevious: () =>
-                                          _focusAndSelect(r.utFocus, r.utCtrl),
+                                          _focusAndSelect(r.utFocus, r.utCtrl,),
                                       onMoveUp: prevRow != null
                                           ? () => _focusAndSelect(
                                               prevRow.rateFocus,
@@ -3408,13 +3517,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                               : '${g.toStringAsFixed(1)}%',
                                           width: 54,
                                           onChanged: (g) =>
-                                              setState(() => r.gstPercent = g),
+                                              setState(() => r.gstPercent = g,),
                                           onPrevious: () => _focusAndSelect(
                                             r.discFocus,
                                             r.discCtrl,
                                           ),
                                           onAdvance: () =>
-                                              _focusAndSelect(_itemSearchFocus),
+                                              _focusAndSelect(_itemSearchFocus,),
                                         );
                                       },
                                     ),
@@ -3545,6 +3654,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                       ),
                     ),
                     const SizedBox(width: 4),
+                    if (widget.existingBill == null &&
+                        widget.sourceOrder == null)
+                      TextButton(
+                        key: const ValueKey('reserve_blank_invoice'),
+                        onPressed: _saving ? null : _reserveBlankInvoice,
+                        child: const Text(
+                          'Blank invoice',
+                          style: TextStyle(fontSize: 11),),
+                    ),
                     Checkbox(
                       value: _autoPrintPdf,
                       visualDensity: VisualDensity.compact,

@@ -292,6 +292,9 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _allVouchers.isNotEmpty &&
       TallyIntegrationService.canConnectToLocalTally;
 
+  int get _remainingToSend => _allVouchers.where((b) => _results[b.id]?.accepted != true).length;
+  bool get _canSendRemaining => _canSend && _remainingToSend > 0;
+
   KeyEventResult _navigationKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -342,7 +345,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   @override
   void initState() {
     super.initState();
-    _orderedBills = TallySalesSequence.ordered(widget.bills);
+    _orderedBills = TallySalesSequence.ordered(widget.bills.where((b) => b.status.toLowerCase() != 'reserved'));
     _service = widget.service ?? TallyLedgerMappingService();
     if (_isPurchase) {
       for (final v in _allVouchers) {
@@ -650,7 +653,11 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
 
   Future<void> _run(String action, {SalesBillModel? forceBill}) async {
     final isSend = action == 'send' || action == 'force';
-    final sendingBills = forceBill == null ? _orderedBills : [forceBill];
+    final sendingBills = forceBill == null
+        ? _orderedBills.where((b) => _results[b.id]?.accepted != true).toList()
+        : [forceBill];
+    final sendingPurchases = widget.purchaseBills.where((b) => _results[b.id]?.accepted != true).toList();
+    if (action == 'send' && _remainingToSend == 0) return;
     if (isSend || action == 'masters') {
       if (_busy || _target.isEmpty || _allVouchers.isEmpty) return;
     } else if (!_ready) {
@@ -699,11 +706,10 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
         _message =
             'XML downloaded with the chosen ledger names. Import it once in $_target. This download is not a Tally acceptance.';
       } else {
-        if (forceBill == null) _results.clear();
         String? stoppedBefore;
         final results = _isPurchase
             ? await _service.sendPurchaseReviewed(
-                bills: widget.purchaseBills,
+                bills: sendingPurchases,
                 firm: widget.firm,
                 company: _target,
                 ledgerByBill: _byBill,
@@ -770,7 +776,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
             .length;
         final cancelled = results.where((r) => r.status == 'cancelled').length;
         final remaining =
-            (_isPurchase ? widget.purchaseBills.length : sendingBills.length) -
+            (_isPurchase ? sendingPurchases.length : sendingBills.length) -
             results.length;
         _message =
             '${stoppedBefore == null ? '' : 'Stopped before $stoppedBefore. '}'
@@ -1167,14 +1173,16 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                                   key: const ValueKey(
                                     'send_matched_tally_bills',
                                   ),
-                                  onPressed: _canSend
+                                  onPressed: _canSendRemaining
                                       ? () => _run('send')
                                       : null,
                                   icon: const Icon(Icons.send),
                                   label: Text(
                                     _sending
                                         ? 'Sending…'
-                                        : 'Send ${_allVouchers.length} bills to Tally',
+                                        : _remainingToSend == 0
+                                        ? 'All bills accepted'
+                                        : 'Send $_remainingToSend bills to Tally',
                                   ),
                                 ),
                             ],

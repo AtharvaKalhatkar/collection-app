@@ -2251,6 +2251,7 @@ class TallyHeaderTextField extends StatefulWidget {
   final VoidCallback? onPreviousFocus;
   final VoidCallback? onFocusGained;
   final bool sharpAccountingStyle;
+  final bool readOnly;
 
   const TallyHeaderTextField({
     super.key,
@@ -2264,6 +2265,7 @@ class TallyHeaderTextField extends StatefulWidget {
     this.onPreviousFocus,
     this.onFocusGained,
     this.sharpAccountingStyle = false,
+    this.readOnly = false,
   });
 
   @override
@@ -2353,6 +2355,7 @@ class _TallyHeaderTextFieldState extends State<TallyHeaderTextField> {
       child: TextField(
         key: widget.fieldKey,
         controller: widget.controller,
+        readOnly: widget.readOnly,
         focusNode: widget.focusNode,
         textInputAction: TextInputAction.next,
         onSubmitted: (_) => widget.onAdvanceFocus?.call(),

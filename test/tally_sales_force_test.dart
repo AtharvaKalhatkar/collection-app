@@ -569,6 +569,9 @@ void main() {
             .map((t) => t.data)
             .join('\n'),
       );
+      final sendButton = find.byKey(const ValueKey('send_matched_tally_bills'));
+      expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+      expect(find.text('Send 1 bills to Tally'), findsOneWidget);
       final force = find.byKey(ValueKey('force_tally_sale_${first.id}'));
       await tester.ensureVisible(force);
       await tester.pumpAndSettle();
@@ -596,6 +599,11 @@ void main() {
       );
       expect(find.textContaining('New entry created by Tally'), findsOneWidget);
       expect(find.text('Accepted by Tally'), findsOneWidget);
+      expect(find.text('All bills accepted'), findsOneWidget);
+      expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+      await tester.tap(sendButton);
+      await tester.pumpAndSettle();
+      expect(fake.writes, hasLength(2));
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),

@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'package:daily_collection_app/models/user_model.dart';
+import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/models/erp_settings_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
@@ -12,6 +16,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'erp_receipt_collection_selection_test.dart' show admin, TestReceiptAuth;
+
+class InvoiceSalesmanAuth extends TestReceiptAuth {
+  @override
+  List<UserModel> get users => [
+    UserModel(id: 'sales-person', name: 'Akash', phone: '9000000033', password: 'test', role: UserRole.salesman),
+    UserModel(id: 'billing-login', name: 'Billing 2', phone: '9000000044', password: 'test', role: UserRole.office),
+  ];
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +41,53 @@ void main() {
   tearDown(() {
     provider.dispose();
     SupabaseService.forceTestOffline = null;
+  });
+
+  testWidgets('both firms have keyboard salesman choice and blank reservation', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1050);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final auth = InvoiceSalesmanAuth();
+    final firm = ValueNotifier<String>('Purva Enterprises');
+    final saved = Completer<SalesBillModel>();
+    addTearDown(auth.dispose);
+    addTearDown(firm.dispose);
+    await tester.pumpWidget(MultiProvider(providers: [
+      ChangeNotifierProvider.value(value:provider),
+      ChangeNotifierProvider<AuthProvider>.value(value:auth),
+    ], child: MaterialApp(home:Scaffold(body: ErpSalesInvoiceBuilder(firmNotifier:firm, onBillSaved:saved.complete)))));
+    await tester.pumpAndSettle();
+    for (final company in ['Purva Enterprises', 'Manas Sales']) {
+      firm.value = company;
+      await tester.pumpAndSettle();
+      final dropdown = find.byWidgetPredicate((w) => w is TallyKeyboardDropdown<String> && w.labelText == 'Salesman');
+      final control = tester.widget<TallyKeyboardDropdown<String>>(dropdown);
+      expect(control.items, contains('Akash'));
+      expect(control.items, isNot(contains('Billing 2')));
+      control.focusNode.requestFocus();
+      await tester.pump();
+      if (control.value != 'Akash') await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TallyKeyboardDropdown<String>>(dropdown).value, 'Akash');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const ValueKey('reserve_blank_invoice')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reserve number'));
+    // The provider commit crosses real I/O and the widget's fake clock.
+    for (var i = 0; i < 100 && !saved.isCompleted; i++) {
+      await tester.pump(const Duration(milliseconds:20));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds:10)));
+    }
+    expect(saved.isCompleted, isTrue);
+    await tester.pumpAndSettle();
+    expect(provider.salesBills.single.status, 'Reserved');
+    expect(provider.salesBills.single.firm, 'Manas Sales');
+    expect(provider.salesBills.single.items, isEmpty);
+    expect(provider.allPendingBills, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   Future<void> configure() => provider.updateErpSettings(
@@ -156,7 +215,7 @@ void main() {
   );
 
   testWidgets(
-    'open sales draft refreshes numbering and preserves manual numbers',
+    'open sales draft refreshes numbering and disallows manual numbers',
     (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1;
@@ -179,19 +238,19 @@ void main() {
       await configure();
       await tester.pumpAndSettle();
       final billField = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.labelText == 'Bill No',
+        (w) => w is TextField && w.decoration?.labelText == 'Bill No · Auto',
       );
       expect(
         tester.widget<TextField>(billField).controller!.text,
         'P262700124',
       );
-      await tester.enterText(billField, 'CUSTOM-42');
+      expect(tester.widget<TextField>(billField).readOnly, isTrue);
       await provider.advanceSalesInvoiceSeries(
         'Purva Enterprises',
         'P262700150',
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(billField).controller!.text, 'CUSTOM-42');
+      expect(tester.widget<TextField>(billField).controller!.text, 'P262700151');
       expect(tester.takeException(), isNull);
     },
   );

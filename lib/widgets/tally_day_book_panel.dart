@@ -145,6 +145,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
     final entries = <_DayBookEntry>[];
 
     for (final sb in provider.salesBills) {
+      if (sb.status.toLowerCase() == 'reserved') continue;
       entries.add(
         _DayBookEntry(
           date: sb.billDate,

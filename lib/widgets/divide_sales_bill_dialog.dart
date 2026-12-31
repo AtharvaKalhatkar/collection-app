@@ -276,11 +276,12 @@ class _DivideSalesBillDialogState extends State<DivideSalesBillDialog> {
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('divide_bill_new_invoice_field'),
+                readOnly: true,
                 controller: _invCtrl,
                 enabled: !_saving,
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
-                  labelText: 'New Bill Invoice No *',
+                  labelText: 'New Bill Invoice No · Auto',
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),

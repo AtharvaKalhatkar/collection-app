@@ -1182,6 +1182,7 @@ class TallyIntegrationService {
     buffer.writeln('      <REQUESTDATA>');
 
     for (final bill in bills) {
+      if (bill.status.toLowerCase() == 'reserved') continue;
       final narrationParts = <String>[
         'Firm: ${bill.firm}',
         'Route: ${MarathiSearchHelper.toProperEnglishName(bill.routeName)}',

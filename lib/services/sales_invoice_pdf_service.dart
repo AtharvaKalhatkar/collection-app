@@ -185,15 +185,21 @@ class SalesInvoicePdfService {
 
     final pdf = pw.Document();
     for (final bill in bills) {
-      _appendSalesBillPages(
-        pdf,
-        bill,
-        fonts: fonts,
-        twoUpLandscape: twoUpLandscape,
-        singleCopy: singleCopy,
-        shapedImages: shapedImages,
-        previousDues: resolvedPreviousDues[bill.id] ?? const [],
-      );
+      for (final copyLabel
+          in singleCopy
+              ? const ['CUSTOMER COPY']
+              : const ['CUSTOMER COPY', 'OFFICE COPY']) {
+        _appendSalesBillPages(
+          pdf,
+          bill,
+          fonts: fonts,
+          twoUpLandscape: twoUpLandscape,
+          singleCopy: true,
+          copyLabel: copyLabel,
+          shapedImages: shapedImages,
+          previousDues: resolvedPreviousDues[bill.id] ?? const [],
+        );
+      }
     }
     return pdf.save();
   }
@@ -210,9 +216,20 @@ class SalesInvoicePdfService {
     fonts,
     required bool twoUpLandscape,
     bool singleCopy = false,
+    String copyLabel = 'CUSTOMER COPY',
     Map<String, ShapedPdfTextImage> shapedImages = const {},
     List<({String billNumber, double balanceDue})> previousDues = const [],
   }) {
+    if (bill.status == 'Cancelled' || bill.status == 'Reserved') {
+      bill = bill.copyWith(
+        items: const [],
+        subtotal: 0,
+        totalGst: 0,
+        roundOff: 0,
+        grandTotal: 0,
+      );
+      copyLabel = '${bill.status.toUpperCase()} · $copyLabel';
+    }
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
     final rupee = fonts.isUnicode ? '₹ ' : 'Rs. ';
     final double usableHeight = twoUpLandscape
@@ -606,9 +623,9 @@ class SalesInvoicePdfService {
             ? plan.pages[i + 1]
             : null;
         final String leftTag = plan.pages.length == 1
-            ? (hideGst ? 'INVOICE' : 'TAX INVOICE')
-            : 'PAGE ${i + 1} OF ${plan.pages.length}';
-        final String rightTag = 'PAGE ${i + 2} OF ${plan.pages.length}';
+            ? copyLabel
+            : '$copyLabel · ${i + 1}/${plan.pages.length}';
+        final String rightTag = '$copyLabel · ${i + 2}/${plan.pages.length}';
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4.landscape,
@@ -756,7 +773,7 @@ class SalesInvoicePdfService {
             build: (_) => _buildTallyInvoiceCopy(
               bill: bill,
               firmInfo: firmInfo,
-              copyTag: hideGst ? 'INVOICE' : 'TAX INVOICE',
+              copyTag: copyLabel,
               itemsSlice: pageChunk.slice,
               startIndex: pageChunk.startIdx,
               showTotals: pageChunk.isLast,
@@ -876,7 +893,15 @@ class SalesInvoicePdfService {
     final buyerNameLines = _bilingualNameLines(bill.shopName);
     final String buyerAddrEn = _toEnglish(bill.shopAddress).toUpperCase();
     final String routeEn = _toEnglishName(bill.routeName);
-    final String salesmanEn = _toEnglish(bill.salesmanName);
+    final name = bill.salesmanName.trim();
+    final String salesmanEn =
+        name.isEmpty ||
+            RegExp(
+              r'^(billing(?:\s*\d+)?|office staff|super admin)$',
+              caseSensitive: false,
+            ).hasMatch(name)
+        ? '-'
+        : _toEnglish(name);
     final String salesmanPhone = _formatInvoicePhone(bill.salesmanPhone);
     final taxableText = showTotals ? _inAmountFmt.format(taxableSub) : '';
     final cgstText = showTotals ? _inAmountFmt.format(cgstAmt) : '';
@@ -1006,7 +1031,6 @@ class SalesInvoicePdfService {
     final String buyerAddrEn = prepared.buyerAddrEn as String;
     final String routeEn = prepared.routeEn as String;
     final String salesmanEn = prepared.salesmanEn as String;
-    final String salesmanPhone = prepared.salesmanPhone as String;
     final double cellVertPad = compactChrome ? 1.8 : 3.0;
     final double metaVertTop = compactChrome ? 0.9 : 1.5;
     final double metaVertBottom = compactChrome ? 1.1 : 2.0;
@@ -1077,11 +1101,6 @@ class SalesInvoicePdfService {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text('Buyer (Bill to)', style: smallStyle),
-                      if (!hideGst)
-                        pw.Text(
-                          'GSTIN/UIN: ${bill.billingType.buyerGstDisplay(bill.buyerGstin)}',
-                          style: smallStyle,
-                        ),
                       if (buyerNameLines.isNotEmpty)
                         _buildMeasuredDevanagariText(
                           buyerNameLines.first,
@@ -1097,6 +1116,11 @@ class SalesInvoicePdfService {
                           shapedImages: shapedImages,
                           maxWidthPt: buyerMaxWidthPt,
                           forMeasurement: forMeasurement,
+                        ),
+                      if (!hideGst)
+                        pw.Text(
+                          'GSTIN/UIN: ${bill.billingType.buyerGstDisplay(bill.buyerGstin)}',
+                          style: smallStyle,
                         ),
                       if (buyerAddrEn.isNotEmpty)
                         _buildMeasuredDevanagariText(
@@ -1176,15 +1200,12 @@ class SalesInvoicePdfService {
                   bottomPad: metaVertBottom,
                 ),
                 _metaPair(
-                  'Dispatched through',
+                  'Salesman',
                   salesmanEn,
                   'Destination',
                   routeEn,
                   smallStyle,
                   boldStyle,
-                  v1Subtext: salesmanPhone.isEmpty
-                      ? null
-                      : 'Mob: $salesmanPhone',
                   topPad: metaVertTop,
                   bottomPad: metaVertBottom,
                 ),
@@ -2749,7 +2770,7 @@ class SalesInvoicePdfService {
                             children: [
                               ChoiceChip(
                                 label: const Text(
-                                  'Double (2 Copies)',
+                                  'Customer + Office (2 copies)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
                                 selected: !singleCopy,
@@ -2758,7 +2779,7 @@ class SalesInvoicePdfService {
                               ),
                               ChoiceChip(
                                 label: const Text(
-                                  'Single (1 Copy · 2-Up)',
+                                  'Customer only (1 copy)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
                                 selected: singleCopy,

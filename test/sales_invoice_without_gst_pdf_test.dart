@@ -54,7 +54,7 @@ SalesBillModel _buildSampleBill({
     shopName: 'Mahalaxmi Sales Corporation',
     shopMobile: '9924944480',
     shopAddress: 'AMBETHAN ROAD',
-    salesmanName: 'Billing 2',
+    salesmanName: 'Akash Sales',
     salesmanPhone: '7620995547',
     billDate: DateTime(2026, 12, 24),
     items: lineItems,
@@ -83,6 +83,9 @@ void main() {
         );
         final text = await _extractPdfText(bytes);
         expect(text, contains('Tax Invoice'));
+        expect(text, contains('Akash Sales'));
+        expect(text, isNot(contains('7620995547')));
+        expect(text.indexOf('Mahalaxmi Sales Corporation'), lessThan(text.indexOf('GSTIN/UIN: 27AABCU9603R1ZM')));
         expect(text, contains('GSTIN/UIN: 27AABCU9603R1ZM'));
         expect(text, contains('HSN'));
         expect(text, contains('18%'));
@@ -160,7 +163,7 @@ void main() {
           .split('\f')
           .where((p) => p.trim().isNotEmpty)
           .toList();
-      expect(singleFitPages.length, 1);
+      expect(singleFitPages.length, 2);
       expect(singleFitText, contains('PRODUCT ITEM 16'));
       expect(singleFitText, contains('INR Three Hundred Seventy Eight Only'));
       expect(singleFitText, isNot(contains('Continued on next page')));
@@ -192,7 +195,10 @@ void main() {
             multiPageBill,
           );
       final multiText = await _extractPdfText(multiBytes);
-      expect(multiText, contains('Continued on next page'));
+      expect(multiText, contains('Continued on'));
+      for (int i = 1; i <= 70; i++) {
+        expect('LONG PRODUCT ITEM DESCRIPTION LINE $i PACK'.allMatches(multiText).length, 2);
+      }
       expect(multiText, contains('LONG PRODUCT ITEM DESCRIPTION LINE 70 PACK'));
       expect(multiText, contains('INR One Thousand Six Hundred Fifty Two Only'));
       expect(multiText, isNot(contains('Tax Invoice')));
@@ -246,7 +252,8 @@ void main() {
 
       // Default must be 2-Up Landscape and never print Prev Due on invoice
       expect(pages.first, contains('CUSTOMER COPY'));
-      expect(pages.first, contains('OFFICE COPY'));
+      expect(pages.last, contains('OFFICE COPY'));
+      expect(pages.first, isNot(contains('OFFICE COPY')));
       expect(text, isNot(contains('Prev Due')));
       expect(text, isNot(contains('7,472')));
 
@@ -259,7 +266,8 @@ void main() {
       }
       if (pages.length > 1) {
         expect(pages.length, 2);
-        expect(pages.first, contains('Continued on next page'));
+        expect(pages.first, contains('AIRWICK AEROSOL MLAV 28'));
+        expect(pages.first, contains('21,838.00'));
         expect(pages.last, contains('AIRWICK AEROSOL MLAV 28'));
         expect(pages.last, isNot(contains('Continued on next page')));
         expect(pages.last, contains('21,838.00'));
@@ -326,10 +334,10 @@ void main() {
       final singlePages =
           singleText.split('\f').where((p) => p.trim().isNotEmpty).toList();
       expect(singlePages.length, 1);
-      expect(singleText, contains('PAGE 1 OF 2'));
-      expect(singleText, contains('PAGE 2 OF 2'));
+      expect(singleText, contains('CUSTOMER COPY'));
+      expect(singleText, contains('1/2'));
+      expect(singleText, contains('2/2'));
       expect(singleText, isNot(contains('OFFICE COPY')));
-      expect(singleText, isNot(contains('CUSTOMER COPY')));
       expect(singleText, contains('Continued on right ->'));
       expect(singleText, contains('22,220.00'));
       for (int i = 1; i <= 39; i++) {
@@ -376,21 +384,28 @@ void main() {
             singleCopy: true,
           );
       final smallSingleText = await _extractPdfText(smallSinglePdf);
-      expect(smallSingleText, contains('TAX INVOICE'));
+      expect(smallSingleText, contains('CUSTOMER COPY'));
       expect(smallSingleText, isNot(contains('OFFICE COPY')));
       expect('SKU1 '.allMatches(smallSingleText).length, 1);
 
       // Default mode remains Double (2-Up Landscape: CUSTOMER COPY + OFFICE COPY on 2 pages)
       final defaultPdf =
           await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill39);
+      if (Platform.environment['INVOICE_PDF_PROOF'] case final String proofPath) {
+        await File(proofPath).writeAsBytes(defaultPdf);
+      }
       final defaultText = await _extractPdfText(defaultPdf);
       final defaultPages =
           defaultText.split('\f').where((p) => p.trim().isNotEmpty).toList();
       expect(defaultPages.first, contains('CUSTOMER COPY'));
-      expect(defaultPages.first, contains('OFFICE COPY'));
+      expect(defaultPages.last, contains('OFFICE COPY'));
+      expect(defaultPages.first, isNot(contains('OFFICE COPY')));
+      expect(defaultPages.last, isNot(contains('CUSTOMER COPY')));
       expect(defaultPages.length, 2);
       for (int i = 1; i <= 39; i++) {
-        expect(defaultText, contains('SKU$i '));
+        for (final page in defaultPages) {
+          expect(page, contains('SKU$i '));
+        }
       }
     },
   );
@@ -444,12 +459,12 @@ void main() {
         findsOneWidget,
       );
       final doubleChip = tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, 'Double (2 Copies)'),
+        find.widgetWithText(ChoiceChip, 'Customer + Office (2 copies)'),
       );
       expect(doubleChip.selected, isTrue);
       final singleChipFinder = find.widgetWithText(
         ChoiceChip,
-        'Single (1 Copy · 2-Up)',
+        'Customer only (1 copy)',
       );
       expect(singleChipFinder, findsOneWidget);
       await tester.tap(singleChipFinder);
@@ -461,7 +476,7 @@ void main() {
       expect(
         tester
             .widget<ChoiceChip>(
-              find.widgetWithText(ChoiceChip, 'Double (2 Copies)'),
+              find.widgetWithText(ChoiceChip, 'Customer + Office (2 copies)'),
             )
             .selected,
         isFalse,

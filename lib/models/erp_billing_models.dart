@@ -571,6 +571,7 @@ class SalesBillModel {
   final String salesmanPhone;
   final DateTime billDate;
   final List<ErpBillLineItem> items;
+  final List<ErpBillLineItem> cancelledItems;
   final double subtotal;
   final double totalGst;
   final double roundOff;
@@ -599,6 +600,7 @@ class SalesBillModel {
     this.salesmanPhone = '',
     required this.billDate,
     required this.items,
+    this.cancelledItems = const [],
     required this.subtotal,
     required this.totalGst,
     this.roundOff = 0.0,
@@ -681,6 +683,7 @@ class SalesBillModel {
     String? salesmanPhone,
     DateTime? billDate,
     List<ErpBillLineItem>? items,
+    List<ErpBillLineItem>? cancelledItems,
     double? subtotal,
     double? totalGst,
     double? roundOff,
@@ -708,6 +711,7 @@ class SalesBillModel {
     salesmanPhone: salesmanPhone ?? this.salesmanPhone,
     billDate: billDate ?? this.billDate,
     items: items ?? this.items,
+    cancelledItems: cancelledItems ?? this.cancelledItems,
     subtotal: subtotal ?? this.subtotal,
     totalGst: totalGst ?? this.totalGst,
     roundOff: roundOff ?? this.roundOff,
@@ -737,6 +741,8 @@ class SalesBillModel {
     'salesmanPhone': salesmanPhone,
     'billDate': billDate.toIso8601String(),
     'items': items.map((e) => e.toJson()).toList(),
+    if (cancelledItems.isNotEmpty)
+      'cancelledItems': cancelledItems.map((e) => e.toJson()).toList(),
     'subtotal': subtotal,
     'totalGst': totalGst,
     'roundOff': roundOff,
@@ -766,6 +772,10 @@ class SalesBillModel {
     salesmanPhone: json['salesmanPhone'] as String? ?? '',
     billDate:
         DateTime.tryParse(json['billDate'] as String? ?? '') ?? DateTime.now(),
+    cancelledItems: (json['cancelledItems'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
+        .toList(),
     items: (json['items'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))

@@ -193,7 +193,7 @@ class ErpAccountingReportService {
     }
 
     final activeSales = sales
-        .where((b) => b.status.toLowerCase() != 'cancelled')
+        .where((b) => b.status.toLowerCase() != 'cancelled' && b.status.toLowerCase() != 'reserved')
         .toList();
     final linkedPendingIds = activeSales.map((s) => s.pendingBillId).toSet();
     String billKey(String firm, String shop, String number, BillingType type) =>

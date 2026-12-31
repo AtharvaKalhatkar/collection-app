@@ -506,6 +506,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="$filterName">$filterFn</SYS
           (b) =>
               b.firm != firm ||
               b.status.toLowerCase() == 'cancelled' ||
+              b.status.toLowerCase() == 'reserved' ||
               (ledgerByBill[b.id]?.trim().isEmpty ?? true),
         )) {
       throw StateError(

@@ -20,6 +20,7 @@ import '../models/outlet_advance_deduction.dart';
 import '../utils/image_compress_helper.dart';
 import 'r2_storage_service.dart';
 import 'inventory_sync_service.dart';
+import 'invoice_number_allocator.dart';
 
 class CloudFetchResult<T> {
   final bool success;
@@ -2898,13 +2899,138 @@ using (bucket_id = 'product-images');
     return CloudFetchResult(success: true, items: [map]);
   }
 
-  Future<bool> savePurchaseAiItemMappings(
-    Map<String, dynamic> mappings,
-  ) => saveStringListConfig(
-    'cfg_purchase_ai_item_mappings',
-    'Purchase Bill AI Item Choices',
-    [jsonEncode(mappings)],
-  );
+  Future<bool> savePurchaseAiItemMappings(Map<String, dynamic> mappings) =>
+      saveStringListConfig(
+        'cfg_purchase_ai_item_mappings',
+        'Purchase Bill AI Item Choices',
+        [jsonEncode(mappings)],
+      );
+
+  @visibleForTesting
+  Future<String> Function(String firm, String billId, String suggested)?
+  testInvoiceNumberClaimer;
+
+  String _invoiceClaimPrefix(String firm) =>
+      'cfg_invoice_claim_${ErpSettings.defaults.seriesKeyForFirm(firm)}_';
+
+  /// Deliberately persists outside the local transaction: a reserved number
+  /// stays used even if the bill save fails, is cancelled, or is deleted.
+  Future<bool> _claimInvoice(String firm, String billId, String number) async {
+    final id =
+        '${_invoiceClaimPrefix(firm)}${base64Url.encode(utf8.encode(number.trim().toUpperCase()))}';
+    try {
+      await client
+          .from('app_users')
+          .insert({
+            'id': id,
+            'name': billId,
+            'phone': number,
+            'role': 'app_config',
+            'password': jsonEncode({
+              'firm': firm,
+              'billId': billId,
+              'number': number,
+            }),
+            'isActive': true,
+            'createdAt': DateTime.now().toUtc().toIso8601String(),
+          })
+          .timeout(const Duration(seconds: 15));
+      return true;
+    } on PostgrestException catch (error) {
+      if (error.code != '23505') rethrow;
+      final row = await client
+          .from('app_users')
+          .select('name')
+          .eq('id', id)
+          .maybeSingle();
+      return row?['name'] == billId;
+    }
+  }
+
+  Future<void> retainSalesInvoiceNumber(
+    String firm,
+    String billId,
+    String number,
+  ) async {
+    if (_isTestEnvironment) return;
+    if (!_isInitialized) await init();
+    if (!_isInitialized) {
+      throw StateError('Connect to the internet to protect this invoice number before deleting or cancelling.');
+    }
+    // A claim owned by an earlier record also permanently protects this number.
+    await _claimInvoice(firm, billId, number);
+  }
+
+  Future<String> claimSalesInvoiceNumber({
+    required String firm,
+    required String billId,
+    required String suggested,
+    required InvoiceSeriesConfig localSeries,
+    required Iterable<String> localNumbers,
+  }) async {
+    if (testInvoiceNumberClaimer != null) {
+      return testInvoiceNumberClaimer!(firm, billId, suggested);
+    }
+    if (_isTestEnvironment) return suggested;
+    try {
+      if (!_isInitialized) await init();
+      if (!_isInitialized) throw StateError('No connection');
+      final key = ErpSettings.defaults.seriesKeyForFirm(firm);
+      final rows = await _fetchPaginated(
+        'app_users',
+        columns: 'id,name,phone,password',
+        filter: (q) => q.or(
+          'id.like.sbill_%,id.like.${_invoiceClaimPrefix(firm)}%,id.eq.cfg_erp_settings',
+        ),
+      );
+      final used = <String>[...localNumbers];
+      var series = localSeries;
+      for (final row in rows) {
+        final id = row['id'] as String;
+        if (id.startsWith(_invoiceClaimPrefix(firm))) {
+          if (row['name'] == billId) return row['phone'] as String;
+          used.add(row['phone'] as String);
+        } else if (id == 'cfg_erp_settings') {
+          final config = jsonDecode(row['password'] as String);
+          final entries = config is List ? config : config['items'] as List;
+          if (entries.isNotEmpty) {
+            series = ErpSettings.fromJson(
+              jsonDecode(entries.first as String),
+            ).seriesFor(firm);
+          }
+        } else {
+          final bill = SalesBillModel.fromJson(
+            jsonDecode(row['password'] as String),
+          );
+          if (ErpSettings.defaults.seriesKeyForFirm(bill.firm) == key) {
+            used.add(bill.billNumber);
+          }
+        }
+      }
+      final pending = await _fetchPaginated(
+        'pending_bills',
+        columns: 'billNumber,businessName',
+      );
+      for (final row in pending) {
+        if (ErpSettings.defaults.seriesKeyForFirm(
+              row['businessName'] as String? ?? '',
+            ) ==
+            key) {
+          used.add(row['billNumber'] as String? ?? '');
+        }
+      }
+      return await InvoiceNumberAllocator.allocate(
+        series: series,
+        date: DateTime.now(),
+        usedNumbers: used,
+        tryClaim: (number) => _claimInvoice(firm, billId, number),
+      );
+    } catch (error) {
+      throw StateError(
+        'Could not reserve an invoice number. Keep this form open, check the internet, and save again. No new bill was saved.',
+      );
+    }
+  }
 
   // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
   Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({

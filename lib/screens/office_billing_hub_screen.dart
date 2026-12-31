@@ -3577,7 +3577,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterXml(List<SalesBillModel> bills) async {
-    if (bills.isEmpty) return;
+    bills = bills.where((b) => b.status.toLowerCase() != 'reserved').toList();
+    if (bills.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Blank invoices only reserve a number. Fill the invoice before sending to Tally.')));
+      return;
+    }
     final provider = context.read<CollectionProvider>();
     await TallyLedgerMatchDialog.show(context,
       bills: bills,
@@ -3590,7 +3594,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _sendSalesRegisterToTally(List<SalesBillModel> bills) async {
-    if (bills.isEmpty) return;
+    bills = bills.where((b) => b.status.toLowerCase() != 'reserved').toList();
+    if (bills.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Blank invoices only reserve a number. Fill the invoice before sending to Tally.')));
+      return;
+    }
     final provider = context.read<CollectionProvider>();
     await TallyLedgerMatchDialog.show(context, bills: bills, firm: _activeFirm,
       proposedNames: provider.buildSalesTallyPartyNameOverrides(bills));
@@ -4796,8 +4804,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                                                 ),
                                                                 Text(
                                                                   isTabular
-                                                                      ? '${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT) • ${disp != null ? "Driver: ${provider.formatBillingDisplay(disp.driverName)}" : "Ready"}${isCancelled ? " • CANCELLED" : ""}'
-                                                                      : '${DateFormat('d-MMM').format(sb.billDate)} • #${sb.billNumber} • ${sb.totalUnits} UT${isCancelled ? " • CANCELLED" : ""}',
+                                                                      ? '${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT) • ${disp != null ? "Driver: ${provider.formatBillingDisplay(disp.driverName)}" : "Ready"}${isCancelled ? " • CANCELLED" : sb.status == "Reserved" ? " • RESERVED / BLANK" : ""}'
+                                                                      : '${DateFormat('d-MMM').format(sb.billDate)} • #${sb.billNumber} • ${sb.totalUnits} UT${isCancelled ? " • CANCELLED" : sb.status == "Reserved" ? " • RESERVED / BLANK" : ""}',
                                                                   maxLines: 1,
                                                                   overflow:
                                                                       TextOverflow

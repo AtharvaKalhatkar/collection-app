@@ -7705,19 +7705,20 @@ class CollectionProvider extends ChangeNotifier {
           final nextBusinessName = c.isAccountingReceipt
               ? c.businessName
               : (kept
-                      .map((a) => (a.businessName ?? c.businessName).trim())
-                      .where((s) => s.isNotEmpty)
-                      .toSet()
-                      .join(' / ')
-                      .trim()
-                      .isEmpty
-                  ? c.businessName
-                  : kept
                         .map((a) => (a.businessName ?? c.businessName).trim())
                         .where((s) => s.isNotEmpty)
                         .toSet()
-                        .join(' / '));
-          final nextTotal = ((keptCash + c.advanceCredited) * 100).round() / 100.0;
+                        .join(' / ')
+                        .trim()
+                        .isEmpty
+                    ? c.businessName
+                    : kept
+                          .map((a) => (a.businessName ?? c.businessName).trim())
+                          .where((s) => s.isNotEmpty)
+                          .toSet()
+                          .join(' / '));
+          final nextTotal =
+              ((keptCash + c.advanceCredited) * 100).round() / 100.0;
           toUpdate.add(
             c.copyWith(
               businessName: nextBusinessName,
@@ -13777,10 +13778,28 @@ _Daily Collection Pro Cash Verification_
         .where((b) => b.id == draftBill.id)
         .firstOrNull;
     if (alreadySaved != null) return alreadySaved;
+    if (draftBill.status == 'Reserved' && (draftBill.items.isNotEmpty || draftBill.grandTotal != 0)) {
+      throw StateError('A blank invoice can only reserve a number. Remove all products first.');
+    }
+    final issuedNumber = await _supabase.claimSalesInvoiceNumber(
+      firm: draftBill.firm,
+      billId: draftBill.id,
+      suggested: draftBill.billNumber,
+      localSeries: _erpSettings.seriesFor(draftBill.firm),
+      localNumbers: [
+        ..._salesBills
+            .where((b) => b.firm == draftBill.firm)
+            .map((b) => b.billNumber),
+        ..._pendingBills
+            .where((b) => b.businessName == draftBill.firm)
+            .map((b) => b.billNumber),
+      ],
+    );
     final resolvedPendingId = draftBill.pendingBillId.trim().isNotEmpty
         ? draftBill.pendingBillId.trim()
         : 'pb_sb_${_uuid.v4()}';
     SalesBillModel finalBill = draftBill.copyWith(
+      billNumber: issuedNumber,
       pendingBillId: resolvedPendingId,
       buyerGstin: draftBill.billingType == BillingType.withoutGst ? '' :
         (draftBill.buyerGstin.isNotEmpty ? draftBill.buyerGstin :
@@ -13893,6 +13912,17 @@ _Daily Collection Pro Cash Verification_
       persistedBill.firm,
       persistedBill.billNumber,
     );
+
+    if (persistedBill.status == 'Reserved') {
+      await _storage.flushDesktopVaultNow();
+      notifyListeners();
+      if (await _supabase.saveSalesBillsBulk([persistedBill])) {
+        await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [
+          persistedBill.id,
+        ]);
+      }
+      return persistedBill;
+    }
 
     PendingBillModel? previousPending;
     for (final b in _pendingBills) {
@@ -14023,6 +14053,8 @@ _Daily Collection Pro Cash Verification_
         return SalesCancellationResult.paymentReceived;
       }
 
+      await _supabase.retainSalesInvoiceNumber(sb.firm, sb.id, sb.billNumber);
+
       final touchedProductIds = <String>{};
       var touchedLegacyStock = false;
       for (final it in sb.items) {
@@ -14050,7 +14082,15 @@ _Daily Collection Pro Cash Verification_
         await _persistLegacyOrderStockState();
       }
 
-      final cancelledBill = sb.copyWith(status: 'Cancelled');
+      final cancelledBill = sb.copyWith(
+        status: 'Cancelled',
+        cancelledItems: sb.items,
+        items: const [],
+        subtotal: 0,
+        totalGst: 0,
+        roundOff: 0,
+        grandTotal: 0,
+      );
       _salesBills[idx] = cancelledBill;
       _dirtySalesBillIds.add(salesBillId);
 
@@ -14083,6 +14123,7 @@ _Daily Collection Pro Cash Verification_
         if (pendingIdx != -1) {
           final cancelledPending = _pendingBills[pendingIdx].copyWith(
             status: 'cancelled',
+            totalAmount: 0,
           );
           _pendingBills[pendingIdx] = cancelledPending;
           _dirtyBillIds.add(pbId);
@@ -14185,6 +14226,7 @@ _Daily Collection Pro Cash Verification_
       final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
       if (idx == -1) return false;
       final sb = _salesBills[idx];
+      await _supabase.retainSalesInvoiceNumber(sb.firm, sb.id, sb.billNumber);
       final wasCancelled = sb.status.trim().toLowerCase() == 'cancelled';
 
       if (cascadePendingBills) {
@@ -14351,8 +14393,21 @@ _Daily Collection Pro Cash Verification_
            e.shopId == existingBill.shopId && e.businessName == existingBill.firm && e.billNumber == existingBill.billNumber)))) {
       throw StateError('Resolve linked payments before changing this bill’s billing type.');
     }
+    if (existingBill.billNumber != updatedDraft.billNumber ||
+        existingBill.firm != updatedDraft.firm) {
+      throw StateError(
+        'The invoice number and firm cannot be changed after saving.',
+      );
+    }
+    if (existingBill.status == 'Cancelled')
+      throw StateError('A cancelled invoice cannot be changed.');
     final savedBill = updatedDraft.copyWith(
-      buyerGstin: updatedDraft.billingType == BillingType.withoutGst ? '' : updatedDraft.buyerGstin,
+      status: existingBill.status == 'Reserved'
+          ? 'Billed'
+          : updatedDraft.status,
+      buyerGstin: updatedDraft.billingType == BillingType.withoutGst
+          ? ''
+          : updatedDraft.buyerGstin,
       id: existingBill.id,
       orderId: existingBill.orderId,
       orderNumber: existingBill.orderNumber,
@@ -14466,6 +14521,16 @@ _Daily Collection Pro Cash Verification_
     }
     final finalSaved = savedBill.copyWith(items: itemsWithHeld);
 
+    if (existingBill.status == 'Reserved' && getPendingBillById(finalSaved.pendingBillId) == null) {
+      await addPendingBill(PendingBillModel(
+        id: finalSaved.pendingBillId, businessName: finalSaved.firm,
+        shopId: finalSaved.shopId, shopName: finalSaved.shopName,
+        routeId: finalSaved.routeId, routeName: finalSaved.routeName,
+        invoiceDate: finalSaved.billDate, deliveryDate: finalSaved.billDate,
+        billNumber: finalSaved.billNumber, totalAmount: finalSaved.grandTotal,
+        billingType: finalSaved.billingType, status: 'awaiting_delivery',
+      ));
+    }
     await _syncLinkedRecordsForUpdatedSalesBill(finalSaved);
     await _reconcileOutletAdvanceDeductions();
     _syncOpenOrderStockReservations();
@@ -14906,6 +14971,8 @@ _Daily Collection Pro Cash Verification_
     required SalesOrderModel order,
     required List<ErpBillLineItem> items,
     String? invoiceNumber,
+    String? salesmanName,
+    String? salesmanPhone,
     DateTime? billDate,
     double? roundOff,
     String? notes,
@@ -14949,8 +15016,8 @@ _Daily Collection Pro Cash Verification_
           ? order.shopMobile
           : (shop?.mobileNumber ?? ''),
       shopAddress: shop?.address ?? '',
-      salesmanName: order.salesmanName,
-      salesmanPhone: order.salesmanPhone,
+      salesmanName: salesmanName ?? order.salesmanName,
+      salesmanPhone: salesmanPhone ?? order.salesmanPhone,
       billDate: bDate,
       items: cleanItems,
       subtotal: subtotal,
