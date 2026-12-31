@@ -65,16 +65,6 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
     _update(_draft.copyWith(salesSeries: {..._draft.salesSeries, key: series}));
   }
 
-  Future<void> _continueSeries(String key, String firm) async {
-    final series = await showDialog<InvoiceSeriesConfig>(
-      context: context,
-      builder: (_) => _ContinueInvoiceSeriesDialog(firm: firm),
-    );
-    if (!mounted || series == null) return;
-    _updateSeries(key, series);
-    setState(() => _epoch++);
-  }
-
   Future<void> _save() async {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? true)) {
@@ -484,40 +474,56 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
   // ── Invoice series ──────────────────────────────────────────────────────
 
   Widget _seriesTab() {
+    final provider = context.read<CollectionProvider>();
+    final purvaSeries =
+        _draft.salesSeries['purva'] ??
+        InvoiceSeriesConfig.defaultsFor('purva');
+    final manasSeries =
+        _draft.salesSeries['manas'] ??
+        InvoiceSeriesConfig.defaultsFor('manas');
+
+    final purvaCard = _ConfigCard(
+      title: 'PURVA ENTERPRISES',
+      child: _NextBillStartEditor(
+        key: ValueKey('series-purva-$_epoch'),
+        fieldKey: const ValueKey('next_bill_start_purva'),
+        series: purvaSeries,
+        initialStartBill: provider.generateNextSalesInvoiceNumber(
+          'PURVA ENTERPRISES',
+          seriesOverride: purvaSeries,
+        ),
+        nextInvoice: provider.generateNextSalesInvoiceNumber(
+          'PURVA ENTERPRISES',
+          seriesOverride: purvaSeries,
+        ),
+        hintText: 'P262707133',
+        onChanged: (s) => _updateSeries('purva', s),
+      ),
+    );
+
+    final manasCard = _ConfigCard(
+      title: 'MANAS SALES',
+      child: _NextBillStartEditor(
+        key: ValueKey('series-manas-$_epoch'),
+        fieldKey: const ValueKey('next_bill_start_manas'),
+        series: manasSeries,
+        initialStartBill: provider.generateNextSalesInvoiceNumber(
+          'MANAS SALES',
+          seriesOverride: manasSeries,
+        ),
+        nextInvoice: provider.generateNextSalesInvoiceNumber(
+          'MANAS SALES',
+          seriesOverride: manasSeries,
+        ),
+        hintText: 'M262707780',
+        onChanged: (s) => _updateSeries('manas', s),
+      ),
+    );
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text(
-          'Each firm numbers its own bills. The next saved bill takes the number '
-          'shown in the preview, then the counter moves ahead by one.',
-          style: TextStyle(fontSize: 12.5, color: TallyPalette.textMuted),
-        ),
-        const SizedBox(height: 12),
-        for (final entry in const [
-          ('purva', 'PURVA ENTERPRISES'),
-          ('manas', 'MANAS SALES'),
-        ])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _ConfigCard(
-              title: entry.$2,
-              child: _SeriesEditor(
-                key: ValueKey('series-${entry.$1}-$_epoch'),
-                series:
-                    _draft.salesSeries[entry.$1] ??
-                    InvoiceSeriesConfig.defaultsFor(entry.$1),
-                dateFmt: _dateFmt,
-                nextInvoice: context
-                    .read<CollectionProvider>()
-                    .generateNextSalesInvoiceNumber(
-                      entry.$2,
-                      seriesOverride: _draft.salesSeries[entry.$1],
-                    ),
-                onContinue: () => _continueSeries(entry.$1, entry.$2),
-                onChanged: (s) => _updateSeries(entry.$1, s),
-              ),
-            ),
-          ),
+        _Row2(left: purvaCard, right: manasCard),
       ],
     );
   }
@@ -857,115 +863,122 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
   };
 }
 
-// ── Series editor ─────────────────────────────────────────────────────────
+// ── Next bill start editor ────────────────────────────────────────────────
 
-class _SeriesEditor extends StatelessWidget {
+class _NextBillStartEditor extends StatefulWidget {
+  final Key fieldKey;
   final InvoiceSeriesConfig series;
-  final DateFormat dateFmt;
-  final ValueChanged<InvoiceSeriesConfig> onChanged;
-  final VoidCallback onContinue;
+  final String initialStartBill;
   final String nextInvoice;
+  final String hintText;
+  final ValueChanged<InvoiceSeriesConfig> onChanged;
 
-  const _SeriesEditor({
+  const _NextBillStartEditor({
     super.key,
+    required this.fieldKey,
     required this.series,
-    required this.dateFmt,
-    required this.onChanged,
-    required this.onContinue,
+    required this.initialStartBill,
     required this.nextInvoice,
+    required this.hintText,
+    required this.onChanged,
   });
 
   @override
+  State<_NextBillStartEditor> createState() => _NextBillStartEditorState();
+}
+
+class _NextBillStartEditorState extends State<_NextBillStartEditor> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialStartBill);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final previewed = widget.series.preview();
+    final skippedDuplicate = widget.nextInvoice != previewed;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: onContinue,
-            icon: const Icon(Icons.play_arrow),
-            label: const Text('Continue from last invoice'),
+        const Text(
+          'NEXT BILL START FROM',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.5,
+            color: TallyPalette.textMuted,
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Text(
-            'Switching from Tally? Enter the last invoice already issued. '
-            'The next bill continues from the following number. Save settings to apply.',
+        const SizedBox(height: 4),
+        TextFormField(
+          key: widget.fieldKey,
+          controller: _controller,
+          textCapitalization: TextCapitalization.characters,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: TallyPalette.textDark,
+            fontFeatures: [FontFeature.tabularFigures()],
           ),
-        ),
-        _Row2(
-          left: _TallyTextField(
-            label: 'Prefix',
-            initialValue: series.prefix,
-            textCapitalization: TextCapitalization.characters,
-            validator: (v) =>
-                (v ?? '').trim().isEmpty ? 'Prefix is required' : null,
-            onChanged: (v) => onChanged(series.copyWith(prefix: v)),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: Colors.white,
+            hintText: widget.hintText,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 11,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(3),
+              borderSide: const BorderSide(color: TallyPalette.borderSlate),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(3),
+              borderSide: const BorderSide(color: TallyPalette.borderSlate),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(3),
+              borderSide: const BorderSide(
+                color: TallyPalette.navyHeader,
+                width: 1.4,
+              ),
+            ),
           ),
-          right: _TallyTextField(
-            label: 'Separator',
-            initialValue: series.separator,
-            onChanged: (v) => onChanged(series.copyWith(separator: v)),
-          ),
-        ),
-        _Row2(
-          left: _TallyTextField(
-            label: 'Next number',
-            initialValue: '${series.nextNumber}',
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            validator: (v) {
-              final n = int.tryParse((v ?? '').trim());
-              if (n == null || n < 1) return 'At least 1';
+          validator: (v) {
+            final clean = (v ?? '').trim();
+            if (clean.isEmpty) return 'Next bill number is required';
+            try {
+              InvoiceSeriesConfig.startingFrom(clean);
               return null;
-            },
-            onChanged: (v) {
-              final n = int.tryParse(v.trim());
-              if (n != null && n > 0) {
-                onChanged(series.copyWith(nextNumber: n));
-              }
-            },
-          ),
-          right: _TallyTextField(
-            label: 'Digits (padding)',
-            initialValue: '${series.numberPadding}',
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            validator: (v) {
-              final n = int.tryParse((v ?? '').trim());
-              if (n == null || n < 1 || n > 12) return '1 to 12';
-              return null;
-            },
-            onChanged: (v) {
-              final n = int.tryParse(v.trim());
-              if (n != null && n >= 1 && n <= 12) {
-                onChanged(series.copyWith(numberPadding: n));
-              }
-            },
-          ),
-        ),
-        _TallyDropdown<InvoicePeriodToken>(
-          label: 'Date part in the number',
-          value: series.periodToken,
-          items: const {
-            InvoicePeriodToken.yearMonth: 'YYMM  (2512)',
-            InvoicePeriodToken.year: 'YY  (25)',
-            InvoicePeriodToken.financialYear: 'Financial year  (25-26)',
-            InvoicePeriodToken.none: 'None',
+            } on FormatException catch (e) {
+              return e.message;
+            }
           },
           onChanged: (v) {
-            if (v != null) onChanged(series.copyWith(periodToken: v));
+            final clean = v.trim();
+            if (clean.isEmpty) return;
+            try {
+              widget.onChanged(InvoiceSeriesConfig.startingFrom(clean));
+            } on FormatException {
+              // Validation displays message if invalid on Save.
+            }
           },
         ),
-        _TallySwitchRow(
-          label: 'Restart numbering each new period',
-          value: series.restartEachPeriod,
-          onChanged: (v) => onChanged(series.copyWith(restartEachPeriod: v)),
-        ),
+        const SizedBox(height: 10),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: TallyPalette.focusGoldSoft,
             border: Border.all(color: TallyPalette.focusGold),
@@ -984,18 +997,18 @@ class _SeriesEditor extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Next bill:  $nextInvoice',
+                      'Next bill:  ${widget.nextInvoice}',
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
                         color: TallyPalette.textDark,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
-                    if (nextInvoice != series.preview())
-                      Text(
-                        'Skipped past existing higher invoice(s) in this format to avoid duplicates.',
-                        style: const TextStyle(
+                    if (skippedDuplicate)
+                      const Text(
+                        'Skipped past already-issued bill number to avoid duplicates.',
+                        style: TextStyle(
                           fontSize: 11,
                           color: TallyPalette.textMuted,
                         ),
@@ -1005,107 +1018,6 @@ class _SeriesEditor extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ContinueInvoiceSeriesDialog extends StatefulWidget {
-  final String firm;
-  const _ContinueInvoiceSeriesDialog({required this.firm});
-
-  @override
-  State<_ContinueInvoiceSeriesDialog> createState() =>
-      _ContinueInvoiceSeriesDialogState();
-}
-
-class _ContinueInvoiceSeriesDialogState
-    extends State<_ContinueInvoiceSeriesDialog> {
-  final _controller = TextEditingController();
-  InvoiceSeriesConfig? _series;
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _changed(String value) {
-    setState(() {
-      _series = null;
-      _error = null;
-      if (value.trim().isEmpty) return;
-      try {
-        _series = InvoiceSeriesConfig.continueAfter(value);
-      } on FormatException catch (error) {
-        _error = error.message;
-      }
-    });
-  }
-
-  void _accept() {
-    if (_series != null) Navigator.of(context).pop(_series);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final next = _series == null
-        ? null
-        : context.read<CollectionProvider>().generateNextSalesInvoiceNumber(
-            widget.firm,
-            seriesOverride: _series,
-          );
-    return AlertDialog(
-      title: Text('Continue numbering · ${widget.firm}'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Enter the last invoice you already issued, not the first '
-              'number you want to use. Existing invoices stay unchanged.',
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('last_issued_invoice'),
-              controller: _controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: 'Last invoice already issued',
-                hintText: widget.firm.contains('MANAS')
-                    ? 'M262707334'
-                    : 'P262707334',
-                errorText: _error,
-              ),
-              onChanged: _changed,
-              onSubmitted: (_) => _accept(),
-            ),
-            if (next != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                'Next invoice: $next',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const Text(
-                'Keeps this format and continues without an automatic reset. '
-                'Numbers already used in this firm are skipped.',
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _series == null ? null : _accept,
-          child: const Text('Use this series'),
         ),
       ],
     );
@@ -1450,68 +1362,6 @@ class _TallyTextField extends StatelessWidget {
                 ),
               ),
               errorStyle: const TextStyle(fontSize: 10.5),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TallyDropdown<T> extends StatelessWidget {
-  final String label;
-  final T value;
-  final Map<T, String> items;
-  final ValueChanged<T?> onChanged;
-
-  const _TallyDropdown({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 9.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-              color: TallyPalette.textMuted,
-            ),
-          ),
-          const SizedBox(height: 3),
-          DropdownButtonFormField<T>(
-            initialValue: value,
-            items: [
-              for (final entry in items.entries)
-                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-            ],
-            onChanged: onChanged,
-            style: const TextStyle(fontSize: 13, color: TallyPalette.textDark),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 9,
-                vertical: 9,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: const BorderSide(color: TallyPalette.borderSlate),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: const BorderSide(color: TallyPalette.borderSlate),
-              ),
             ),
           ),
         ],

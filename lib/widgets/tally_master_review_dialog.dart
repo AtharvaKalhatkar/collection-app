@@ -91,9 +91,9 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
     };
     var registration = d.registration;
     final accepted = await _edit(
-      'New customer ledger',
+      d.isCreditor ? 'New supplier ledger' : 'New customer ledger',
       (update) => [
-        const Text('Group: Sundry Debtors • Bill-wise tracking: On'),
+        Text('Group: ${d.parentGroup} • Bill-wise tracking: On'),
         _field(values, 'name', 'Tally ledger name'),
         _field(values, 'address', 'Address'),
         _field(values, 'phone', 'Phone'),
@@ -112,7 +112,7 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
           ],
           onChanged: (v) => update(() => registration = v!),
         ),
-        _field(values, 'gstin', 'GSTIN (registered customers)'),
+        _field(values, 'gstin', 'GSTIN (registered ${d.roleNoun}s)'),
       ],
       () => TallyNewLedger(
         name: values['name']!,
@@ -121,6 +121,7 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
         state: values['state']!,
         gstin: values['gstin']!.trim().toUpperCase(),
         registration: registration,
+        parentGroup: d.parentGroup,
       ).errors,
     );
     if (!accepted || !mounted) return;
@@ -433,7 +434,7 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'Customer ledgers',
+                      'Party ledgers',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 17,
@@ -442,15 +443,16 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
                   ),
                   for (final p in plan.parties)
                     _card(
-                      title: p.bills.first.shopName,
-                      subtitle:
-                          '${p.bills.first.billingType.label} • ${p.bills.map((b) => b.billNumber).join(', ')}',
+                      title: p.displayTitle,
+                      subtitle: p.displaySubtitle,
                       selected: p.selected,
                       reviewed: p.reviewed,
                       edit: () => _ledger(p),
                       pick: () async {
                         final name = await _pick(
-                          'Select customer ledger',
+                          p.draft.isCreditor
+                              ? 'Select supplier ledger'
+                              : 'Select customer ledger',
                           plan.snapshot.ledgers.map((l) => l.name).toList(),
                         );
                         if (name != null && mounted) {

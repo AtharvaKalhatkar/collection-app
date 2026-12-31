@@ -12,6 +12,7 @@ import '../models/location_timeline_entry.dart';
 import '../models/attendance_record.dart';
 import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
+import '../models/erp_settings_model.dart';
 import '../models/debit_credit_note.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
@@ -2706,6 +2707,31 @@ using (bucket_id = 'product-images');
         'Force Sale Products and Periods',
         rules.map((r) => jsonEncode(r.toJson())).toList(),
       );
+
+  Future<CloudFetchResult<ErpSettings>> fetchErpSettingsWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_erp_settings');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    for (final raw in res.items) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return CloudFetchResult(
+            success: true,
+            items: [ErpSettings.fromJson(Map<String, dynamic>.from(decoded))],
+          );
+        }
+      } catch (_) {}
+    }
+    return const CloudFetchResult(success: true, items: []);
+  }
+
+  Future<bool> saveErpSettings(ErpSettings settings) => saveStringListConfig(
+    'cfg_erp_settings',
+    'ERP Company Configuration and Invoice Series',
+    [jsonEncode(settings.toJson())],
+  );
 
   Future<CloudFetchResult<ParentChildComboRule>>
   fetchComboRulesWithStatus() async {

@@ -75,6 +75,12 @@ class TallyLedgerMappingService {
     bill.billingType.name,
   ]);
 
+  static String purchasePartyKey(PurchaseBillModel bill) => jsonEncode([
+    'purchase',
+    _key(bill.supplierName),
+    bill.isWithGst ? 'withGst' : 'withoutGst',
+  ]);
+
   static String _preferenceKey(String kind, String firm, String company) =>
       'app_tally_${kind}_v1:${scope(firm, company)}';
 
@@ -124,8 +130,15 @@ class TallyLedgerMappingService {
     String company = '',
     DateTime? from,
     DateTime? to,
+    String voucherTypeFilter = 'Sales',
   }) {
     final escape = TallyIntegrationService.xmlEscape;
+    final filterName = voucherTypeFilter.toLowerCase() == 'purchase'
+        ? 'PurvaPurchaseOnly'
+        : 'PurvaSalesOnly';
+    final filterFn = voucherTypeFilter.toLowerCase() == 'purchase'
+        ? r'$$IsPurchase:$VoucherTypeName'
+        : r'$$IsSales:$VoucherTypeName';
     return '''<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurvaLedgerReview</ID></HEADER>
 <BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>\$\$SysName:XML</SVEXPORTFORMAT>
 ${company.isEmpty ? '' : '<SVCURRENTCOMPANY>${escape(company)}</SVCURRENTCOMPANY>'}
@@ -133,9 +146,9 @@ ${from == null ? '' : '<SVFROMDATE TYPE="Date">${TallyIntegrationService.formatT
 ${to == null ? '' : '<SVTODATE TYPE="Date">${TallyIntegrationService.formatTallyDate(to)}</SVTODATE>'}
 </STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="PurvaLedgerReview" ISMODIFY="No">
 <TYPE>$type</TYPE><NATIVEMETHOD>$fields</NATIVEMETHOD>
-${type == 'Voucher' ? '<FILTER>PurvaSalesOnly</FILTER>' : ''}
+${type == 'Voucher' ? '<FILTER>$filterName</FILTER>' : ''}
 </COLLECTION>
-${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales:\$VoucherTypeName</SYSTEM>' : ''}
+${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="$filterName">$filterFn</SYSTEM>' : ''}
 </TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>''';
   }
 
@@ -279,40 +292,48 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
     return scored.take(5).map((e) => e.$1).toList();
   }
 
-  Future<Map<String, dynamic>> _history(String firm, String company) async {
+  Future<Map<String, dynamic>> _history(
+    String kind,
+    String firm,
+    String company,
+  ) async {
     final raw = (await SharedPreferences.getInstance()).getString(
-      _preferenceKey('sales_send', firm, company),
+      _preferenceKey(kind, firm, company),
     );
     return raw == null ? {} : Map<String, dynamic>.from(jsonDecode(raw) as Map);
   }
 
-  Future<void> _record(
-    String firm,
-    String company,
-    SalesBillModel bill,
-    String status,
-    String ledger,
-  ) async {
+  Future<void> _recordVoucher({
+    required String historyKind,
+    required String firm,
+    required String company,
+    required String billId,
+    required String billNumber,
+    required String sourceFingerprint,
+    required String status,
+    required String ledger,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
-    final history = await _history(firm, company);
-    final previous = history[bill.id];
-    history[bill.id] = {
+    final history = await _history(historyKind, firm, company);
+    final previous = history[billId];
+    history[billId] = {
       'status': status,
-      'bill': bill.billNumber,
+      'bill': billNumber,
       'ledger': ledger,
       'at': DateTime.now().toIso8601String(),
       'sourceFingerprint': status == 'existing'
           ? (previous is Map ? previous['sourceFingerprint'] : null)
-          : TallyTransferStatusService.salesFingerprint(bill),
+          : sourceFingerprint,
     };
     if (!await prefs.setString(
-      _preferenceKey('sales_send', firm, company),
+      _preferenceKey(historyKind, firm, company),
       jsonEncode(history),
     )) {
       throw StateError(
         'Could not save the Tally send log. Stop and check this bill in Tally before retrying.',
       );
     }
+    await prefs.setString('app_tally_company_v1:${_key(firm)}', company.trim());
     TallyTransferStatusService.invalidate();
   }
 
@@ -325,14 +346,82 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
     required Map<String, String> ledgerByBill,
     Map<String, String> stockNameOverrides = const {},
     void Function(TallyBillSendOutcome)? onResult,
+  }) => _sendVouchersReviewed<SalesBillModel>(
+    bills: bills,
+    firm: firm,
+    company: company,
+    ledgerByBill: ledgerByBill,
+    historyKind: 'sales_send',
+    voucherType: 'Sales',
+    voucherLabel: 'Sales',
+    isInvalid: (b) => b.firm != firm || b.status.toLowerCase() == 'cancelled',
+    idOf: (b) => b.id,
+    numberOf: (b) => b.billNumber,
+    dateOf: (b) => b.billDate,
+    guidOf: TallyIntegrationService.salesVoucherGuid,
+    fingerprintOf: TallyTransferStatusService.salesFingerprint,
+    generateXml: (b, ledger) => TallyIntegrationService.generateSalesBillsXml(
+      bills: [b],
+      companyName: company,
+      partyNameOverridesByBillId: {b.id: ledger},
+      stockNameOverrides: stockNameOverrides,
+    ),
+    onResult: onResult,
+  );
+
+  /// Sends reviewed Purchase bills (`VCHTYPE="Purchase"`) to Tally with full
+  /// GUID/number duplicate protection and durable status logging.
+  Future<List<TallyBillSendOutcome>> sendPurchaseReviewed({
+    required List<PurchaseBillModel> bills,
+    required String firm,
+    required String company,
+    required Map<String, String> ledgerByBill,
+    Map<String, String> stockNameOverrides = const {},
+    void Function(TallyBillSendOutcome)? onResult,
+  }) => _sendVouchersReviewed<PurchaseBillModel>(
+    bills: bills,
+    firm: firm,
+    company: company,
+    ledgerByBill: ledgerByBill,
+    historyKind: 'purchase_send',
+    voucherType: 'Purchase',
+    voucherLabel: 'Purchase',
+    isInvalid: (b) => b.firm != firm,
+    idOf: (b) => b.id,
+    numberOf: (b) => b.billNumber,
+    dateOf: (b) => b.purchaseDate,
+    guidOf: TallyIntegrationService.purchaseVoucherGuid,
+    fingerprintOf: TallyTransferStatusService.purchaseFingerprint,
+    generateXml: (b, ledger) => TallyIntegrationService.generatePurchaseBillsXml(
+      bills: [b],
+      companyName: company,
+      partyNameOverridesByBillId: {b.id: ledger},
+      stockNameOverrides: stockNameOverrides,
+    ),
+    onResult: onResult,
+  );
+
+  Future<List<TallyBillSendOutcome>> _sendVouchersReviewed<T>({
+    required List<T> bills,
+    required String firm,
+    required String company,
+    required Map<String, String> ledgerByBill,
+    required String historyKind,
+    required String voucherType,
+    required String voucherLabel,
+    required bool Function(T) isInvalid,
+    required String Function(T) idOf,
+    required String Function(T) numberOf,
+    required DateTime Function(T) dateOf,
+    required String Function(T) guidOf,
+    required String Function(T) fingerprintOf,
+    required String Function(T bill, String ledger) generateXml,
+    void Function(TallyBillSendOutcome)? onResult,
   }) async {
     if (bills.isEmpty) return [];
     if (company.trim().isEmpty ||
         bills.any(
-          (b) =>
-              b.firm != firm ||
-              b.status.toLowerCase() == 'cancelled' ||
-              (ledgerByBill[b.id]?.trim().isEmpty ?? true),
+          (b) => isInvalid(b) || (ledgerByBill[idOf(b)]?.trim().isEmpty ?? true),
         )) {
       throw StateError(
         'Every active bill needs a matched ledger in the selected firm and Tally company.',
@@ -365,6 +454,7 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
             // before deciding that a previously sent invoice was deleted.
             from: DateTime(1900),
             to: DateTime(2100, 12, 31),
+            voucherTypeFilter: voucherType,
           ),
           true,
         ),
@@ -381,34 +471,40 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
             (e) => '${_field(e, 'DATE')}|${_key(_field(e, 'VOUCHERNUMBER'))}',
           )
           .toSet();
-      final history = await _history(firm, company);
+      final history = await _history(historyKind, firm, company);
       final results = <TallyBillSendOutcome>[];
-      void result(SalesBillModel bill, String status, String detail) {
-        final value = TallyBillSendOutcome(bill.id, status, detail);
+      void result(T bill, String status, String detail) {
+        final value = TallyBillSendOutcome(idOf(bill), status, detail);
         results.add(value);
         onResult?.call(value);
       }
 
       for (final bill in bills) {
-        final guid = TallyIntegrationService.salesVoucherGuid(bill);
+        final id = idOf(bill);
+        final number = numberOf(bill);
+        final fp = fingerprintOf(bill);
+        final guid = guidOf(bill);
         final ref =
-            '${TallyIntegrationService.formatTallyDate(bill.billDate)}|${_key(bill.billNumber)}';
+            '${TallyIntegrationService.formatTallyDate(dateOf(bill))}|${_key(number)}';
         if (guids.contains(guid) || references.contains(ref)) {
-          await _record(
-            firm,
-            company,
-            bill,
-            'existing',
-            ledgerByBill[bill.id]!,
+          await _recordVoucher(
+            historyKind: historyKind,
+            firm: firm,
+            company: company,
+            billId: id,
+            billNumber: number,
+            sourceFingerprint: fp,
+            status: 'existing',
+            ledger: ledgerByBill[id]!,
           );
           result(
             bill,
             'existing',
-            'Duplicate entry — not sent. Sales voucher ${bill.billNumber} already exists in $company. No second invoice was created. Review the existing voucher in Tally if its details need changing.',
+            'Duplicate entry — not sent. $voucherLabel voucher $number already exists in $company. No second invoice was created. Review the existing voucher in Tally if its details need changing.',
           );
           continue;
         }
-        final previous = history[bill.id];
+        final previous = history[id];
         if (previous is Map &&
             {'sending', 'uncertain'}.contains(previous['status'])) {
           result(
@@ -418,18 +514,19 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
           );
           continue;
         }
-        final ledger = ledgerByBill[bill.id]!;
-        await _record(firm, company, bill, 'sending', ledger);
+        final ledger = ledgerByBill[id]!;
+        await _recordVoucher(
+          historyKind: historyKind,
+          firm: firm,
+          company: company,
+          billId: id,
+          billNumber: number,
+          sourceFingerprint: fp,
+          status: 'sending',
+          ledger: ledger,
+        );
         try {
-          final responseBody = await transport(
-            TallyIntegrationService.generateSalesBillsXml(
-              bills: [bill],
-              companyName: company,
-              partyNameOverridesByBillId: {bill.id: ledger},
-              stockNameOverrides: stockNameOverrides,
-            ),
-            false,
-          );
+          final responseBody = await transport(generateXml(bill, ledger), false);
           final responseDoc = XmlDocument.parse(responseBody);
           final hasCounts = [
             'CREATED',
@@ -446,7 +543,16 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
                   .where((text) => text.isNotEmpty)
                   .join(' • ');
           if (!hasCounts && rejection.isNotEmpty) {
-            await _record(firm, company, bill, 'failed', ledger);
+            await _recordVoucher(
+              historyKind: historyKind,
+              firm: firm,
+              company: company,
+              billId: id,
+              billNumber: number,
+              sourceFingerprint: fp,
+              status: 'failed',
+              ledger: ledger,
+            );
             result(bill, 'failed', rejection);
             continue;
           }
@@ -467,7 +573,16 @@ ${type == 'Voucher' ? '<SYSTEM TYPE="Formulae" NAME="PurvaSalesOnly">\$\$IsSales
               : rejected
               ? 'failed'
               : 'uncertain';
-          await _record(firm, company, bill, status, ledger);
+          await _recordVoucher(
+            historyKind: historyKind,
+            firm: firm,
+            company: company,
+            billId: id,
+            billNumber: number,
+            sourceFingerprint: fp,
+            status: status,
+            ledger: ledger,
+          );
           result(
             bill,
             status,

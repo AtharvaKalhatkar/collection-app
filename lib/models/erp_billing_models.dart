@@ -492,6 +492,9 @@ class PurchaseBillModel {
     createdAt: createdAt ?? this.createdAt,
   );
 
+  bool get isWithGst => totalGst > 0.005 || supplierGst.trim().isNotEmpty;
+  String get taxTypeLabel => isWithGst ? 'With GST' : 'Without GST';
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'billNumber': billNumber,

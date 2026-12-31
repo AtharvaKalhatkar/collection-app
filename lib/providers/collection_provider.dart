@@ -270,6 +270,7 @@ class CollectionProvider extends ChangeNotifier {
       _keyDirtyOrders: _dirtyOrderIds.toList(),
       _keyDirtySalesBills: _dirtySalesBillIds.toList(),
       _keyDirtyForceSaleFlag: _dirtyForceSaleFlag,
+      _keyDirtyErpSettingsFlag: _dirtyErpSettingsFlag,
       _keyDirtyComboRulesFlag: _dirtyComboRulesFlag,
       _keyDirtyAdvanceDeductionsFlag: _dirtyAdvanceDeductionsFlag,
       _keyDirtyPurchaseBills: _dirtyPurchaseBillIds.toList(),
@@ -484,6 +485,7 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDirtyProductSchemesFlag =
       'dirty_product_schemes_flag_v1';
   static const String _keyDirtyForceSaleFlag = 'dirty_force_sale_rules_flag_v1';
+  static const String _keyDirtyErpSettingsFlag = 'dirty_erp_settings_flag_v1';
   static const String _keyDirtyComboRulesFlag = 'dirty_combo_rules_flag_v1';
   static const String _keyDirtyAdvanceDeductionsFlag =
       'dirty_advance_deductions_flag_v1';
@@ -559,6 +561,7 @@ class CollectionProvider extends ChangeNotifier {
   List<ProductSchemeRule> _productSchemeRules = [];
   bool _dirtyForceSaleFlag = false;
   List<ForceSaleRule> _forceSaleRules = [];
+  bool _dirtyErpSettingsFlag = false;
   bool _dirtyComboRulesFlag = false;
   List<ParentChildComboRule> _comboRules = [];
   bool _dirtyAdvanceDeductionsFlag = false;
@@ -692,6 +695,7 @@ class CollectionProvider extends ChangeNotifier {
     _productSchemeRules = await _storage.loadProductSchemes();
     OrderCatalogService.setProductSchemeRules(_productSchemeRules);
     _dirtyForceSaleFlag = await _storage.loadBoolFlag(_keyDirtyForceSaleFlag);
+    _dirtyErpSettingsFlag = await _storage.loadBoolFlag(_keyDirtyErpSettingsFlag);
     _forceSaleRules = await _storage.loadForceSaleRules();
     OrderCatalogService.setForceSaleRules(_forceSaleRules);
     _dirtyComboRulesFlag = await _storage.loadBoolFlag(_keyDirtyComboRulesFlag);
@@ -868,6 +872,8 @@ class CollectionProvider extends ChangeNotifier {
       _dirtyHiddenProductsFlag ||
       _dirtyCompanySchemesFlag ||
       _dirtyLegacyOrderStockFlag ||
+      _dirtyForceSaleFlag ||
+      _dirtyErpSettingsFlag ||
       _dirtyComboRulesFlag ||
       _dirtyTxResetFlag ||
       _locallyDeletedRouteIds.isNotEmpty ||
@@ -908,6 +914,8 @@ class CollectionProvider extends ChangeNotifier {
       (_dirtyHiddenProductsFlag ? 1 : 0) +
       (_dirtyCompanySchemesFlag ? 1 : 0) +
       (_dirtyLegacyOrderStockFlag ? 1 : 0) +
+      (_dirtyForceSaleFlag ? 1 : 0) +
+      (_dirtyErpSettingsFlag ? 1 : 0) +
       (_dirtyComboRulesFlag ? 1 : 0) +
       (_dirtyTxResetFlag ? 1 : 0) +
       _locallyDeletedRouteIds.length +
@@ -4348,6 +4356,33 @@ class CollectionProvider extends ChangeNotifier {
             _forceSaleRules = nextList;
             OrderCatalogService.setForceSaleRules(_forceSaleRules);
             await _storage.saveForceSaleRules(_forceSaleRules);
+            hasDataChanged = true;
+          }
+        }
+      }
+
+      if (_dirtyErpSettingsFlag) {
+        if (await _syncWrite(() => _supabase.saveErpSettings(_erpSettings))) {
+          _dirtyErpSettingsFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyErpSettingsFlag, false);
+        }
+      } else if (shouldPullDesignSchemes) {
+        final esRes = await _syncRead(
+          () => _supabase.fetchErpSettingsWithStatus(),
+        );
+        if (esRes.success && esRes.items.isNotEmpty) {
+          var merged = esRes.items.first;
+          // Never regress a firm's forward date lock across devices.
+          for (final firmName in const ['Purva Enterprises', 'Manas Sales']) {
+            final localLock = _erpSettings.minWorkingDateForFirm(firmName);
+            if (localLock != null) {
+              merged = merged.withMinWorkingDate(firmName, localLock);
+            }
+          }
+          if (jsonEncode(merged.toJson()) != jsonEncode(_erpSettings.toJson())) {
+            _erpSettings = merged;
+            _applyErpLetterheads();
+            await _storage.saveErpSettings(_erpSettings);
             hasDataChanged = true;
           }
         }
@@ -13650,14 +13685,24 @@ _Daily Collection Pro Cash Verification_
     LoadSheetPdfService.settings = _erpSettings.loadSheet;
   }
 
-  /// Saves company configuration from ERP > Settings and applies it to every
-  /// bill letterhead straight away.
+  /// Saves company configuration from ERP > Settings, updates local storage,
+  /// and pushes to Supabase so invoice numbering and letterhead settings sync
+  /// across every connected device.
   Future<void> updateErpSettings(ErpSettings settings) async {
+    _dirtyErpSettingsFlag = true;
     await _storage.saveErpSettings(settings);
+    await _storage.saveBoolFlag(_keyDirtyErpSettingsFlag, true);
     _erpSettings = settings;
     _applyErpLetterheads();
     await _storage.flushDesktopVaultNow();
     notifyListeners();
+
+    try {
+      if (await _supabase.saveErpSettings(_erpSettings)) {
+        _dirtyErpSettingsFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyErpSettingsFlag, false);
+      }
+    } catch (_) {}
   }
 
   /// Earliest selectable voucher date for [firm] once a forward date has been locked.

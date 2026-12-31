@@ -23,6 +23,8 @@ import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'erp_purchase_ai_scan_panel.dart';
 import 'tally_creation_chrome.dart';
+import 'tally_ledger_match_dialog.dart';
+import 'tally_transfer_badge.dart';
 import 'tally_voucher_widgets.dart';
 
 enum _PurchaseMode { manual, importExcel, aiScan, register }
@@ -2940,6 +2942,22 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                   ),
                 ),
                 OutlinedButton.icon(
+                  key: const ValueKey('send_purchase_tally_btn'),
+                  onPressed: bills.isEmpty
+                      ? null
+                      : () => _sendPurchaseToTally(
+                          context,
+                          selectedBills.isNotEmpty ? selectedBills : bills,
+                        ),
+                  icon: const Icon(Icons.sync_alt_rounded, size: 15),
+                  label: const Text('Send to Tally', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF1D4ED8),
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                  ),
+                ),
+                OutlinedButton.icon(
                   key: const ValueKey('export_purchase_tally_xml_btn'),
                   onPressed: bills.isEmpty
                       ? null
@@ -3118,6 +3136,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
+                                TallyTransferBadge.purchase(pb),
                               ],
                             ),
                             const SizedBox(width: 8),
@@ -3126,6 +3145,21 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                OutlinedButton.icon(
+                                  key: ValueKey('send_purchase_bill_${pb.id}'),
+                                  onPressed: () => _sendPurchaseToTally(
+                                    context,
+                                    [pb],
+                                  ),
+                                  icon: const Icon(Icons.sync_alt_rounded, size: 15),
+                                  label: const Text('Tally', style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF1D4ED8),
+                                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  ),
+                                ),
                                 OutlinedButton.icon(
                                   key: ValueKey('preview_purchase_bill_${pb.id}'),
                                   onPressed: () => SalesInvoicePdfService
@@ -3187,6 +3221,49 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _sendPurchaseToTally(
+    BuildContext context,
+    List<PurchaseBillModel> targetBills,
+  ) async {
+    if (targetBills.isEmpty) return;
+    final firms = {for (final b in targetBills) b.firm};
+    String? chosenFirm;
+    if (firms.length == 1) {
+      chosenFirm = firms.first;
+    } else {
+      chosenFirm = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Choose ERP Firm for Tally'),
+          content: const Text(
+            'Purchase bills from different firms go to different Tally companies. Which firm do you want to send now?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            for (final f in firms)
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, f),
+                child: Text(
+                  '$f (${targetBills.where((b) => b.firm == f).length})',
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    if (chosenFirm == null || !context.mounted) return;
+    final scoped = targetBills.where((b) => b.firm == chosenFirm).toList();
+    if (scoped.isEmpty) return;
+    await TallyLedgerMatchDialog.showPurchase(
+      context,
+      bills: scoped,
+      firm: chosenFirm,
     );
   }
 

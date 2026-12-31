@@ -38,7 +38,7 @@ class TallyMasterSnapshot {
 
 /// Editable new master data. These values do not modify ERP catalog/outlet data.
 class TallyNewLedger {
-  String name, address, phone, gstin, state, registration;
+  String name, address, phone, gstin, state, registration, parentGroup;
   TallyNewLedger({
     required this.name,
     this.address = '',
@@ -46,11 +46,15 @@ class TallyNewLedger {
     this.gstin = '',
     this.state = '',
     this.registration = 'Unregistered',
+    this.parentGroup = 'Sundry Debtors',
   });
+
+  bool get isCreditor => parentGroup.toLowerCase().contains('creditor');
+  String get roleNoun => isCreditor ? 'supplier' : 'customer';
 
   List<String> get errors => [
     if (name.trim().isEmpty) 'Enter a ledger name.',
-    if (state.trim().isEmpty) 'Enter the customer state as named in Tally.',
+    if (state.trim().isEmpty) 'Enter the $roleNoun state as named in Tally.',
     if (!{
       'Regular',
       'Composition',
@@ -62,10 +66,10 @@ class TallyNewLedger {
         !RegExp(
           r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]$',
         ).hasMatch(gstin.trim()))
-      'Enter the 15-character GSTIN for this registered customer.',
+      'Enter the 15-character GSTIN for this registered $roleNoun.',
     if ({'Unregistered', 'Consumer'}.contains(registration) &&
         gstin.trim().isNotEmpty)
-      'Choose Regular or Composition for a customer with a GSTIN.',
+      'Choose Regular or Composition for a $roleNoun with a GSTIN.',
   ];
 }
 
@@ -113,10 +117,23 @@ class TallyNewItem {
 class TallyPartyPlan {
   final String key;
   final List<SalesBillModel> bills;
+  final List<PurchaseBillModel> purchaseBills;
   String? selected;
   final TallyNewLedger draft;
   bool reviewed = false;
-  TallyPartyPlan(this.key, this.bills, this.selected, this.draft);
+  TallyPartyPlan(
+    this.key,
+    this.bills,
+    this.selected,
+    this.draft, {
+    this.purchaseBills = const [],
+  });
+
+  String get displayTitle =>
+      bills.isNotEmpty ? bills.first.shopName : purchaseBills.first.supplierName;
+  String get displaySubtitle => bills.isNotEmpty
+      ? '${bills.first.billingType.label} • ${bills.map((b) => b.billNumber).join(', ')}'
+      : '${purchaseBills.first.taxTypeLabel} • ${purchaseBills.map((b) => b.billNumber).join(', ')}';
 }
 
 class TallyItemPlan {
@@ -145,8 +162,10 @@ class TallyMasterPlan {
       parties.where((p) => p.selected == null).length +
       items.where((p) => p.selected == null).length;
   Map<String, String> get ledgerByBill => {
-    for (final p in parties)
+    for (final p in parties) ...{
       for (final b in p.bills) b.id: p.selected ?? p.draft.name.trim(),
+      for (final pb in p.purchaseBills) pb.id: p.selected ?? p.draft.name.trim(),
+    },
   };
   Map<String, String> get stockNames => {
     for (final p in items) p.key: p.selected ?? p.draft.name.trim(),
@@ -332,12 +351,103 @@ class TallyMasterSyncService {
         ),
       );
     }
-    final items = <String, TallyItemPlan>{};
     final earliest = bills
         .map((b) => b.billDate)
         .reduce((a, b) => a.isBefore(b) ? a : b);
+    final items = _planItems(
+      firm: firm,
+      snapshot: snapshot,
+      stored: stored,
+      lineLists: bills.map((b) => b.items),
+      earliest: earliest,
+      products: products,
+    );
+    return TallyMasterPlan(
+      firm,
+      company,
+      snapshot,
+      parties,
+      items,
+    );
+  }
+
+  Future<TallyMasterPlan> planPurchase({
+    required List<PurchaseBillModel> bills,
+    required String firm,
+    required String company,
+    required TallyMasterSnapshot snapshot,
+    Map<String, String> ledgerByBill = const {},
+    List<CatalogProduct> products = const [],
+  }) async {
+    if (bills.isEmpty || bills.any((b) => b.firm != firm)) {
+      throw StateError('Select purchase bills from one ERP firm.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final stored =
+        jsonDecode(prefs.getString(_prefsKey(firm, company)) ?? '{}') as Map;
+    final grouped = <String, List<PurchaseBillModel>>{};
     for (final b in bills) {
-      for (final line in b.items) {
+      grouped
+          .putIfAbsent(TallyLedgerMappingService.purchasePartyKey(b), () => [])
+          .add(b);
+    }
+    final parties = <TallyPartyPlan>[];
+    for (final entry in grouped.entries) {
+      final b = entry.value.first;
+      final requested =
+          ledgerByBill[b.id] ??
+          MarathiSearchHelper.toEnglishDisplay(b.supplierName);
+      final existing = snapshot.ledgers
+          .where((l) => _norm(l.name) == _norm(requested))
+          .firstOrNull;
+      final gstin = b.supplierGst.trim().toUpperCase();
+      parties.add(
+        TallyPartyPlan(
+          entry.key,
+          const [],
+          existing?.name,
+          TallyNewLedger(
+            name: requested,
+            phone: b.supplierPhone,
+            gstin: gstin,
+            registration: gstin.isEmpty ? 'Unregistered' : 'Regular',
+            parentGroup: 'Sundry Creditors',
+          ),
+          purchaseBills: entry.value,
+        ),
+      );
+    }
+    final earliest = bills
+        .map((b) => b.purchaseDate)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    final items = _planItems(
+      firm: firm,
+      snapshot: snapshot,
+      stored: stored,
+      lineLists: bills.map((b) => b.items),
+      earliest: earliest,
+      products: products,
+    );
+    return TallyMasterPlan(
+      firm,
+      company,
+      snapshot,
+      parties,
+      items,
+    );
+  }
+
+  List<TallyItemPlan> _planItems({
+    required String firm,
+    required TallyMasterSnapshot snapshot,
+    required Map stored,
+    required Iterable<List<ErpBillLineItem>> lineLists,
+    required DateTime earliest,
+    required List<CatalogProduct> products,
+  }) {
+    final items = <String, TallyItemPlan>{};
+    for (final lines in lineLists) {
+      for (final line in lines) {
         final key = line.tallyBillDisplayName;
         if (items.containsKey(key)) {
           items[key]!.billUnits.add(line.unit);
@@ -399,13 +509,7 @@ class TallyMasterSyncService {
         p.selected = null;
       }
     }
-    return TallyMasterPlan(
-      firm,
-      company,
-      snapshot,
-      parties,
-      items.values.toList(),
-    );
+    return items.values.toList();
   }
 
   static String _tag(String tag, Object value) =>
@@ -422,7 +526,7 @@ class TallyMasterSyncService {
   static String ledgerXml(TallyNewLedger l) {
     if (l.errors.isNotEmpty) throw StateError(l.errors.join(' '));
     return '<LEDGER ACTION="Create">${_tag('NAME', l.name.trim())}'
-        '<PARENT>Sundry Debtors</PARENT><ISBILLWISEON>Yes</ISBILLWISEON>'
+        '<PARENT>${TallyIntegrationService.xmlEscape(l.parentGroup)}</PARENT><ISBILLWISEON>Yes</ISBILLWISEON>'
         '${_tag('MAILINGNAME', l.name.trim())}<ADDRESS.LIST TYPE="String">${_tag('ADDRESS', l.address.trim())}</ADDRESS.LIST>'
         '<COUNTRYNAME>India</COUNTRYNAME>${_tag('LEDSTATENAME', l.state.trim())}'
         '${_tag('LEDGERMOBILE', l.phone.trim())}${_tag('GSTREGISTRATIONTYPE', l.registration)}'

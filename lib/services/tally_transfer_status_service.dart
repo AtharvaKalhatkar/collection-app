@@ -29,6 +29,7 @@ class TallyTransferStatusService {
             .trim()
             .toLowerCase();
       } else if (key.startsWith('app_tally_sales_send_v1:') ||
+          key.startsWith('app_tally_purchase_send_v1:') ||
           key.startsWith('app_tally_receipt_history_v1:')) {
         try {
           histories[key] = Map<String, dynamic>.from(
@@ -58,6 +59,11 @@ class TallyTransferStatusService {
         'createdAt',
       }.contains(key),
     ),
+  );
+
+  static String purchaseFingerprint(PurchaseBillModel bill) => _fingerprint(
+    bill.toJson()
+      ..removeWhere((key, _) => {'createdAt'}.contains(key)),
   );
 
   static String receiptFingerprint(CollectionModel receipt) => _fingerprint(
@@ -99,6 +105,7 @@ class TallyTransferSnapshot {
 
   TallyTransferState lookup({
     required bool receipt,
+    bool purchase = false,
     required String firm,
     required String id,
     required String fingerprint,
@@ -106,7 +113,9 @@ class TallyTransferSnapshot {
     final normalizedFirm = firm.trim().toLowerCase();
     final company = companies[normalizedFirm] ?? normalizedFirm;
     final scope = jsonEncode([normalizedFirm, company]);
-    final prefix = receipt
+    final prefix = purchase
+        ? 'app_tally_purchase_send_v1:'
+        : receipt
         ? 'app_tally_receipt_history_v1:'
         : 'app_tally_sales_send_v1:';
     final record = histories['$prefix$scope']?[id];

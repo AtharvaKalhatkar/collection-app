@@ -30,27 +30,50 @@ class InvoiceSeriesConfig {
         prefix: firmKey.toLowerCase().contains('manas') ? 'MS' : 'PE',
       );
 
-  /// Continue the exact numbering used before migrating to this ERP. Keep the
-  /// supplied text and zero padding; do not infer or reset a financial year.
-  factory InvoiceSeriesConfig.continueAfter(String lastInvoice) {
-    final value = lastInvoice.trim();
-    final match = RegExp(r'^(.+?)([0-9]+)$').firstMatch(value);
+  static ({String prefix, String digits, int number}) _parseInvoiceNumber(
+    String raw,
+  ) {
+    final value = raw.trim();
+    final match = RegExp(r'^(.*[^0-9])?([0-9]+)$').firstMatch(value);
     if (match == null ||
         value.length > 40 ||
         RegExp(r'\s').hasMatch(value) ||
         match.group(2)!.length > 12) {
       throw const FormatException(
-        'Enter the full invoice number ending in digits, e.g. M262707334.',
+        'Enter the full bill number ending in digits, e.g. P262707133.',
       );
     }
     final digits = match.group(2)!;
-    final number = int.parse(digits);
+    return (
+      prefix: match.group(1) ?? '',
+      digits: digits,
+      number: int.parse(digits),
+    );
+  }
+
+  /// Configures the series so the very next saved bill starts from [nextBillNumber].
+  factory InvoiceSeriesConfig.startingFrom(String nextBillNumber) {
+    final parsed = _parseInvoiceNumber(nextBillNumber);
     return InvoiceSeriesConfig(
-      prefix: match.group(1)!,
+      prefix: parsed.prefix,
       separator: '',
       periodToken: InvoicePeriodToken.none,
-      nextNumber: number + 1,
-      numberPadding: digits.length,
+      nextNumber: parsed.number,
+      numberPadding: parsed.digits.length,
+      restartEachPeriod: false,
+    );
+  }
+
+  /// Continue the exact numbering used before migrating to this ERP. Keep the
+  /// supplied text and zero padding; do not infer or reset a financial year.
+  factory InvoiceSeriesConfig.continueAfter(String lastInvoice) {
+    final parsed = _parseInvoiceNumber(lastInvoice);
+    return InvoiceSeriesConfig(
+      prefix: parsed.prefix,
+      separator: '',
+      periodToken: InvoicePeriodToken.none,
+      nextNumber: parsed.number + 1,
+      numberPadding: parsed.digits.length,
       restartEachPeriod: false,
     );
   }
@@ -341,6 +364,10 @@ class FirmBillProfile {
     String read(String key) =>
         json[key]?.toString() ?? fallback?.toJson()[key]?.toString() ?? '';
     final fssaiRaw = json['fssaiNumbers'];
+    var resolvedMobile = read('mobile').trim();
+    if (RegExp(r'^(\+91[\s-]?)?93098[\s-]?62465$').hasMatch(resolvedMobile)) {
+      resolvedMobile = '+91 84596 71694';
+    }
     return FirmBillProfile(
       id: id,
       invoiceTitle: read('invoiceTitle'),
@@ -350,7 +377,7 @@ class FirmBillProfile {
           ? fssaiRaw.map((e) => e.toString()).toList()
           : (fallback?.fssaiNumbers ?? const <String>[]),
       email: read('email'),
-      mobile: read('mobile'),
+      mobile: resolvedMobile,
       stateName: read('stateName'),
       stateCode: read('stateCode'),
       bankName: read('bankName'),

@@ -1460,10 +1460,17 @@ class TallyIntegrationService {
     );
   }
 
+  static String purchaseVoucherGuid(PurchaseBillModel bill) => _uuid.v5(
+    '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+    'purva-erp/purchase/${bill.firm}/${bill.id}',
+  );
+
   /// Generates Tally Prime XML for Purchase Invoices (`VCHTYPE="Purchase"`).
   static String generatePurchaseBillsXml({
     required List<PurchaseBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
+    Map<String, String> stockNameOverrides = const {},
   }) {
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
@@ -1477,7 +1484,7 @@ class TallyIntegrationService {
     buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
     buffer.writeln('        <STATICVARIABLES>');
     buffer.writeln(
-      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim().toUpperCase())}</SVCURRENTCOMPANY>',
+      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim())}</SVCURRENTCOMPANY>',
     );
     buffer.writeln('        </STATICVARIABLES>');
     buffer.writeln('      </REQUESTDESC>');
@@ -1490,12 +1497,16 @@ class TallyIntegrationService {
         if (bill.notes != null && bill.notes!.trim().isNotEmpty)
           bill.notes!.trim(),
       ];
+      final rawOverride = partyNameOverridesByBillId[bill.id]?.trim() ?? '';
+      final resolvedParty = rawOverride.isNotEmpty
+          ? rawOverride
+          : MarathiSearchHelper.toEnglishDisplay(bill.supplierName);
       _writeInventoryVoucherXml(
         buffer: buffer,
         isSales: false,
         billNumber: bill.billNumber,
         billDate: bill.purchaseDate,
-        partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
+        partyName: resolvedParty,
         firmName: bill.firm,
         items: bill.items,
         subtotal: bill.subtotal,
@@ -1503,6 +1514,8 @@ class TallyIntegrationService {
         roundOff: bill.roundOff,
         grandTotal: bill.grandTotal,
         narration: narrationParts.join(' | '),
+        voucherGuid: purchaseVoucherGuid(bill),
+        stockNameOverrides: stockNameOverrides,
       );
     }
 
@@ -1516,10 +1529,14 @@ class TallyIntegrationService {
   static Future<void> exportPurchaseBillsToTallyXml({
     required List<PurchaseBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
+    Map<String, String> stockNameOverrides = const {},
   }) async {
     final xmlContent = generatePurchaseBillsXml(
       bills: bills,
       companyName: companyName,
+      partyNameOverridesByBillId: partyNameOverridesByBillId,
+      stockNameOverrides: stockNameOverrides,
     );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());

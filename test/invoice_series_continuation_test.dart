@@ -5,6 +5,7 @@ import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/screens/erp_settings_screen.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
+import 'package:daily_collection_app/utils/firm_details.dart';
 import 'package:daily_collection_app/widgets/erp_sales_invoice_builder.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,8 +56,12 @@ void main() {
   );
 
   test(
-    'full invoice keeps prefix, zero padding, and literal financial year',
+    'startingFrom starts at exact supplied bill and continueAfter starts at next bill',
     () {
+      final startExact = InvoiceSeriesConfig.startingFrom(' P262707133 ');
+      expect(startExact.preview(DateTime(2026, 12)), 'P262707133');
+      expect(startExact.preview(DateTime(2027, 4)), 'P262707133');
+
       final series = InvoiceSeriesConfig.continueAfter(' M262707334 ');
       expect(series.preview(DateTime(2026, 12)), 'M262707335');
       expect(series.preview(DateTime(2027, 4)), 'M262707335');
@@ -191,7 +196,7 @@ void main() {
     },
   );
 
-  testWidgets('both firms can continue full invoices and save from settings', (
+  testWidgets('both firms show Next bill start from columns and save from settings', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1400, 1200);
@@ -207,23 +212,26 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('INVOICE SERIES'));
     await tester.pumpAndSettle();
-    for (final entry in [
-      (0, 'P262700123', 'P262700124'),
-      (1, 'M262707334', 'M262707335'),
-    ]) {
-      final button = find.text('Continue from last invoice').at(entry.$1);
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('last_issued_invoice')),
-        entry.$2,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Next invoice: ${entry.$3}'), findsOneWidget);
-      await tester.tap(find.text('Use this series'));
-      await tester.pumpAndSettle();
-    }
+
+    expect(find.text('PURVA ENTERPRISES'), findsOneWidget);
+    expect(find.text('MANAS SALES'), findsOneWidget);
+    expect(find.text('NEXT BILL START FROM'), findsNWidgets(2));
+    expect(find.text('Continue from last invoice'), findsNothing);
+    expect(find.text('DATE PART IN THE NUMBER'), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('next_bill_start_purva')),
+      'P262700124',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('next_bill_start_manas')),
+      'M262707335',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Next bill:  P262700124'), findsOneWidget);
+    expect(find.text('Next bill:  M262707335'), findsOneWidget);
+
     await tester.tap(find.byKey(const ValueKey('erp_settings_save_btn')));
     await tester.pumpAndSettle();
     expect(
@@ -328,11 +336,11 @@ void main() {
       await tester.tap(find.text('INVOICE SERIES'));
       await tester.pumpAndSettle();
 
-      final nextNumField = find.byWidgetPredicate(
-        (w) => w is TextField && w.controller?.text == '2262706940',
+      final purvaStartField = find.byKey(
+        const ValueKey('next_bill_start_purva'),
       );
-      expect(nextNumField, findsOneWidget);
-      await tester.enterText(nextNumField, '262707122');
+      expect(purvaStartField, findsOneWidget);
+      await tester.enterText(purvaStartField, 'P262707122');
       await tester.pumpAndSettle();
 
       expect(find.text('Next bill:  P262707122'), findsOneWidget);
@@ -344,6 +352,46 @@ void main() {
         'P262707122',
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'Purva & Manas mobile is +91 84596 71694 and legacy profile + settings JSON migrate cleanly',
+    () {
+      expect(
+        FirmDetailsHelper.getInfo('Purva Enterprises').mobileNumber,
+        '+91 84596 71694',
+      );
+      expect(
+        FirmDetailsHelper.getInfo('Manas Sales').mobileNumber,
+        '+91 84596 71694',
+      );
+      expect(
+        FirmDetailsHelper.getInfo(
+          'Manas Sales',
+          bankHint: 'Current A/c',
+        ).mobileNumber,
+        '+91 84596 71694',
+      );
+
+      final migratedProfile = FirmBillProfile.fromJson({
+        'id': 'manas_cc',
+        'mobile': '+91 93098 62465',
+      });
+      expect(migratedProfile.mobile, '+91 84596 71694');
+
+      final roundTripped = ErpSettings.fromJson({
+        ...ErpSettings.defaults.toJson(),
+        'salesSeries': {
+          'purva': InvoiceSeriesConfig.startingFrom('P262707500').toJson(),
+          'manas': InvoiceSeriesConfig.startingFrom('M262707900').toJson(),
+        },
+      });
+      expect(
+        roundTripped.seriesFor('Purva Enterprises').preview(),
+        'P262707500',
+      );
+      expect(roundTripped.seriesFor('Manas Sales').preview(), 'M262707900');
     },
   );
 }

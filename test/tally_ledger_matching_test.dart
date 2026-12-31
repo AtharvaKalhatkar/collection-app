@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/services/tally_ledger_mapping_service.dart';
+import 'package:daily_collection_app/services/tally_master_sync_service.dart';
 import 'package:daily_collection_app/services/tally_transfer_status_service.dart';
 import 'package:daily_collection_app/widgets/tally_ledger_match_dialog.dart';
 import 'package:flutter/material.dart';
@@ -637,4 +638,147 @@ void main() {
       },
     );
   }
+
+  test(
+    'sends Purchase vouchers to Tally, records status, skips duplicates, and drafts Sundry Creditors',
+    () async {
+      final pb = PurchaseBillModel(
+        id: 'pb-1',
+        billNumber: 'PUR-001',
+        firm: firm,
+        supplierName: 'Rekha Distributors',
+        supplierGst: '27AAACR1234A1Z5',
+        purchaseDate: DateTime(2026, 12, 30),
+        items: const [
+          ErpBillLineItem(
+            productId: 'item',
+            productName: 'Dettol Soap',
+            units: 10,
+            rate: 100,
+            gstPercent: 5,
+          ),
+        ],
+        subtotal: 1000,
+        totalGst: 50,
+        grandTotal: 1050,
+      );
+
+      final xmlOut = TallyIntegrationService.generatePurchaseBillsXml(
+        bills: [pb],
+        companyName: company,
+        partyNameOverridesByBillId: {pb.id: 'A T A KIRANA & SONS'},
+      );
+      expect(xmlOut, contains('VCHTYPE="Purchase"'));
+      expect(xmlOut, contains('<PARTYLEDGERNAME>A T A KIRANA &amp; SONS</PARTYLEDGERNAME>'));
+      expect(xmlOut, contains('<SVCURRENTCOMPANY>$company</SVCURRENTCOMPANY>'));
+
+      final fake = FakeTally();
+      final service = TallyLedgerMappingService(transport: fake.call);
+      final first = await service.sendPurchaseReviewed(
+        bills: [pb],
+        firm: firm,
+        company: company,
+        ledgerByBill: {pb.id: 'OM SAI STORES'},
+      );
+      expect(first.single.status, 'sent');
+      expect(fake.sent, ['PUR-001']);
+
+      final snap = await TallyTransferStatusService.snapshot();
+      final state = snap.lookup(
+        receipt: false,
+        purchase: true,
+        firm: firm,
+        id: pb.id,
+        fingerprint: TallyTransferStatusService.purchaseFingerprint(pb),
+      );
+      expect(state.confirmed, isTrue);
+
+      final second = await service.sendPurchaseReviewed(
+        bills: [pb],
+        firm: firm,
+        company: company,
+        ledgerByBill: {pb.id: 'OM SAI STORES'},
+      );
+      expect(second.single.status, 'existing');
+      expect(fake.sent.length, 1);
+
+      final plan = await TallyMasterSyncService(transport: fake.call).planPurchase(
+        bills: [pb],
+        firm: firm,
+        company: company,
+        snapshot: TallyMasterSnapshot(
+          ledgers: TallyLedgerMappingService.parseLedgers(ledgerXml),
+          items: const [TallyStockMaster('Dettol Soap', 'Pcs', '')],
+          units: const {'Pcs'},
+          groups: const {},
+        ),
+      );
+      expect(plan.parties.single.draft.parentGroup, 'Sundry Creditors');
+    },
+  );
+
+  testWidgets(
+    'TallyLedgerMatchDialog in Purchase mode matches supplier ledger and enables Export XML',
+    (tester) async {
+      tester.view.resetPhysicalSize();
+      tester.view.physicalSize = const Size(1200, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final service = TallyLedgerMappingService();
+      service.cacheLedgers(
+        firm,
+        firm,
+        TallyLedgerMappingService.parseLedgers(ledgerXml),
+      );
+      final pb = PurchaseBillModel(
+        id: 'pb-ui-1',
+        billNumber: 'PUR-UI-1',
+        firm: firm,
+        supplierName: 'Ata Kirana',
+        purchaseDate: DateTime(2026, 12, 30),
+        items: const [
+          ErpBillLineItem(
+            productId: 'item',
+            productName: 'Soap',
+            units: 2,
+            rate: 50,
+            gstPercent: 5,
+          ),
+        ],
+        subtotal: 100,
+        totalGst: 5,
+        grandTotal: 105,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TallyLedgerMatchDialog(
+            bills: const [],
+            purchaseBills: [pb],
+            firm: firm,
+            service: service,
+            autoConnect: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('purchase bills'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Search / select Tally ledger').hitTestable(),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Search / select Tally ledger'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'OM SAI STORES'));
+      await tester.pumpAndSettle();
+
+      final exportBtn = find.byKey(const ValueKey('export_matched_tally_xml'));
+      expect(tester.widget<OutlinedButton>(exportBtn).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -9,15 +9,34 @@ import '../services/tally_transfer_status_service.dart';
 /// visually distinct from confirmation that a voucher reached Tally.
 class TallyTransferBadge extends StatelessWidget {
   final SalesBillModel? bill;
+  final PurchaseBillModel? purchaseBill;
   final CollectionModel? receipt;
   const TallyTransferBadge.sales(SalesBillModel value, {super.key})
     : bill = value,
+      purchaseBill = null,
+      receipt = null;
+  const TallyTransferBadge.purchase(PurchaseBillModel value, {super.key})
+    : purchaseBill = value,
+      bill = null,
       receipt = null;
   const TallyTransferBadge.receipt(CollectionModel value, {super.key})
     : receipt = value,
+      purchaseBill = null,
       bill = null;
 
   List<TallyTransferState> _states(TallyTransferSnapshot snapshot) {
+    final purchase = purchaseBill;
+    if (purchase != null) {
+      return [
+        snapshot.lookup(
+          receipt: false,
+          purchase: true,
+          firm: purchase.firm,
+          id: purchase.id,
+          fingerprint: TallyTransferStatusService.purchaseFingerprint(purchase),
+        ),
+      ];
+    }
     final sales = bill;
     if (sales != null) {
       if (sales.status.toLowerCase() == 'cancelled') {

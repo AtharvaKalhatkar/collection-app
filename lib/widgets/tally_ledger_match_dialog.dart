@@ -20,6 +20,7 @@ Future<TallyRemoteLedger?> showTallyLedgerPicker(
 
 class TallyLedgerMatchDialog extends StatefulWidget {
   final List<SalesBillModel> bills;
+  final List<PurchaseBillModel> purchaseBills;
   final String firm;
   final Map<String, String> proposedNames;
   final TallyLedgerMappingService? service;
@@ -29,6 +30,7 @@ class TallyLedgerMatchDialog extends StatefulWidget {
   const TallyLedgerMatchDialog({
     super.key,
     required this.bills,
+    this.purchaseBills = const [],
     required this.firm,
     this.proposedNames = const {},
     this.service,
@@ -53,14 +55,52 @@ class TallyLedgerMatchDialog extends StatefulWidget {
     ),
   );
 
+  static Future<void> showPurchase(
+    BuildContext context, {
+    required List<PurchaseBillModel> bills,
+    required String firm,
+    bool exportOnly = false,
+  }) => showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => TallyLedgerMatchDialog(
+      bills: const [],
+      purchaseBills: bills,
+      firm: firm,
+      exportOnly: exportOnly,
+    ),
+  );
+
   @override
   State<TallyLedgerMatchDialog> createState() => _TallyLedgerMatchDialogState();
+}
+
+class _MatchVoucherRef {
+  final String id;
+  final String billNumber;
+  final String firm;
+  final String partyName;
+  final String billingLabel;
+  final bool isWithGst;
+  final SalesBillModel? sales;
+  final PurchaseBillModel? purchase;
+
+  const _MatchVoucherRef({
+    required this.id,
+    required this.billNumber,
+    required this.firm,
+    required this.partyName,
+    required this.billingLabel,
+    required this.isWithGst,
+    this.sales,
+    this.purchase,
+  });
 }
 
 class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   late final TallyLedgerMappingService _service;
   final _company = TextEditingController();
-  final Map<String, List<SalesBillModel>> _groups = {};
+  final Map<String, List<_MatchVoucherRef>> _groups = {};
   Map<String, TallyLedgerMatch> _matches = {};
   List<TallyRemoteLedger> _ledgers = [];
   final Map<String, TallyBillSendOutcome> _results = {};
@@ -72,7 +112,35 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   String _source = '';
   String _matchFilter = 'all';
   String _outletQuery = '';
+
+  bool get _isPurchase => widget.purchaseBills.isNotEmpty;
   String get _target => _company.text.trim();
+  List<_MatchVoucherRef> get _allVouchers => _isPurchase
+      ? [
+          for (final pb in widget.purchaseBills)
+            _MatchVoucherRef(
+              id: pb.id,
+              billNumber: pb.billNumber,
+              firm: pb.firm,
+              partyName: MarathiSearchHelper.toEnglishDisplay(pb.supplierName),
+              billingLabel: pb.taxTypeLabel,
+              isWithGst: pb.isWithGst,
+              purchase: pb,
+            ),
+        ]
+      : [
+          for (final b in widget.bills)
+            _MatchVoucherRef(
+              id: b.id,
+              billNumber: b.billNumber,
+              firm: b.firm,
+              partyName: b.shopName,
+              billingLabel: b.billingType.label,
+              isWithGst: b.billingType.name == 'withGst',
+              sales: b,
+            ),
+        ];
+
   int get _missing =>
       _groups.keys.where((key) => _matches[key]?.selected == null).length;
   bool get _ready =>
@@ -82,14 +150,14 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       _groups.isNotEmpty &&
       _missing == 0;
 
-  Iterable<MapEntry<String, List<SalesBillModel>>> get _visibleGroups {
+  Iterable<MapEntry<String, List<_MatchVoucherRef>>> get _visibleGroups {
     final query = MarathiSearchHelper.prepareQuery(_outletQuery);
     return _groups.entries.where((entry) {
       final matched = _matches[entry.key]?.selected != null;
       if (_matchFilter == 'missing' && matched) return false;
       if (_matchFilter == 'matched' && !matched) return false;
       return query.matchesFields([
-        entry.value.first.shopName,
+        entry.value.first.partyName,
         ...entry.value.map((bill) => bill.billNumber),
         _matches[entry.key]?.selected?.name ?? '',
       ]);
@@ -100,17 +168,28 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
   void initState() {
     super.initState();
     _service = widget.service ?? TallyLedgerMappingService();
-    for (final bill in widget.bills) {
-      _groups
-          .putIfAbsent(TallyLedgerMappingService.partyKey(bill), () => [])
-          .add(bill);
+    if (_isPurchase) {
+      for (final v in _allVouchers) {
+        _groups
+            .putIfAbsent(
+              TallyLedgerMappingService.purchasePartyKey(v.purchase!),
+              () => [],
+            )
+            .add(v);
+      }
+    } else {
+      for (final v in _allVouchers) {
+        _groups
+            .putIfAbsent(TallyLedgerMappingService.partyKey(v.sales!), () => [])
+            .add(v);
+      }
     }
     _initialize();
   }
 
   Future<void> _initialize() async {
     try {
-      if (widget.bills.any((b) => b.firm != widget.firm)) {
+      if (_allVouchers.any((b) => b.firm != widget.firm)) {
         throw StateError('Select bills from one ERP firm at a time.');
       }
       _company.text = await _service.lastCompany(widget.firm);
@@ -143,10 +222,9 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
           ledgers: _ledgers,
           names: [
             widget.proposedNames[entry.value.first.id] ??
-                entry.value.first.shopName,
-            // Keep tax categories distinct even for the same outlet.
-            if (entry.value.first.billingType.name == 'withGst')
-              entry.value.first.shopName,
+                entry.value.first.partyName,
+            // Keep tax categories distinct even for the same party.
+            if (entry.value.first.isWithGst) entry.value.first.partyName,
           ],
           savedName: saved[entry.key],
         ),
@@ -269,7 +347,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       context: context,
       builder: (_) => _TallyLedgerPicker(
         ledgers: _ledgers,
-        outlet: _groups[key]!.first.shopName,
+        outlet: _groups[key]!.first.partyName,
       ),
     );
     if (chosen != null && mounted) _choose(key, chosen);
@@ -333,15 +411,24 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
       );
       if (confirm != true) return false;
     }
-    final plan = await masterService.plan(
-      bills: widget.bills,
-      firm: widget.firm,
-      company: _target,
-      snapshot: snapshot,
-      ledgerByBill: _byBill,
-      proposedNames: widget.proposedNames,
-      products: OrderCatalogService.allProducts,
-    );
+    final plan = _isPurchase
+        ? await masterService.planPurchase(
+            bills: widget.purchaseBills,
+            firm: widget.firm,
+            company: _target,
+            snapshot: snapshot,
+            ledgerByBill: _byBill,
+            products: OrderCatalogService.allProducts,
+          )
+        : await masterService.plan(
+            bills: widget.bills,
+            firm: widget.firm,
+            company: _target,
+            snapshot: snapshot,
+            ledgerByBill: _byBill,
+            proposedNames: widget.proposedNames,
+            products: OrderCatalogService.allProducts,
+          );
     if (!mounted) return false;
     TallyMasterPlan? accepted;
     if (!alwaysReview && live && plan.missingCount == 0) {
@@ -375,14 +462,14 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
     }
     await _save();
     _message = live
-        ? 'Item and customer masters verified in $_target.'
+        ? 'Item and ${_isPurchase ? 'supplier' : 'customer'} masters verified in $_target.'
         : 'Master XML prepared. Import it in $_target first, then use Export matched XML for the bills. Nothing has been sent to Tally.';
     return true;
   }
 
   Future<void> _run(String action) async {
     if (action == 'send' || action == 'masters') {
-      if (_busy || _target.isEmpty || widget.bills.isEmpty) return;
+      if (_busy || _target.isEmpty || _allVouchers.isEmpty) return;
     } else if (!_ready) {
       return;
     }
@@ -405,30 +492,50 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
         _stockNames = await TallyMasterSyncService(
           transport: _service.transport,
         ).itemMappings(widget.firm, _target);
-        await TallyIntegrationService.exportSalesBillsToTallyXml(
-          bills: widget.bills,
-          companyName: _target,
-          partyNameOverridesByBillId: _byBill,
-          stockNameOverrides: _stockNames,
-        );
+        if (_isPurchase) {
+          await TallyIntegrationService.exportPurchaseBillsToTallyXml(
+            bills: widget.purchaseBills,
+            companyName: _target,
+            partyNameOverridesByBillId: _byBill,
+            stockNameOverrides: _stockNames,
+          );
+        } else {
+          await TallyIntegrationService.exportSalesBillsToTallyXml(
+            bills: widget.bills,
+            companyName: _target,
+            partyNameOverridesByBillId: _byBill,
+            stockNameOverrides: _stockNames,
+          );
+        }
         _message =
             'XML downloaded with the chosen ledger names. Import it once in $_target. This download is not a Tally acceptance.';
       } else {
         _results.clear();
-        final results = await _service.sendReviewed(
-          bills: widget.bills,
-          firm: widget.firm,
-          company: _target,
-          ledgerByBill: _byBill,
-          stockNameOverrides: _stockNames,
-          onResult: (result) {
-            if (mounted) setState(() => _results[result.billId] = result);
-          },
-        );
+        final results = _isPurchase
+            ? await _service.sendPurchaseReviewed(
+                bills: widget.purchaseBills,
+                firm: widget.firm,
+                company: _target,
+                ledgerByBill: _byBill,
+                stockNameOverrides: _stockNames,
+                onResult: (result) {
+                  if (mounted) setState(() => _results[result.billId] = result);
+                },
+              )
+            : await _service.sendReviewed(
+                bills: widget.bills,
+                firm: widget.firm,
+                company: _target,
+                ledgerByBill: _byBill,
+                stockNameOverrides: _stockNames,
+                onResult: (result) {
+                  if (mounted) setState(() => _results[result.billId] = result);
+                },
+              );
         final sent = results.where((r) => r.status == 'sent').length;
         final skipped = results.where((r) => r.status == 'existing').length;
         final review = results.where((r) => !r.accepted).length;
-        final remaining = widget.bills.length - results.length;
+        final remaining = _allVouchers.length - results.length;
         _message =
             '$sent sent • $skipped duplicates skipped (already in Tally) • $review need review • $remaining not attempted.';
       }
@@ -489,15 +596,19 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     Text(
-                      '${widget.firm} • ${widget.bills.length} bills • ${_groups.length} outlet ledgers',
+                      _isPurchase
+                          ? '${widget.firm} • ${_allVouchers.length} purchase bills • ${_groups.length} supplier ledgers'
+                          : '${widget.firm} • ${_allVouchers.length} bills • ${_groups.length} outlet ledgers',
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
                       ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'Choose the Tally ledger for each outlet. ERP outlet names stay unchanged. With GST and Without GST choices are saved separately.',
+                    Text(
+                      _isPurchase
+                          ? 'Choose the Tally supplier ledger for each Purchase bill. ERP supplier names stay unchanged. With GST and Without GST choices are saved separately.'
+                          : 'Choose the Tally ledger for each outlet. ERP outlet names stay unchanged. With GST and Without GST choices are saved separately.',
                     ),
                     const SizedBox(height: 16),
                     TextField(
@@ -575,10 +686,12 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                     if (_ledgers.isNotEmpty) ...[
                       TextField(
                         key: const ValueKey('tally_outlet_filter'),
-                        decoration: const InputDecoration(
-                          hintText: 'Find outlet, bill or matched ledger',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          hintText: _isPurchase
+                              ? 'Find supplier, bill or matched ledger'
+                              : 'Find outlet, bill or matched ledger',
+                          prefixIcon: const Icon(Icons.search),
+                          border: const OutlineInputBorder(),
                           isDense: true,
                         ),
                         onChanged: (value) =>
@@ -624,24 +737,24 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                           ),
                         ),
                       ),
-                      for (final bill in widget.bills)
+                      for (final v in _allVouchers)
                         ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(
-                            _results[bill.id]?.accepted == true
+                            _results[v.id]?.accepted == true
                                 ? Icons.check_circle
                                 : Icons.info_outline,
-                            color: _results[bill.id]?.accepted == true
+                            color: _results[v.id]?.accepted == true
                                 ? Colors.teal
                                 : Colors.orange,
                           ),
-                          title: Text('${bill.billNumber} • ${bill.shopName}'),
+                          title: Text('${v.billNumber} • ${v.partyName}'),
                           subtitle: SelectableText(
-                            _results[bill.id]?.detail ?? 'Not attempted',
+                            _results[v.id]?.detail ?? 'Not attempted',
                           ),
                           trailing: Text(
-                            _results[bill.id]?.status ?? 'Waiting',
+                            _results[v.id]?.status ?? 'Waiting',
                           ),
                         ),
                     ],
@@ -688,7 +801,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                             onPressed:
                                 !_busy &&
                                     _target.isNotEmpty &&
-                                    widget.bills.isNotEmpty &&
+                                    _allVouchers.isNotEmpty &&
                                     TallyIntegrationService
                                         .canConnectToLocalTally
                                 ? () => _run('send')
@@ -697,7 +810,9 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
                             label: Text(
                               _sending
                                   ? 'Sending…'
-                                  : 'Send ${widget.bills.length} bills to Tally',
+                                  : _isPurchase
+                                  ? 'Send ${_allVouchers.length} purchases to Tally'
+                                  : 'Send ${_allVouchers.length} bills to Tally',
                             ),
                           ),
                       ],
@@ -727,19 +842,19 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
     ),
   );
 
-  Widget _partyRow(String key, List<SalesBillModel> bills, bool narrow) {
+  Widget _partyRow(String key, List<_MatchVoucherRef> bills, bool narrow) {
     final match = _matches[key];
     final selected = match?.selected;
     final outlet = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          bills.first.shopName,
+          bills.first.partyName,
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
         ),
         const SizedBox(height: 4),
         Text(
-          '${bills.first.billingType.label} • ${bills.length} bill(s)',
+          '${bills.first.billingLabel} • ${bills.length} bill(s)',
           style: const TextStyle(color: Color(0xFF52627A)),
         ),
         Text(

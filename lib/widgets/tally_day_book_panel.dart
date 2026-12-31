@@ -11,6 +11,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import 'tally_cancel_sales_bill_dialog.dart';
+import 'tally_ledger_match_dialog.dart';
 import 'divide_sales_bill_dialog.dart';
 import 'erp_sales_invoice_editor_dialog.dart';
 
@@ -989,6 +990,24 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                     ),
                                   ] else if (e.purchaseBill != null) ...[
                                     const SizedBox(width: 6),
+                                    IconButton(
+                                      key: ValueKey(
+                                        'daybook_send_purchase_tally_${e.purchaseBill!.id}',
+                                      ),
+                                      tooltip: 'Send Purchase Voucher to Tally',
+                                      icon: const Icon(
+                                        Icons.sync_alt_rounded,
+                                        size: 18,
+                                        color: Color(0xFF1D4ED8),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          TallyLedgerMatchDialog.showPurchase(
+                                            context,
+                                            bills: [e.purchaseBill!],
+                                            firm: e.purchaseBill!.firm,
+                                          ),
+                                    ),
                                     IconButton(
                                       tooltip: 'Preview Purchase Voucher',
                                       icon: const Icon(
