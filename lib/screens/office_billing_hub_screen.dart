@@ -3734,6 +3734,29 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         },
       ),
       TallyFKeyAction(
+        buttonKey: const ValueKey('sales_reg_tally_print_single_btn'),
+        keyCode: 'Shift+P',
+        label: selectedBills.length > 1
+            ? '1 Copy (${selectedBills.length})'
+            : '1 Copy',
+        enabled: cursorBill != null || selectedBills.isNotEmpty,
+        onPressed: () {
+          if (selectedBills.isNotEmpty) {
+            SalesInvoicePdfService.printBatchSalesInvoices(
+              context,
+              selectedBills,
+              twoUpLandscape: false,
+            );
+          } else if (cursorBill != null) {
+            SalesInvoicePdfService.printSalesInvoice(
+              context,
+              cursorBill,
+              twoUpLandscape: false,
+            );
+          }
+        },
+      ),
+      TallyFKeyAction(
         buttonKey: const ValueKey('export_sales_tally_xml_btn'),
         keyCode: 'E',
         label: 'Export XML',
@@ -3956,13 +3979,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           return KeyEventResult.handled;
         }
         if (k == LogicalKeyboardKey.keyP) {
+          final singleCopy = HardwareKeyboard.instance.isShiftPressed;
           if (selectedBills.isNotEmpty) {
             SalesInvoicePdfService.printBatchSalesInvoices(
               context,
               selectedBills,
+              twoUpLandscape: !singleCopy,
             );
           } else {
-            SalesInvoicePdfService.printSalesInvoice(context, activeBill);
+            SalesInvoicePdfService.printSalesInvoice(
+              context,
+              activeBill,
+              twoUpLandscape: !singleCopy,
+            );
           }
           return KeyEventResult.handled;
         }
@@ -4293,6 +4322,33 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   style: OutlinedButton.styleFrom(
                                     visualDensity: VisualDensity.compact,
                                     foregroundColor: const Color(0xFF0F766E),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'sales_reg_bulk_print_single_btn',
+                                  ),
+                                  onPressed: () =>
+                                      SalesInvoicePdfService.printBatchSalesInvoices(
+                                        context,
+                                        selectedBills,
+                                        twoUpLandscape: false,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.article_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    '1 Copy (${selectedBills.length})',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: TallyPalette.navyHeader,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 7,
                                       vertical: 2,

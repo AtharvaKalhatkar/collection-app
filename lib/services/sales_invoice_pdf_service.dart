@@ -227,9 +227,14 @@ class SalesInvoicePdfService {
       pw.TextStyle headerSmallStyle,
       pw.TextStyle headerSmallBold,
     })
-    stylesFor(double contentSize, double detailSize) {
-      final headerContent = twoUpLandscape ? 6.4 : 9.5;
-      final headerDetail = twoUpLandscape ? 5.9 : 8.5;
+    stylesFor(
+      double contentSize,
+      double detailSize, {
+      double? headerContentSize,
+      double? headerDetailSize,
+    }) {
+      final headerContent = headerContentSize ?? (twoUpLandscape ? 6.4 : 9.5);
+      final headerDetail = headerDetailSize ?? (twoUpLandscape ? 5.9 : 8.5);
       return (
         baseStyle: pw.TextStyle(
           font: fonts.regular,
@@ -288,6 +293,8 @@ class SalesInvoicePdfService {
     ({
       double contentSize,
       double detailSize,
+      double? headerContentSize,
+      double? headerDetailSize,
       double rowVertPad,
       bool compactChrome,
       List<int> columnFlex,
@@ -296,10 +303,17 @@ class SalesInvoicePdfService {
     planPages({
       required double contentSize,
       required double detailSize,
+      double? headerContentSize,
+      double? headerDetailSize,
       required double rowVertPad,
       required bool compactChrome,
     }) {
-      final st = stylesFor(contentSize, detailSize);
+      final st = stylesFor(
+        contentSize,
+        detailSize,
+        headerContentSize: headerContentSize,
+        headerDetailSize: headerDetailSize,
+      );
       final prepared = _prepareBillInvoiceData(
         bill: bill,
         rupeePrefix: rupee,
@@ -314,6 +328,8 @@ class SalesInvoicePdfService {
         return (
           contentSize: contentSize,
           detailSize: detailSize,
+          headerContentSize: headerContentSize,
+          headerDetailSize: headerDetailSize,
           rowVertPad: rowVertPad,
           compactChrome: compactChrome,
           columnFlex: prepared.columnFlex,
@@ -493,6 +509,8 @@ class SalesInvoicePdfService {
       return (
         contentSize: contentSize,
         detailSize: detailSize,
+        headerContentSize: headerContentSize,
+        headerDetailSize: headerDetailSize,
         rowVertPad: rowVertPad,
         compactChrome: compactChrome,
         columnFlex: prepared.columnFlex,
@@ -506,19 +524,55 @@ class SalesInvoicePdfService {
       rowVertPad: 1.5,
       compactChrome: false,
     );
-    if (items.length > 14 && plan.pages.length > 1) {
-      final compactPlan = planPages(
-        contentSize: twoUpLandscape ? 6.1 : 8.8,
-        detailSize: twoUpLandscape ? 5.7 : 8.0,
-        rowVertPad: twoUpLandscape ? 0.95 : 1.1,
-        compactChrome: true,
-      );
-      if (compactPlan.pages.length <= plan.pages.length) {
-        plan = compactPlan;
+    if (twoUpLandscape) {
+      if (items.length > 14 && plan.pages.length > 1) {
+        final compactPlan = planPages(
+          contentSize: 6.1,
+          detailSize: 5.7,
+          rowVertPad: 0.95,
+          compactChrome: true,
+        );
+        if (compactPlan.pages.length <= plan.pages.length) {
+          plan = compactPlan;
+        }
+      }
+    } else if (plan.pages.length > 1) {
+      const a4SinglePagePresets = <
+          ({
+            double content,
+            double detail,
+            double hContent,
+            double hDetail,
+            double pad,
+          })>[
+        (content: 8.8, detail: 8.0, hContent: 8.6, hDetail: 7.8, pad: 1.0),
+        (content: 8.1, detail: 7.4, hContent: 8.0, hDetail: 7.2, pad: 0.75),
+        (content: 7.5, detail: 6.9, hContent: 7.4, hDetail: 6.7, pad: 0.55),
+        (content: 6.9, detail: 6.3, hContent: 6.9, hDetail: 6.2, pad: 0.4),
+        (content: 6.3, detail: 5.8, hContent: 6.4, hDetail: 5.8, pad: 0.3),
+      ];
+      for (final preset in a4SinglePagePresets) {
+        final candidate = planPages(
+          contentSize: preset.content,
+          detailSize: preset.detail,
+          headerContentSize: preset.hContent,
+          headerDetailSize: preset.hDetail,
+          rowVertPad: preset.pad,
+          compactChrome: true,
+        );
+        if (candidate.pages.length < plan.pages.length) {
+          plan = candidate;
+        }
+        if (plan.pages.length == 1) break;
       }
     }
 
-    final st = stylesFor(plan.contentSize, plan.detailSize);
+    final st = stylesFor(
+      plan.contentSize,
+      plan.detailSize,
+      headerContentSize: plan.headerContentSize,
+      headerDetailSize: plan.headerDetailSize,
+    );
     final rowPadding = pw.EdgeInsets.symmetric(
       horizontal: 1.5,
       vertical: plan.rowVertPad,
@@ -2581,7 +2635,7 @@ class SalesInvoicePdfService {
                             children: [
                               ChoiceChip(
                                 label: const Text(
-                                  '2-Up Landscape',
+                                  '2-Up Landscape (2 Copies)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
                                 selected: twoUp,
@@ -2590,7 +2644,7 @@ class SalesInvoicePdfService {
                               ),
                               ChoiceChip(
                                 label: const Text(
-                                  '1-Up A4',
+                                  '1 Copy (Single Page)',
                                   style: TextStyle(fontSize: 11.5),
                                 ),
                                 selected: !twoUp,

@@ -267,6 +267,88 @@ void main() {
     },
   );
 
+  test(
+    '1 Copy (Single Page A4) fits 39 real items onto 1 single page without OFFICE COPY while default remains 2-Up Landscape',
+    () async {
+      const sampleNames = <String>[
+        'DETTOL IN FOAMING HWASH ALOE COCO 250ML Rs.109 CL24',
+        'DETTOL IN FOAMING HWASH STRAWBERRY 250ML Rs.109 CL24',
+        'DETTOL IN FOAMING HWASH ALOE COCO 700ML Rs.179 CL16',
+        'DETTOL INSTANT HAND SANITISER 47 ML Rs.35 CL96',
+        'LYSOL IN DFC FLORAL 200ML Rs.49 CL64',
+        'DETTOL PLSTR JAR 24X110+62FR Rs.310 CL24',
+        'HARPIC ITC STFISH CITRUS 50G Rs.99 CL96',
+        'HRP BCL ULTRA CITRUS 500ML Rs.149 CL24',
+        'COL TRG ULT 125ML Rs.42 CL72',
+        'MORTEIN DUAL 2N1 INSECT KILLER 200ML Rs.99 CL48',
+        'MORTEIN SMART 45ML LIQUID+MACHIN Rs.100 CL72',
+        'CHERRY HANDYSHINE BLACK Rs.95 CL96',
+        'VEET CREAM PURE NORMAL 30G Rs.115 CL144',
+        'OREO GOLDEN VANILLA 108.55G Rs.30 CL60 New',
+      ];
+      final items39 = List<ErpBillLineItem>.generate(
+        39,
+        (i) => ErpBillLineItem(
+          productId: 'p39_$i',
+          productName: 'SKU${i + 1} ${sampleNames[i % sampleNames.length]}',
+          company: 'Reckitt',
+          hsnCode: i % 2 == 0 ? '34013090' : '38089199',
+          unit: 'PCS',
+          unitsPerCase: 24,
+          cases: 0,
+          units: 6,
+          rate: 83.97,
+          discountPercent: i % 4 == 0 ? 3.0 : 0.0,
+          gstPercent: i % 3 == 0 ? 5.0 : 18.0,
+        ),
+      );
+      final bill39 = _buildSampleBill(
+        billingType: BillingType.withGst,
+        buyerGstin: '27CPMPB4712H1Z0',
+        items: items39,
+      ).copyWith(
+        billNumber: 'M262707754',
+        shopName: 'Sun Mart',
+        firm: OrderCatalogService.manas,
+        subtotal: 19240.0,
+        totalGst: 2980.0,
+        roundOff: 0.0,
+        grandTotal: 22220.0,
+      );
+
+      // Single copy mode (twoUpLandscape: false): 1 copy only + all 39 items on 1 page
+      final singlePdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+        bill39,
+        twoUpLandscape: false,
+      );
+      final singleText = await _extractPdfText(singlePdf);
+      final singlePages =
+          singleText.split('\f').where((p) => p.trim().isNotEmpty).toList();
+      expect(singlePages.length, 1);
+      expect(singleText, contains('TAX INVOICE'));
+      expect(singleText, isNot(contains('OFFICE COPY')));
+      expect(singleText, isNot(contains('CUSTOMER COPY')));
+      expect(singleText, isNot(contains('Continued on next page')));
+      expect(singleText, contains('22,220.00'));
+      for (int i = 1; i <= 39; i++) {
+        expect(singleText, contains('SKU$i '));
+      }
+
+      // Default mode remains 2-Up Landscape (2 copies, continuing remaining items cleanly)
+      final defaultPdf =
+          await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill39);
+      final defaultText = await _extractPdfText(defaultPdf);
+      final defaultPages =
+          defaultText.split('\f').where((p) => p.trim().isNotEmpty).toList();
+      expect(defaultPages.first, contains('CUSTOMER COPY'));
+      expect(defaultPages.first, contains('OFFICE COPY'));
+      expect(defaultPages.length, 2);
+      for (int i = 1; i <= 39; i++) {
+        expect(defaultText, contains('SKU$i '));
+      }
+    },
+  );
+
   testWidgets(
     'showSalesInvoicePreviewDialog hides GST wording & tax breakdown when Without GST is selected',
     (tester) async {
@@ -316,9 +398,28 @@ void main() {
         findsOneWidget,
       );
       final twoUpChip = tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, '2-Up Landscape'),
+        find.widgetWithText(ChoiceChip, '2-Up Landscape (2 Copies)'),
       );
       expect(twoUpChip.selected, isTrue);
+      final oneCopyFinder = find.widgetWithText(
+        ChoiceChip,
+        '1 Copy (Single Page)',
+      );
+      expect(oneCopyFinder, findsOneWidget);
+      await tester.tap(oneCopyFinder);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ChoiceChip>(oneCopyFinder).selected,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<ChoiceChip>(
+              find.widgetWithText(ChoiceChip, '2-Up Landscape (2 Copies)'),
+            )
+            .selected,
+        isFalse,
+      );
       expect(find.textContaining('Prev Due:'), findsNothing);
       expect(find.textContaining('CGST:'), findsWidgets);
       expect(find.textContaining('Without GST'), findsNothing);
