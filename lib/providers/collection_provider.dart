@@ -7885,6 +7885,7 @@ class CollectionProvider extends ChangeNotifier {
     bool detachSharedReceipts = false,
     bool deleteLinkedSalesBill = true,
   }) => _businessWrite(() async {
+    _requireInvoiceDeleteAccess();
     final normBillNum = _normDeleteKey(bill.billNumber);
     final normFirm = _normDeleteKey(bill.businessName);
     final normShop = _normDeleteKey(bill.shopId);
@@ -8334,6 +8335,10 @@ class CollectionProvider extends ChangeNotifier {
   Future<void> updatePendingBill(PendingBillModel updatedBill) async {
     final idx = _pendingBills.indexWhere((b) => b.id == updatedBill.id);
     if (idx != -1) {
+      final old = _pendingBills[idx];
+      if (updatedBill.totalAmount != old.totalAmount || updatedBill.billNumber != old.billNumber ||
+          updatedBill.shopId != old.shopId || updatedBill.businessName != old.businessName ||
+          updatedBill.status == 'cancelled') _checkDeliveryLock(updatedBill.id);
       final previousPhotos = List<String>.from(_pendingBills[idx].allPhotos);
       _pendingBills[idx] = updatedBill;
       _dirtyBillIds.add(updatedBill.id);
@@ -8390,6 +8395,7 @@ class CollectionProvider extends ChangeNotifier {
     required bool deleteLinkedSalesBill,
     required bool skipAdvanceReconcile,
   }) async {
+    _requireInvoiceDeleteAccess();
     final idx = _pendingBills.indexWhere((b) => b.id == id);
     if (idx == -1) return;
     final pb = _pendingBills[idx];
@@ -9487,6 +9493,7 @@ class CollectionProvider extends ChangeNotifier {
     bool markDeliveredDispatch = false,
     String? collectorName,
   }) => _businessWrite(() async {
+    if (markDeliveredDispatch) _checkDriverDeliveryAccess(pendingBill.id);
     pendingBill = getPendingBillById(pendingBill.id) ?? pendingBill;
     if (pendingBill.status.trim().toLowerCase() == 'cancelled') {
       throw StateError('Cannot collect against a cancelled bill.');
@@ -10236,6 +10243,42 @@ _Generated via Daily Collection Pro_
 
   // --- Cash Handover & Denominations Operations ---
   Future<void> saveCashHandover(CashHandoverModel handover) async {
+    final actor = _currentUser;
+    final previousReport = _cashHandovers.where((h) => h.id == handover.id).firstOrNull;
+    final reportedDispatches = actor?.isDriver == true ? _deliveryDispatches.where((d) =>
+        d.includesDriver(actor!.id) &&
+        VehicleTeamReportService.sameDay(d.dispatchDate, handover.date) &&
+        (handover.vehicleNo.isEmpty || VehicleTeamReportService.vehicleKey(d.vehicleNo) == VehicleTeamReportService.vehicleKey(handover.vehicleNo)) &&
+        (handover.businessName == 'All' || handover.businessName == d.businessName)).toList() : <DeliveryDispatchModel>[];
+    if (reportedDispatches.isNotEmpty) {
+      final ownReceipts = _collections.where((c) =>
+          VehicleTeamReportService.sameDay(c.collectedAt, handover.date) &&
+          (c.collectorId == actor!.id || (c.collectorId.isEmpty && _matchesStaff(c.salesmanName, actor.plainName))) &&
+          (handover.vehicleNo.isEmpty || VehicleTeamReportService.vehicleKey(c.vehicleNo) == VehicleTeamReportService.vehicleKey(handover.vehicleNo)) &&
+          (handover.businessName == 'All' || handover.businessName == c.businessName));
+      handover = CashHandoverModel.fromJson({...handover.toJson(),
+        'deliveryBills': {
+          for (final d in reportedDispatches) '${d.pendingBillId}:${d.assignedAt.toIso8601String()}': {...d.toJson(),
+          'amount': getPendingBillById(d.pendingBillId)?.totalAmount ?? 0,
+          'deliveryResult': d.isDelivered ? 'Delivered' : d.isCancelled ? 'Cancelled' : 'Pending delivery',
+          },
+          for (final b in previousReport?.deliveryBills ?? <Map<String, dynamic>>[]) '${b['pendingBillId']}:${b['assignedAt']}': b,
+        }.values.toList(),
+        'deliveryReceipts': ownReceipts.map((c) => {
+          'id': c.id, 'billNumber': c.billNumber, 'shopName': c.shopName,
+          'businessName': c.businessName, 'paymentMode': c.paymentMode.name,
+          'amount': c.collectedAmount,
+        }).toList(),
+      });
+    }
+
+    if (handover.deliveryBills.isEmpty && previousReport?.deliveryBills.isNotEmpty == true) {
+      handover = CashHandoverModel.fromJson({...handover.toJson(),
+        'deliveryBills': previousReport!.deliveryBills,
+        'deliveryReceipts': previousReport.deliveryReceipts,
+      });
+    }
+
     // One handover per collector, firm and day. Saving again for the same day
     // updates that handover instead of stacking a second, conflicting record.
     final staff = UserModel.cleanPlainName(
@@ -10276,6 +10319,13 @@ _Generated via Daily Collection Pro_
     await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
     await _storage.flushDesktopVaultNow();
     notifyListeners();
+
+    for (final d in reportedDispatches) {
+      await _persistAndSyncDispatch(d.copyWith(
+        reportSubmittedAt: d.reportSubmittedAt ?? handover.createdAt,
+        status: d.status == 'assigned' ? 'pending_redelivery' : d.status,
+      ));
+    }
 
     final ok = await _supabase.saveCashHandover(handover);
     if (ok) {
@@ -14252,6 +14302,7 @@ _Daily Collection Pro Cash Verification_
       final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
       if (idx == -1) return SalesCancellationResult.notFound;
       final sb = _salesBills[idx];
+      _checkDeliveryLock(sb.pendingBillId);
       if (sb.status.trim().toLowerCase() == 'cancelled') {
         return SalesCancellationResult.alreadyCancelled;
       }
@@ -14427,6 +14478,7 @@ _Daily Collection Pro Cash Verification_
     required bool cascadePendingBills,
     required bool skipAdvanceReconcile,
   }) async {
+    _requireInvoiceDeleteAccess();
     if (!_deletingSalesBillIds.add(salesBillId)) return false;
     try {
       final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
@@ -14593,6 +14645,7 @@ _Daily Collection Pro Cash Verification_
     required SalesBillModel updatedDraft,
     Set<String> saleRateUpdateItemKeys = const {},
   }) => _businessWrite(() async {
+    _checkDeliveryLock(existingBill.pendingBillId);
     if (existingBill.billingType != updatedDraft.billingType &&
         (_collectedAmountForSalesBill(existingBill) > 0.001 ||
          _collections.any((c) => !c.isBounced && c.billEntries.any((e) =>
@@ -14838,6 +14891,7 @@ _Daily Collection Pro Cash Verification_
     required Set<String> companiesToSplit,
     String? newInvoiceNumber,
   }) async {
+    _checkDeliveryLock(originalBill.pendingBillId);
     final normTargets = companiesToSplit
         .map((c) => c.trim().toLowerCase())
         .toSet();
@@ -14865,6 +14919,7 @@ _Daily Collection Pro Cash Verification_
     String? newInvoiceNumber,
     BillingType? newBillingType,
   }) => _businessWrite(() async {
+    _checkDeliveryLock(originalBill.pendingBillId);
     final current = _salesBills
         .where((b) => b.id == originalBill.id)
         .firstOrNull;
@@ -15313,6 +15368,10 @@ _Daily Collection Pro Cash Verification_
     String? note,
   }) async {
     if (bills.isEmpty) return;
+    if (_currentUser?.isDriver == true) throw StateError('Only office can assign delivery bills.');
+    if (bills.any((b) => getDispatchForBill(b.id)?.isDelivered == true || b.status.toLowerCase() == 'cancelled')) {
+      throw StateError('Delivered or cancelled bills cannot be assigned again.');
+    }
     if (!driver.isDriver || !driver.isActive || (secondDriver != null && (!secondDriver.isDriver || !secondDriver.isActive || secondDriver.id == driver.id))) {
       throw StateError('Choose two different active driver logins.');
     }
@@ -15373,6 +15432,7 @@ _Daily Collection Pro Cash Verification_
     String pendingBillId, {
     bool updatePendingStatus = true,
   }) async {
+    _checkDeliveryLock(pendingBillId);
     _deliveryDispatches.removeWhere((d) => d.pendingBillId == pendingBillId);
     _dirtyDispatchIds.remove(pendingBillId);
     _locallyDeletedDispatchIds.add(pendingBillId);
@@ -15404,6 +15464,70 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
+  bool isDispatchReported(DeliveryDispatchModel d) {
+    if (d.reportSubmittedAt != null) return true;
+    return _cashHandovers.any((h) =>
+      !h.createdAt.isBefore(d.assignedAt) &&
+      VehicleTeamReportService.sameDay(h.date, d.dispatchDate) &&
+      (h.businessName == 'All' || h.businessName == d.businessName) &&
+      (h.vehicleNo.isEmpty || VehicleTeamReportService.vehicleKey(h.vehicleNo) == VehicleTeamReportService.vehicleKey(d.vehicleNo)) &&
+      (h.collectorId.isNotEmpty ? d.includesDriver(h.collectorId) :
+        (_matchesStaff(h.salesmanName, d.driverName) ||
+         (d.secondDriverName.isNotEmpty && _matchesStaff(h.salesmanName, d.secondDriverName)))));
+  }
+
+  bool isDispatchPendingReassignment(DeliveryDispatchModel d) =>
+      d.isPendingReassign || (!d.isDelivered && !d.isCancelled && isDispatchReported(d));
+
+  bool get canDeleteInvoices => _currentUser?.isSuperAdmin == true;
+
+  bool isSalesBillDelivered(SalesBillModel bill) =>
+      getDispatchForBill(bill.pendingBillId)?.isDelivered == true;
+
+  bool canChangeSalesBill(SalesBillModel bill) =>
+      _currentUser?.isSuperAdmin == true ||
+      getDispatchForBill(bill.pendingBillId)?.isOfficeConfirmed != true;
+
+  void _requireInvoiceDeleteAccess() {
+    if (!canDeleteInvoices) {
+      throw StateError('Only Super Admin can delete an invoice.');
+    }
+  }
+
+  void _checkDeliveryLock(String pendingBillId) {
+    if (getDispatchForBill(pendingBillId)?.isOfficeConfirmed == true &&
+        _currentUser?.isSuperAdmin != true) {
+      throw StateError('Office has confirmed this delivery. Only Super Admin can edit or cancel this bill.');
+    }
+  }
+
+  void _checkDriverDeliveryAccess(String pendingBillId) {
+    _checkDeliveryLock(pendingBillId);
+    final user = _currentUser;
+    final dispatch = getDispatchForBill(pendingBillId);
+    if (user?.isDriver == true && (dispatch == null ||
+        !dispatch.includesDriver(user!.id) || isDispatchReported(dispatch))) {
+      throw StateError('This delivery is no longer active for you. Ask office to assign it again.');
+    }
+  }
+
+  Future<void> confirmDeliveredBills(Set<String> pendingBillIds) => _businessWrite(() async {
+    final user = _currentUser;
+    if (user == null || !(user.isOffice || user.isSuperAdmin)) {
+      throw StateError('Office or Super Admin login is required to confirm deliveries.');
+    }
+    final selected = pendingBillIds.map(getDispatchForBill).toList();
+    if (selected.any((d) => d == null || !d.isDelivered || d.hasPendingIssue)) {
+      throw StateError('Select driver-reported delivered bills and resolve their return issues first.');
+    }
+    for (final d in selected.cast<DeliveryDispatchModel>()) {
+      if (d.isOfficeConfirmed) continue;
+      await _persistAndSyncDispatch(d.copyWith(
+        officeConfirmedAt: DateTime.now(), officeConfirmedBy: user.plainName,
+      ));
+    }
+  });
+
   DeliveryDispatchModel? getDispatchForBill(String pendingBillId) {
     for (final d in _deliveryDispatches) {
       if (d.pendingBillId == pendingBillId) return d;
@@ -15433,7 +15557,7 @@ _Daily Collection Pro Cash Verification_
   }) {
     final matchingDispatches = {
       for (final d in _deliveryDispatches)
-        if (d.includesDriver(driver.id) &&
+        if (d.includesDriver(driver.id) && !isDispatchReported(d) &&
             (includeCompleted || d.isActiveForDriver))
           d.pendingBillId: d,
     };
@@ -15490,13 +15614,18 @@ _Daily Collection Pro Cash Verification_
     String nextStatus, {
     String? note,
   }) async {
+    if (nextStatus == 'pending_redelivery' || nextStatus == 'cancelled' || nextStatus == 'assigned') {
+      _checkDeliveryLock(pendingBillId);
+    }
     final idx = _deliveryDispatches.indexWhere(
       (d) => d.pendingBillId == pendingBillId,
     );
     if (idx == -1) return;
     final updated = _deliveryDispatches[idx].copyWith(
       status: nextStatus,
-      completedAt: DateTime.now(),
+      completedAt: _deliveryDispatches[idx].isDelivered && nextStatus.startsWith('delivered')
+          ? (_deliveryDispatches[idx].completedAt ?? DateTime.now())
+          : DateTime.now(),
       note: note ?? _deliveryDispatches[idx].note,
     );
     _deliveryDispatches[idx] = updated;
@@ -15522,6 +15651,7 @@ _Daily Collection Pro Cash Verification_
     String? bankName,
     String? referenceNumber,
   }) async {
+    _checkDriverDeliveryAccess(bill.id);
     if (bill.totalAmount <= 0.001 && collectedAmount <= 0.001) {
       await updatePendingBill(bill.copyWith(status: 'paid'));
     } else {
@@ -15605,6 +15735,7 @@ _Daily Collection Pro Cash Verification_
     required UserModel driver,
     String? note,
   }) async {
+    _checkDriverDeliveryAccess(bill.id);
     await _updateDispatchStatus(
       bill.id,
       'pending_redelivery',
@@ -15646,6 +15777,7 @@ _Daily Collection Pro Cash Verification_
     required UserModel actor,
     String? note,
   }) async {
+    _checkDriverDeliveryAccess(bill.id);
     if (_collectedAmountForPendingBill(bill) > 0.001) {
       return SalesCancellationResult.paymentReceived;
     }
@@ -15745,6 +15877,7 @@ _Daily Collection Pro Cash Verification_
     required UserModel driver,
     String? note,
   }) async {
+    _checkDriverDeliveryAccess(bill.id);
     if (bill.isAwaitingDelivery) {
       final promotedStatus = bill.isPaid
           ? 'paid'
@@ -15834,6 +15967,7 @@ _Daily Collection Pro Cash Verification_
     required Map<int, int> revisedTotalUnitsByLineIndex,
     String? note,
   }) => _businessWrite(() async {
+    _checkDriverDeliveryAccess(bill.id);
     final dispIdx = _deliveryDispatches.indexWhere(
       (d) => d.pendingBillId == bill.id,
     );
@@ -15871,6 +16005,7 @@ _Daily Collection Pro Cash Verification_
 
   /// Removes a pending unapproved issue if the driver restores original qtys.
   Future<void> clearDeliveryIssue(String pendingBillId) => _businessWrite(() async {
+    _checkDeliveryLock(pendingBillId);
     final disp = getDispatchForBill(pendingBillId);
     if (disp == null || disp.deliveryIssue == null || disp.deliveryIssue!.isApproved) {
       return;
@@ -15886,6 +16021,7 @@ _Daily Collection Pro Cash Verification_
     required UserModel actor,
     String? note,
   }) => _businessWrite(() async {
+    _checkDeliveryLock(pendingBillId);
     final disp = getDispatchForBill(pendingBillId);
     if (disp == null || disp.deliveryIssue == null) {
       throw StateError('Delivery issue not found.');
@@ -16001,6 +16137,7 @@ _Daily Collection Pro Cash Verification_
     required UserModel actor,
     String? note,
   }) => _businessWrite(() async {
+    _checkDeliveryLock(pendingBillId);
     final disp = getDispatchForBill(pendingBillId);
     if (disp == null || disp.deliveryIssue == null) {
       throw StateError('Delivery issue not found.');

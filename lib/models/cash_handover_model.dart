@@ -1,5 +1,7 @@
 class CashHandoverModel {
   final String id;
+  final List<Map<String, dynamic>> deliveryBills;
+  final List<Map<String, dynamic>> deliveryReceipts;
   final String vehicleNo;
   final String collectorId;
   final Map<String, int> receiptCashPaise;
@@ -22,6 +24,8 @@ class CashHandoverModel {
 
   CashHandoverModel({
     required this.id,
+    this.deliveryBills = const [],
+    this.deliveryReceipts = const [],
     this.vehicleNo = '',
     this.collectorId = '',
     this.receiptCashPaise = const {},
@@ -50,6 +54,8 @@ class CashHandoverModel {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'deliveryBills': deliveryBills,
+      'deliveryReceipts': deliveryReceipts,
       'vehicleNo': vehicleNo,
       'collectorId': collectorId,
       'receiptCashPaise': receiptCashPaise,
@@ -75,6 +81,14 @@ class CashHandoverModel {
   factory CashHandoverModel.fromJson(Map<String, dynamic> json) {
     return CashHandoverModel(
       id: json['id'] as String,
+      deliveryBills: (json['deliveryBills'] as List? ?? const [])
+          .whereType<Map>()
+          .map((v) => Map<String, dynamic>.from(v))
+          .toList(),
+      deliveryReceipts: (json['deliveryReceipts'] as List? ?? const [])
+          .whereType<Map>()
+          .map((v) => Map<String, dynamic>.from(v))
+          .toList(),
       vehicleNo: json['vehicleNo'] as String? ?? '',
       collectorId: json['collectorId'] as String? ?? '',
       receiptCashPaise: (json['receiptCashPaise'] as Map? ?? {}).map(

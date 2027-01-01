@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/collection_provider.dart';
 
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
@@ -24,6 +26,10 @@ class ErpSalesInvoiceEditorDialog extends StatelessWidget {
     SalesBillModel? existingBill,
     Map<String, int>? initialAllocatedUnits,
   }) {
+    if (existingBill != null && !context.read<CollectionProvider>().canChangeSalesBill(existingBill)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Office confirmed this delivery. Only Super Admin can edit this bill.')));
+      return Future.value(null);
+    }
     return showDialog<SalesBillModel>(
       context: context,
       builder: (_) => ErpSalesInvoiceEditorDialog(

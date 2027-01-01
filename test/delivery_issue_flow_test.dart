@@ -371,11 +371,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Delivery Process (1 Issue)'), findsOneWidget);
-        await tester.tap(find.text('Delivery Process (1 Issue)'));
+        expect(find.text('Status (1 Issues)'), findsOneWidget);
+        await tester.tap(find.text('Status (1 Issues)'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const ValueKey('dp_section_issues')));
+        await tester.tap(find.byKey(const ValueKey('delivery_status_Issues')));
         await tester.pumpAndSettle();
 
         // Verify full details visible on Issues screen

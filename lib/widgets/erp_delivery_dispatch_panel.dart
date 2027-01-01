@@ -97,7 +97,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     final filteredBills = provider.allPendingBills.where((bill) {
       if (!provider.isBillForDeliveryDispatch(bill)) return false;
       final disp = dispatchMap[bill.id];
-      final isPendingReassign = disp?.isPendingReassign == true;
+      final isPendingReassign = disp != null && provider.isDispatchPendingReassignment(disp);
       if (_assignFilter == 'Unassigned') {
         if (bill.status == 'paid' || bill.isPaid) return false;
         if (disp != null && !isPendingReassign) return false;
@@ -1330,9 +1330,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                     'popup_unassign_dispatch_${d.pendingBillId}',
                                                   ),
                                                   tooltip:
-                                                      'Delete from Driver & return to Assign',
+                                                      'Return to pending delivery',
                                                   icon: const Icon(
-                                                    Icons.delete_outline,
+                                                    Icons.assignment_return_outlined,
                                                     size: 18,
                                                     color: Color(0xFFDC2626),
                                                   ),
@@ -1343,9 +1343,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                         await confirmDeleteAction(
                                                       context,
                                                       title:
-                                                          'Remove from Driver?',
+                                                          'Return to pending delivery?',
                                                       message:
-                                                          'Remove Bill ${bill != null ? "#${bill.billNumber}" : ""} from Driver and return it to Assign queue?',
+                                                          'Unassign Bill ${bill != null ? "#${bill.billNumber}" : ""} from Driver and return it to Assign queue?',
                                                       confirmLabel: 'Remove',
                                                     );
                                                     if (!ok ||

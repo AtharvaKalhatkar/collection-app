@@ -1236,6 +1236,9 @@ class DeliveryDispatchModel {
   final DateTime? completedAt;
   final String? note;
   final DeliveryIssueModel? deliveryIssue;
+  final DateTime? officeConfirmedAt;
+  final String officeConfirmedBy;
+  final DateTime? reportSubmittedAt;
 
   const DeliveryDispatchModel({
     required this.pendingBillId,
@@ -1259,6 +1262,9 @@ class DeliveryDispatchModel {
     this.completedAt,
     this.note,
     this.deliveryIssue,
+    this.officeConfirmedAt,
+    this.officeConfirmedBy = '',
+    this.reportSubmittedAt,
   });
 
   String get id => pendingBillId;
@@ -1267,7 +1273,8 @@ class DeliveryDispatchModel {
   String get crewNames =>
       secondDriverName.isEmpty ? driverName : '$driverName + $secondDriverName';
 
-  bool get isActiveForDriver => status == 'assigned';
+  bool get isActiveForDriver => status == 'assigned' && reportSubmittedAt == null;
+  bool get isOfficeConfirmed => officeConfirmedAt != null;
   bool get isDelivered =>
       status == 'delivered' ||
       status == 'delivered_paid' ||
@@ -1301,6 +1308,9 @@ class DeliveryDispatchModel {
     String? note,
     DeliveryIssueModel? deliveryIssue,
     bool clearDeliveryIssue = false,
+    DateTime? officeConfirmedAt,
+    String? officeConfirmedBy,
+    DateTime? reportSubmittedAt,
   }) => DeliveryDispatchModel(
     pendingBillId: pendingBillId ?? this.pendingBillId,
     salesBillId: salesBillId ?? this.salesBillId,
@@ -1322,6 +1332,9 @@ class DeliveryDispatchModel {
     assignedAt: assignedAt ?? this.assignedAt,
     completedAt: completedAt ?? this.completedAt,
     note: note ?? this.note,
+    officeConfirmedAt: officeConfirmedAt ?? this.officeConfirmedAt,
+    officeConfirmedBy: officeConfirmedBy ?? this.officeConfirmedBy,
+    reportSubmittedAt: reportSubmittedAt ?? this.reportSubmittedAt,
     deliveryIssue: clearDeliveryIssue
         ? null
         : (deliveryIssue ?? this.deliveryIssue),
@@ -1344,6 +1357,9 @@ class DeliveryDispatchModel {
     'secondDriverId': secondDriverId,
     'secondDriverName': secondDriverName,
     'status': status,
+    'officeConfirmedAt': officeConfirmedAt?.toIso8601String(),
+    'officeConfirmedBy': officeConfirmedBy,
+    'reportSubmittedAt': reportSubmittedAt?.toIso8601String(),
     'assignedBy': assignedBy,
     'assignedAt': assignedAt.toIso8601String(),
     if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
@@ -1372,6 +1388,9 @@ class DeliveryDispatchModel {
         vehicleNo: json['vehicleNo'] as String? ?? '',
         secondDriverId: json['secondDriverId'] as String? ?? '',
         secondDriverName: json['secondDriverName'] as String? ?? '',
+        officeConfirmedAt: DateTime.tryParse(json['officeConfirmedAt'] as String? ?? ''),
+        officeConfirmedBy: json['officeConfirmedBy'] as String? ?? '',
+        reportSubmittedAt: DateTime.tryParse(json['reportSubmittedAt'] as String? ?? ''),
         status: json['status'] as String? ?? 'assigned',
         assignedBy: json['assignedBy'] as String? ?? 'Office Staff',
         assignedAt:

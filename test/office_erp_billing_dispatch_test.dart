@@ -10746,10 +10746,10 @@ Grand Total: 3613.63
     );
 
     testWidgets(
-      'Delete buttons appear alongside Cancel on Sales Register, Day Book, Order->Bill, Debit/Credit Notes & POs and delete permanently without double-restoring cancelled stock',
+      'Super admin Delete buttons appear alongside Cancel on Sales Register, Day Book, Order->Bill, Debit/Credit Notes & POs and delete permanently without double-restoring cancelled stock',
       (tester) async {
         final office = UserModel.getInitialUsers().firstWhere(
-          (u) => u.isOffice,
+          (u) => u.isSuperAdmin,
         );
         final driver = UserModel.getInitialUsers().firstWhere(
           (u) => u.isDriver,

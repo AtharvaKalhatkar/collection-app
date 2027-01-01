@@ -18,11 +18,13 @@ import '../utils/theme.dart';
 /// move Pending bills back into Dispatch Assign with a Pending date tag.
 class ErpDeliveryProcessPanel extends StatefulWidget {
   final VoidCallback? onSwitchToAssign;
+  final bool issuesOnly;
   final ValueNotifier<String>? firmNotifier;
 
   const ErpDeliveryProcessPanel({
     super.key,
     this.onSwitchToAssign,
+    this.issuesOnly = false,
     this.firmNotifier,
   });
 
@@ -45,6 +47,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
   @override
   void initState() {
     super.initState();
+    if (widget.issuesOnly) _activeSection = 1;
     widget.firmNotifier?.addListener(_onExternalFirmChanged);
   }
 
@@ -216,7 +219,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Top Sub-Screen Switcher: Delivery Status vs Issues
-          Row(
+          if (!widget.issuesOnly) Row(
             children: [
               ChoiceChip(
                 key: const ValueKey('dp_section_status'),
@@ -935,7 +938,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                             spacing: 4,
                                             runSpacing: 2,
                                             children: [
-                                              if (!d.isPendingReassign &&
+                                              if (!d.isPendingReassign && !d.isDelivered &&
                                                   !d.isCancelled)
                                                 _deliveryActionButton(
                                                   key: ValueKey(
@@ -975,13 +978,13 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                           }
                                                         },
                                                 ),
-                                              if (!d.isDelivered &&
+                                              if (d.isDelivered && !d.isOfficeConfirmed &&
                                                   !d.isCancelled)
                                                 _deliveryActionButton(
                                                   key: ValueKey(
                                                     'dp_delivered_${d.pendingBillId}',
                                                   ),
-                                                  label: 'Delivered',
+                                                  label: 'Confirm delivered',
                                                   color: const Color(
                                                     0xFF15803D,
                                                   ),
@@ -991,15 +994,9 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                       (bill == null ||
                                                           actor == null)
                                                       ? null
-                                                      : () => provider
-                                                            .markDeliveryPending(
-                                                              bill: bill,
-                                                              driver: actor,
-                                                              note:
-                                                                  'Marked Delivered by Office',
-                                                            ),
+                                                      : () => provider.confirmDeliveredBills({d.pendingBillId}),
                                                 ),
-                                              if (!d.isCancelled)
+                                              if (!d.isCancelled && (!d.isDelivered || auth.currentUser?.isSuperAdmin == true))
                                                 _deliveryActionButton(
                                                   key: ValueKey(
                                                     'dp_cancel_${d.pendingBillId}',
@@ -1038,7 +1035,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                           );
                                                         },
                                                 ),
-                                              _deliveryActionButton(
+                                              if (auth.currentUser?.isSuperAdmin == true) _deliveryActionButton(
                                                 key: ValueKey(
                                                   'dp_delete_${d.pendingBillId}',
                                                 ),

@@ -33,7 +33,7 @@ import '../widgets/erp_debit_credit_note_panel.dart';
 import '../widgets/erp_order_billing_sheet_dialog.dart';
 import '../widgets/erp_purchase_order_panel.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
-import '../widgets/erp_delivery_process_panel.dart';
+import '../widgets/erp_delivery_status_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
 import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
@@ -540,11 +540,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const SingleActivator(LogicalKeyboardKey.f8): _openManualSalesKeyboard,
         const SingleActivator(LogicalKeyboardKey.f9): _openPurchaseKeyboard,
         const SingleActivator(LogicalKeyboardKey.f4): () {
-          _tabController.animateTo(2);
+          _tabController.animateTo(3);
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f3): () {
-          _tabController.animateTo(3);
+          _tabController.animateTo(2);
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f6): () {
@@ -947,16 +947,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       tabs: [
                         Tab(text: 'Sales Billing ($salesCount)'),
                         Tab(text: 'Purchase ($purchaseCount)'),
-                        Tab(
-                          text: readyForDispatchCount > 0
-                              ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
-                              : 'Delivery Dispatch ($activeDispatchCount Active)',
-                        ),
-                        Tab(
-                          text: pendingIssueCount > 0
-                              ? 'Delivery Process ($pendingIssueCount Issue${pendingIssueCount == 1 ? "" : "s"})'
-                              : 'Delivery Process',
-                        ),
+                        Tab(text: pendingIssueCount > 0 ? 'Status ($pendingIssueCount Issues)' : 'Status'),
+                        Tab(text: readyForDispatchCount > 0
+                          ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
+                          : 'Delivery Dispatch ($activeDispatchCount Active)'),
                         const Tab(text: 'Receipt Collection'),
                         const Tab(text: 'Day Book (F10)'),
                         const Tab(text: 'Stock & Catalog'),
@@ -1009,15 +1003,16 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDeliveryDispatchPanel(
+                      child: ErpDeliveryStatusPanel(
                         firmNotifier: _activeFirmNotifier,
+                        onEdit: _openSalesBillEditDialog,
+                        onCancel: (bill) => _confirmCancelSingleSalesBill(provider, bill),
+                        onDelete: (bill) => _confirmDeleteSingleSalesBill(provider, bill),
+                        onSendToTally: _sendSalesRegisterToTally,
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDeliveryProcessPanel(
-                        firmNotifier: _activeFirmNotifier,
-                        onSwitchToAssign: () => _tabController.animateTo(2),
-                      ),
+                      child: ErpDeliveryDispatchPanel(firmNotifier: _activeFirmNotifier),
                     ),
                     _KeepAliveTabSlot(
                       child: ErpReceiptCollectionPanel(
@@ -1204,7 +1199,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                     _TallyShortcutRow('F9', 'Purchase Billing'),
                     _TallyShortcutRow('F4', 'Delivery Dispatch'),
-                    _TallyShortcutRow('F3', 'Delivery Process'),
+                    _TallyShortcutRow('F3', 'Status'),
                     _TallyShortcutRow('F6', 'Receipt Collection'),
                     _TallyShortcutRow('F10', 'Day Book'),
                     _TallyShortcutRow('F5', 'Stock & Catalog'),
@@ -1327,13 +1322,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     'F4',
                     'Dispatch',
                     active: activeIdx == 2,
-                    onTap: () => _tabController.animateTo(2),
+                    onTap: () => _tabController.animateTo(3),
                   ),
                   key(
                     'F3',
                     'Process',
                     active: activeIdx == 3,
-                    onTap: () => _tabController.animateTo(3),
+                    onTap: () => _tabController.animateTo(2),
                   ),
                   key(
                     'F6',
@@ -1558,7 +1553,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               color: const Color(0xFF1D4ED8),
               label: 'Ready for Dispatch',
               value: '$readyForDispatchCount Ready • $activeDispatchCount Out',
-              onTap: () => _tabController.animateTo(2),
+              onTap: () => _tabController.animateTo(3),
             ),
             _KpiChipTile(
               icon: Icons.account_balance_wallet_outlined,
@@ -1578,6 +1573,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     int bookedCount,
     int salesRegisterCount,
   ) {
+    salesRegisterCount = provider.salesBills.where((b) => b.firm == _activeFirm && !provider.isSalesBillDelivered(b)).length;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () =>
@@ -3379,6 +3375,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
   Future<void> _openSalesBillEditDialog(SalesBillModel sb) async {
     if (sb.status.trim().toLowerCase() == 'cancelled') return;
+    if (!context.read<CollectionProvider>().canChangeSalesBill(sb)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Office confirmed this delivery. Only Super Admin can edit or cancel this bill.')));
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     final updated = await ErpSalesInvoiceEditorDialog.show(
       context,
@@ -3401,6 +3401,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     SalesBillModel sb,
   ) async {
     if (sb.status.trim().toLowerCase() == 'cancelled') return;
+    if (!context.read<CollectionProvider>().canChangeSalesBill(sb)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Office confirmed this delivery. Only Super Admin can edit or cancel this bill.')));
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     final confirm = await TallyCancelSalesBillDialog.show(
       context,
@@ -3445,6 +3449,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     CollectionProvider provider,
     SalesBillModel sb,
   ) async {
+    if (!provider.canDeleteInvoices) return;
     final messenger = ScaffoldMessenger.of(context);
     final isCancelled = sb.status.trim().toLowerCase() == 'cancelled';
     final hasSharedReceipt = provider.hasSharedReceiptForSalesBill(sb);
@@ -3508,6 +3513,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _openDivideSalesBillDialog(SalesBillModel sb) async {
+    if (!context.read<CollectionProvider>().canChangeSalesBill(sb)) return;
     final messenger = ScaffoldMessenger.of(context);
     final res = await DivideSalesBillDialog.show(context, bill: sb);
     if (res != null && mounted) {
@@ -3572,6 +3578,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   Widget _buildSalesRegisterTab(CollectionProvider provider) {
     final search = MarathiSearchHelper.prepareQuery(_salesRegSearch);
     final bills = provider.salesBills.where((sb) {
+      if (provider.isSalesBillDelivered(sb)) return false;
       if (_salesRegBillingType != null && sb.billingType != _salesRegBillingType) return false;
       if (sb.firm != _activeFirm) return false;
       if (!_salesRegAllDates && !_isSameDay(sb.billDate, _salesRegDate)) {
@@ -3797,7 +3804,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               color: AppTheme.balanceDueColor,
               onTap: () => _confirmCancelSingleSalesBill(provider, sb),
             ),
-          _RegActionIcon(
+          if (provider.canDeleteInvoices) _RegActionIcon(
             buttonKey: ValueKey('delete_sales_bill_${sb.id}'),
             tooltip: 'Delete Permanently',
             icon: Icons.delete_outline_rounded,
@@ -3979,6 +3986,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           return KeyEventResult.handled;
         }
         if (k == LogicalKeyboardKey.delete) {
+          if (!provider.canDeleteInvoices) return KeyEventResult.handled;
           if (selectedAnyBills.isNotEmpty) {
             _confirmBatchDeleteSalesBills(context, provider, selectedAnyBills);
           } else {
@@ -4370,7 +4378,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   ),
                                 ),
                               ],
-                              OutlinedButton.icon(
+                              if (provider.canDeleteInvoices) OutlinedButton.icon(
                                 key: const ValueKey(
                                   'sales_reg_bulk_delete_btn',
                                 ),
@@ -6163,6 +6171,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     CollectionProvider provider,
     List<SalesBillModel> selected,
   ) async {
+    if (!provider.canDeleteInvoices) return;
     if (selected.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     final hasSharedReceipt = selected.any(provider.hasSharedReceiptForSalesBill);

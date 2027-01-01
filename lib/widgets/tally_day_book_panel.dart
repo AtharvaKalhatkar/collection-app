@@ -578,7 +578,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                             )];
                         if (k == LogicalKeyboardKey.enter ||
                             k == LogicalKeyboardKey.numpadEnter) {
-                          if (picked.salesBill != null) {
+                          if (picked.salesBill != null && provider.canChangeSalesBill(picked.salesBill!)) {
                             ErpSalesInvoiceEditorDialog.show(
                               context,
                               existingBill: picked.salesBill!,
@@ -780,7 +780,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                             e.salesBill!,
                                           ),
                                     ),
-                                    IconButton(
+                                    if (provider.canChangeSalesBill(e.salesBill!)) IconButton(
                                       tooltip: 'Edit Sales Bill',
                                       icon: const Icon(
                                         Icons.edit_outlined,
@@ -800,7 +800,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                                   existingBill: e.salesBill!,
                                                 ),
                                     ),
-                                    IconButton(
+                                    if (provider.canChangeSalesBill(e.salesBill!)) IconButton(
                                       tooltip: 'Cancel Sales Bill',
                                       icon: const Icon(
                                         Icons.cancel_outlined,
@@ -848,7 +848,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                               }
                                             },
                                     ),
-                                    IconButton(
+                                    if (provider.canDeleteInvoices) IconButton(
                                       key: ValueKey(
                                         'daybook_delete_sales_bill_${e.salesBill!.id}',
                                       ),

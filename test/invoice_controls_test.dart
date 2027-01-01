@@ -1,3 +1,4 @@
+import 'package:daily_collection_app/models/user_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
@@ -17,6 +18,7 @@ void main() {
     OrderCatalogService.setReservedOrderStock([]);
     provider = CollectionProvider(autoInitialize: false);
     await provider.initialize();
+    provider.setCurrentUser(UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin));
     await provider.addCustomProduct(CatalogProduct(id:'review_product', name:'Review product', company:'Review', category:'Review', firm:firm, packing:'1 piece', mrp:20, rate:10, purchaseRate:6, unitsPerCase:1, stock:100));
   });
   tearDown(() {

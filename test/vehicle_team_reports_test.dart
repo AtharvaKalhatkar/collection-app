@@ -145,6 +145,7 @@ void main() {
       final restored = CollectionModel.fromJson(remote);
       expect(restored.vehicleNo, c.vehicleNo);
       expect(restored.collectorId, 'B');
+      p.setCurrentUser(person('Office', role: UserRole.office));
       await p.dispatchBillsToDriver(
         bills: [bill('B')],
         driver: person('B'),

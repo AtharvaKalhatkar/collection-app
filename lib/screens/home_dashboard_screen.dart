@@ -1,3 +1,4 @@
+import '../widgets/delivery_report_alerts.dart';
 import '../widgets/purchase_price_alerts.dart';
 import 'backup_restore_screen.dart';
 import 'package:flutter/material.dart';
@@ -572,6 +573,8 @@ class HomeDashboardScreen extends StatelessWidget {
             child: Center(child: OutletLanguageToggleButton(compact: true)),
           ),
           const PurchasePriceAlerts(compact: true),
+          if (context.watch<AuthProvider>().currentUser?.isSuperAdmin == true)
+            const DeliveryReportAlerts(),
           // Live Payment Alert Bell with Red Notification Badge (Super Admin & Office Staff Only)
           if (context.watch<AuthProvider>().currentUser?.isSuperAdmin == true ||
               context.watch<AuthProvider>().currentUser?.isOffice == true)
