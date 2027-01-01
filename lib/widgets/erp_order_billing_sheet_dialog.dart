@@ -10,6 +10,7 @@ import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import 'load_sheet_product_picker.dart';
 import '../utils/marathi_search_helper.dart';
 
 /// Return value when [ErpOrderBillingSheetDialog] completes:
@@ -266,6 +267,7 @@ class _SkuGroup {
               : FreeQuantityScheme.freeUnitsFor(scheme, l.toBeBilledQty)),
     );
   }
+
   int get totalToBeBilledWithFree => totalToBeBilled + totalFreeQty;
   int get totalOrgQty => lines.fold<int>(0, (s, l) => s + l.orgQty);
   double heldByBills = 0.0;
@@ -338,6 +340,7 @@ class _ErpOrderBillingSheetDialogState
 
   String? _selectedOrderId;
   String? _selectedSkuKey;
+  final Set<String> _replacedBillIds = {};
   bool _busy = false;
   bool _hasUnsavedEdits = false;
   bool _includeItemSheet = true;
@@ -429,8 +432,7 @@ class _ErpOrderBillingSheetDialogState
             : baseKey;
         final stockKey = it.baseCartKey;
         if (_removedLineKeys.contains('${ord.id}::$key')) continue;
-        final origBillItem =
-            (origBill != null && idx < origBill.items.length)
+        final origBillItem = (origBill != null && idx < origBill.items.length)
             ? origBill.items[idx]
             : null;
         if (origBillItem != null) {
@@ -637,24 +639,26 @@ class _ErpOrderBillingSheetDialogState
         final resolved = _resolveStockForOrderItem(ord, l.sourceItem);
         final prod = resolved.product;
         final heldForSku = _isBillMode ? _heldBillUnitsForBaseKey(stkKey) : 0.0;
-        map[stkKey] = _SkuGroup(
-          itemKey: stkKey,
-          productId: l.sourceItem.productId,
-          variantLabel: l.sourceItem.variantLabel,
-          catalogProductId: prod?.id,
-          catalogVariantLabel: resolved.variant?.label ?? l.sourceItem.variantLabel,
-          hasCatalogTarget: resolved.hasCatalogTarget,
-          displayName: l.displayName,
-          skuCode: _resolveSkuCode(l.sourceItem, prod),
-          company: l.sourceItem.company,
-          unit: l.unit,
-          unitsPerCase: l.unitsPerCase,
-          mrp: l.mrp,
-          rate: l.rate,
-          liveStock: resolved.liveStock,
-        )
-          ..heldByBills = heldForSku
-          ..lines.add(l);
+        map[stkKey] =
+            _SkuGroup(
+                itemKey: stkKey,
+                productId: l.sourceItem.productId,
+                variantLabel: l.sourceItem.variantLabel,
+                catalogProductId: prod?.id,
+                catalogVariantLabel:
+                    resolved.variant?.label ?? l.sourceItem.variantLabel,
+                hasCatalogTarget: resolved.hasCatalogTarget,
+                displayName: l.displayName,
+                skuCode: _resolveSkuCode(l.sourceItem, prod),
+                company: l.sourceItem.company,
+                unit: l.unit,
+                unitsPerCase: l.unitsPerCase,
+                mrp: l.mrp,
+                rate: l.rate,
+                liveStock: resolved.liveStock,
+              )
+              ..heldByBills = heldForSku
+              ..lines.add(l);
       }
     }
     final list = map.values.toList()
@@ -839,7 +843,9 @@ class _ErpOrderBillingSheetDialogState
 
     final expectedByChildBase = <String, int>{};
     final quantities = OrderCatalogService.comboQuantityForOrderItem(
-      parentLine.order, parentLine.sourceItem, parentLine.toBeBilledQty,
+      parentLine.order,
+      parentLine.sourceItem,
+      parentLine.toBeBilledQty,
     );
     if (parentLine.toBeBilledQty > 0) {
       for (final rule in rules) {
@@ -902,6 +908,194 @@ class _ErpOrderBillingSheetDialogState
       line.orgQty,
     );
     _syncQtyText(line, derived);
+  }
+
+  Future<void> _replaceSku(_SkuGroup sku) async {
+    if (_busy) return;
+    final targets = List<_MutableLineState>.of(sku.lines);
+    // Offers are tied to their parent product, not interchangeable paid SKUs.
+    if (targets.any(
+      (line) =>
+          line.sourceItem.isFreeGift ||
+          (line.sourceItem.comboParentKey?.isNotEmpty ?? false),
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This is an offer item. Change its main product to update the offer.',
+          ),
+        ),
+      );
+      return;
+    }
+    String? validate(LoadSheetProductChoice choice) {
+      if (choice.product.firm.trim().toLowerCase() !=
+          widget.firmName.trim().toLowerCase()) {
+        return 'Choose a product from ${widget.firmName}.';
+      }
+      if (_isBillMode &&
+          (targets.any(
+                (line) => _billsById[line.order.id]!.items.any(
+                  (item) =>
+                      item.isSchemeFree ||
+                      FreeQuantityScheme.parse(item.schemeOffer) != null,
+                ),
+              ) ||
+              FreeQuantityScheme.parse(
+                    choice.product.resolveVariant(choice.variant).scheme,
+                  ) !=
+                  null ||
+              OrderCatalogService.findComboRulesFor(
+                firm: widget.firmName,
+                parentProductId: choice.product.id,
+                parentVariantLabel: choice.variant?.label,
+              ).isNotEmpty)) {
+        return 'This saved bill involves a free-item offer. Change the product in the invoice editor so its free items are updated together.';
+      }
+      final baseKey = OrderItem.cartKeyFor(
+        choice.product.id,
+        choice.variant?.label,
+      );
+      if (baseKey == sku.itemKey) return 'Choose a different product.';
+      for (final line in targets) {
+        final otherLines = _linesByOrder[line.order.id]!.values;
+        if (otherLines.any(
+          (other) =>
+              !targets.contains(other) &&
+              other.sourceItem.baseCartKey == baseKey,
+        )) {
+          return 'This product is already in ${line.order.shopName}. '
+              'Edit that existing row or choose another product.';
+        }
+      }
+      return null;
+    }
+
+    final choice = await showDialog<LoadSheetProductChoice>(
+      context: context,
+      builder: (_) => LoadSheetProductPicker(
+        firm: widget.firmName,
+        currentName: sku.displayName,
+        outletCount: targets.map((line) => line.order.id).toSet().length,
+        validate: validate,
+      ),
+    );
+    if (choice == null || !mounted || validate(choice) != null) return;
+    final product = choice.product;
+    final effective = product.resolveVariant(choice.variant);
+    final pricing = OrderCatalogService.getLivePricing(
+      product.id,
+      variantLabel: choice.variant?.label,
+    );
+    final upc = pricing.unitsPerCase > 0 ? pricing.unitsPerCase : 1;
+    final rate = pricing.rate > 0 ? pricing.rate : pricing.purchaseRate;
+    _deleteOrderLines(targets);
+    for (final old in targets) {
+      final qty = old.toBeBilledQty;
+      final replacement = OrderItem(
+        productId: product.id,
+        productName: product.name,
+        company: product.company,
+        category: product.category,
+        subcategory: product.subcategory,
+        packing: effective.packing,
+        variantLabel: choice.variant?.label,
+        rate: rate,
+        gstPercent: pricing.gstPercent,
+        quantity: qty,
+        units: qty % upc,
+        cases: qty ~/ upc,
+        unitsPerCase: upc,
+        unit: pricing.unit,
+        weightKg: effective.weightKg,
+        pcsPerPatti: effective.pcsPerPatti,
+        pattiPerOuter: effective.pattiPerOuter,
+        pcsPerOuter: effective.effectivePcsPerOuter,
+        pcsPerJar: effective.pcsPerJar,
+      );
+      final items = <OrderItem>[replacement];
+      if (!_isBillMode) {
+        final draft = old.order.copyWith(items: [replacement]);
+        items.addAll(
+          OrderCatalogService.expandMissingComboChildrenForOrder(draft),
+        );
+      }
+      for (final item in items) {
+        final itemPricing = OrderCatalogService.getLivePricing(
+          item.productId,
+          variantLabel: item.variantLabel,
+        );
+        final free = item.isFreeGift;
+        final disc = free
+            ? 0.0
+            : _resolveLineAutoDisc(
+                old.order,
+                item,
+                item.totalUnits,
+                item.unitsPerCase,
+              );
+        final key = _isBillMode
+            ? '${item.cartKey}::replacement::${old.itemKey}'
+            : item.cartKey;
+        final line = _MutableLineState(
+          order: old.order,
+          sourceItem: item,
+          itemKey: key,
+          orgQty: old.orgQty,
+          toBeBilledQty: item.totalUnits,
+          mrp: itemPricing.mrp,
+          rate: free ? 0 : item.rate,
+          discPercent: disc,
+          userOverrodeDisc: false,
+          gstPercent: free ? 0 : item.gstPercent,
+          unitsPerCase: item.unitsPerCase,
+          unit: item.unit.toUpperCase(),
+        );
+        _linesByOrder[old.order.id]![key] = line;
+        _removedLineKeys.remove('${old.order.id}::$key');
+        _skuStockCtrls.putIfAbsent(
+          item.baseCartKey,
+          () => TextEditingController(
+            text:
+                '${_resolveStockForOrderItem(old.order, item).liveStock.toInt()}',
+          ),
+        );
+        if (_isBillMode) {
+          _replacedBillIds.add(old.order.id);
+          _billItemsByKey['${old.order.id}::$key'] = ErpBillLineItem(
+            productId: item.productId,
+            productName: item.productName,
+            variantLabel: item.variantLabel,
+            company: item.company,
+            category: item.category,
+            subcategory: item.subcategory,
+            packing: item.packing,
+            unit: item.unit,
+            unitsPerCase: item.unitsPerCase,
+            cases: item.cases,
+            units: item.units,
+            mrp: itemPricing.mrp,
+            rate: line.rate,
+            gstPercent: line.gstPercent,
+            hsnCode: itemPricing.hsnCode,
+            discountPercent: disc,
+          );
+        } else {
+          final extras = _syntheticComboItemsByOrder.putIfAbsent(
+            old.order.id,
+            () => [],
+          );
+          extras.removeWhere((extra) => extra.cartKey == item.cartKey);
+          extras.add(item);
+        }
+      }
+    }
+    setState(() {
+      _selectedSkuKey = OrderItem.cartKeyFor(product.id, choice.variant?.label);
+      _excludedCompanies.remove(product.company.trim());
+      _hasUnsavedEdits = true;
+      _invalidateSkuCache();
+    });
   }
 
   void _deleteOrderLines(
@@ -986,7 +1180,10 @@ class _ErpOrderBillingSheetDialogState
         for (final entry
             in (_linesByOrder[ord.id] ?? const <String, _MutableLineState>{})
                 .entries)
-          if ((_resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock +
+          if ((_resolveStockForOrderItem(
+                        ord,
+                        entry.value.sourceItem,
+                      ).liveStock +
                       _heldBillUnitsForBaseKey(
                         entry.value.sourceItem.baseCartKey,
                       )) <=
@@ -1063,7 +1260,9 @@ class _ErpOrderBillingSheetDialogState
       if (origBill == null) continue;
       final map = _linesByOrder[ord.id] ?? {};
       final nextItems = <ErpBillLineItem>[];
-      var changed = map.length != origBill.items.length;
+      var changed =
+          _replacedBillIds.contains(origBill.id) ||
+          map.length != origBill.items.length;
 
       for (final line in map.values) {
         final origItem = _billItemsByKey['${origBill.id}::${line.itemKey}'];
@@ -1150,6 +1349,7 @@ class _ErpOrderBillingSheetDialogState
             _billsById[b.id] = b;
           }
           _removedLineKeys.clear();
+          _replacedBillIds.clear();
           _orders = _orders
               .map(
                 (o) => updatedById[o.id] != null
@@ -1617,7 +1817,8 @@ class _ErpOrderBillingSheetDialogState
                               : 'Generate Load Sheet (PDF)',
                           color: const Color(0xFF1E3A5F),
                           icon: Icons.print_rounded,
-                          onPressed: (_busy || (!_isBillMode && _hasUnsavedEdits))
+                          onPressed:
+                              (_busy || (!_isBillMode && _hasUnsavedEdits))
                               ? null
                               : () => _generateLoadSheet(provider),
                         ),
@@ -1628,7 +1829,8 @@ class _ErpOrderBillingSheetDialogState
                               : 'Share Load Sheet (PDF)',
                           color: const Color(0xFF0F766E),
                           icon: Icons.share_rounded,
-                          onPressed: (_busy || (!_isBillMode && _hasUnsavedEdits))
+                          onPressed:
+                              (_busy || (!_isBillMode && _hasUnsavedEdits))
                               ? null
                               : () => _generateLoadSheet(
                                   provider,
@@ -1775,7 +1977,11 @@ class _ErpOrderBillingSheetDialogState
       const _GridCol('GrossAmt', 94, align: TextAlign.right),
       const _GridCol('RODSAmt', 82, align: TextAlign.right),
       const _GridCol('RTNAmt', 82, align: TextAlign.right),
-      _GridCol(_isBillMode ? 'In Sheet' : 'Create Bill', 88, align: TextAlign.center),
+      _GridCol(
+        _isBillMode ? 'In Sheet' : 'Create Bill',
+        88,
+        align: TextAlign.center,
+      ),
       _GridCol(_isBillMode ? 'Bill #' : 'Order #', 132),
     ];
 
@@ -2136,10 +2342,9 @@ class _ErpOrderBillingSheetDialogState
                                 ),
                                 onPressed: _busy
                                     ? null
-                                    : () => _deleteOrderLines(
-                                        [line],
-                                        feedbackLabel: line.displayName,
-                                      ),
+                                    : () => _deleteOrderLines([
+                                        line,
+                                      ], feedbackLabel: line.displayName),
                               ),
                             ),
                           ],
@@ -2176,7 +2381,7 @@ class _ErpOrderBillingSheetDialogState
       _GridCol('LiveStk', 74, align: TextAlign.right),
       _GridCol('Set Stock', 136, align: TextAlign.center),
       _GridCol('CS / UT', 102, align: TextAlign.right),
-      _GridCol('Del', 48, align: TextAlign.center),
+      _GridCol('Edit / Del', 76, align: TextAlign.center),
     ];
 
     const skuOutletCols = <_GridCol>[
@@ -2215,7 +2420,8 @@ class _ErpOrderBillingSheetDialogState
                       final isSelected =
                           activeSku != null && sku.itemKey == activeSku.itemKey;
                       final isShort =
-                          sku.totalToBeBilledWithFree > sku.effectiveStock + 0.0001;
+                          sku.totalToBeBilledWithFree >
+                          sku.effectiveStock + 0.0001;
                       final isZero = sku.effectiveStock <= 0.0001;
                       final stockCtrl = _skuStockCtrls[sku.itemKey];
 
@@ -2315,11 +2521,8 @@ class _ErpOrderBillingSheetDialogState
                                         controller: stockCtrl,
                                         keyboardType: TextInputType.number,
                                         textAlign: TextAlign.right,
-                                        onSubmitted: (val) => _handleSetStock(
-                                          sku,
-                                          provider,
-                                          val,
-                                        ),
+                                        onSubmitted: (val) =>
+                                            _handleSetStock(sku, provider, val),
                                         style: const TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w800,
@@ -2382,27 +2585,65 @@ class _ErpOrderBillingSheetDialogState
                                 height: 36,
                                 align: Alignment.center,
                                 isLast: true,
-                                child: IconButton(
-                                  key: ValueKey(
-                                    'sfa_sku_delete_${sku.itemKey}',
-                                  ),
-                                  tooltip: 'Delete product from selected orders',
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 28,
-                                    height: 28,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                    color: Color(0xFFDC2626),
-                                  ),
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _deleteOrderLines(
-                                          sku.lines,
-                                          feedbackLabel: sku.displayName,
-                                        ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    IconButton(
+                                      style: IconButton.styleFrom(
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        minimumSize: const Size(28, 28),
+                                      ),
+                                      key: ValueKey(
+                                        'sfa_sku_replace_${sku.itemKey}',
+                                      ),
+                                      tooltip:
+                                          'Replace product in selected orders / bills',
+                                      padding: EdgeInsets.zero,
+                                      constraints:
+                                          const BoxConstraints.tightFor(
+                                            width: 28,
+                                            height: 28,
+                                          ),
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 18,
+                                        color: Color(0xFF1E3A5F),
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _replaceSku(sku),
+                                    ),
+                                    IconButton(
+                                      style: IconButton.styleFrom(
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        minimumSize: const Size(28, 28),
+                                      ),
+                                      key: ValueKey(
+                                        'sfa_sku_delete_${sku.itemKey}',
+                                      ),
+                                      tooltip:
+                                          'Delete product from selected orders',
+                                      padding: EdgeInsets.zero,
+                                      constraints:
+                                          const BoxConstraints.tightFor(
+                                            width: 28,
+                                            height: 28,
+                                          ),
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 18,
+                                        color: Color(0xFFDC2626),
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _deleteOrderLines(
+                                              sku.lines,
+                                              feedbackLabel: sku.displayName,
+                                            ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],

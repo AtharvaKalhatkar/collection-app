@@ -39,7 +39,7 @@ jobs:
         run: flutter pub get
 
       - name: Test desktop storage and Tally matching
-        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart test/tally_sales_force_test.dart test/tally_sales_sequence_test.dart test/invoice_number_allocator_test.dart test/invoice_controls_test.dart test/invoice_series_continuation_test.dart test/vehicle_team_reports_test.dart test/vehicle_team_screen_test.dart test/purchase_party_firm_scoping_test.dart test/purchase_supplier_resolution_test.dart test/purchase_scanner_test.dart test/purchase_ai_supplier_safety_test.dart test/previous_discount_test.dart test/erp_receipt_workspace_test.dart test/erp_purchase_register_test.dart --reporter expanded
+        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart test/tally_sales_force_test.dart test/tally_sales_sequence_test.dart test/invoice_number_allocator_test.dart test/invoice_controls_test.dart test/invoice_series_continuation_test.dart test/vehicle_team_reports_test.dart test/vehicle_team_screen_test.dart test/purchase_party_firm_scoping_test.dart test/purchase_supplier_resolution_test.dart test/purchase_scanner_test.dart test/purchase_ai_supplier_safety_test.dart test/previous_discount_test.dart test/erp_receipt_workspace_test.dart test/erp_purchase_register_test.dart test/load_sheet_product_replacement_test.dart --reporter expanded
 
       - name: Build Windows release
         run: flutter build windows --release
@@ -142,7 +142,9 @@ jobs:
 
           Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
 
-          New in this release: scan multiple pages of one purchase invoice directly from a Windows scanner. Use Scan next page, review/remove pages, then Read all pages once. Cancelling or failing a subsequent scan keeps pages already captured. Includes the receipt, supplier, previous-discount and salesman-phone updates from 1.0.39.
+          New in this release: pencil action in the load-sheet Products table to replace a product across selected orders using the same firm catalog. Quantity is preserved; replacement price, tax, stock and scheme are used. Save persists replacements. Duplicate targets are explained instead of overwriting existing rows. Saved bills involving free-item offers must be changed through the invoice editor.
+
+          Also includes: scan multiple pages of one purchase invoice directly from a Windows scanner. Use Scan next page, review/remove pages, then Read all pages once. Cancelling or failing a subsequent scan keeps pages already captured. Includes the receipt, supplier, previous-discount and salesman-phone updates from 1.0.39.
 
           Scan with scanner uses Windows WIA and requires the installed HP/scanner driver. Captured images are reviewed before AI extraction. Upload remains available. Physical scanner operation must be verified on the target PC. No existing supplier masters or transaction history are deleted.
 
