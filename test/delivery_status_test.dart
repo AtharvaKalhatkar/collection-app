@@ -69,6 +69,11 @@ void main() {
         [driver, office, admin].map((u) => u.toJson()).toList(),
       ),
       'current_logged_in_user_id_v1': (login ?? office).id,
+      'app_managed_vehicles_v1': [
+        'MH 14 HG 2426',
+        'MH 14 GD 6212',
+        'MH 14 KA 2059',
+      ],
     });
     p = CollectionProvider(autoInitialize: false);
     await p.initialize();
@@ -248,17 +253,26 @@ void main() {
       expect(p.getDispatchedBillsForDriver(driver).map((b) => b.id), ['B']);
     },
   );
-  test('collecting payment after office confirmation keeps the original delivery date and lock', () async {
-    await setup(); await reportDelivered(); await confirm();
-    final before = p.getDispatchForBill('A')!;
-    await p.recordCollectionForPendingBill(pendingBill: p.getPendingBillById('A')!,
-      collectedAmount: 100, paymentMode: PaymentMode.cash, collectionDate: day.add(const Duration(days: 3)));
-    final after = p.getDispatchForBill('A')!;
-    expect(after.status, 'delivered_paid');
-    expect(after.completedAt, before.completedAt);
-    expect(after.officeConfirmedAt, before.officeConfirmedAt);
-    expect(p.getPendingBillById('A')!.isPaid, isTrue);
-  });
+  test(
+    'collecting payment after office confirmation keeps the original delivery date and lock',
+    () async {
+      await setup();
+      await reportDelivered();
+      await confirm();
+      final before = p.getDispatchForBill('A')!;
+      await p.recordCollectionForPendingBill(
+        pendingBill: p.getPendingBillById('A')!,
+        collectedAmount: 100,
+        paymentMode: PaymentMode.cash,
+        collectionDate: day.add(const Duration(days: 3)),
+      );
+      final after = p.getDispatchForBill('A')!;
+      expect(after.status, 'delivered_paid');
+      expect(after.completedAt, before.completedAt);
+      expect(after.officeConfirmedAt, before.officeConfirmedAt);
+      expect(p.getPendingBillById('A')!.isPaid, isTrue);
+    },
+  );
   testWidgets(
     'delivered status offers office confirmation but no edit cancel delete; admin gets those actions',
     (tester) async {
@@ -304,6 +318,67 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Edit'), findsOneWidget);
       expect(find.text('Delete'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      firm.dispose();
+      auth.dispose();
+    },
+  );
+  testWidgets(
+    'all saved vehicles are selectable and reassignment saves the chosen vehicle',
+    (tester) async {
+      await tester.runAsync(() async {
+        await setup();
+      });
+      final auth = AuthProvider();
+      await tester.runAsync(auth.initialize);
+      final firm = ValueNotifier('Purva Enterprises');
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: p),
+            ChangeNotifierProvider.value(value: auth),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: ErpDeliveryStatusPanel(
+                firmNotifier: firm,
+                onEdit: (_) async {},
+                onCancel: (_) async {},
+                onDelete: (_) async {},
+                onSendToTally: (_) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('status_bill_B')),
+          matching: find.byType(Checkbox),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('status_assign')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byKey(const ValueKey('status_assign_vehicle')));
+      await tester.pump(const Duration(milliseconds: 350));
+      for (final vehicle in p.vehicles) {
+        expect(find.text(vehicle), findsWidgets);
+      }
+      await tester.tap(find.text('MH 14 KA 2059').last);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pumpAndSettle();
+      expect(p.getDispatchForBill('B')!.vehicleNo, 'MH 14 KA 2059');
+      expect(p.getDispatchForBill('A')!.vehicleNo, 'MH 14 1');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       firm.dispose();

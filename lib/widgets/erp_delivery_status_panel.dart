@@ -78,7 +78,11 @@ class _ErpDeliveryStatusPanelState extends State<ErpDeliveryStatusPanel> {
       throw StateError('Create an active driver login before assigning bills.');
     UserModel driver = drivers.first;
     UserModel? second;
-    var vehicle = p.vehicles.firstOrNull ?? '';
+    final vehicles = p.vehicles
+        .where((v) => v.trim().isNotEmpty)
+        .toSet()
+        .toList();
+    var vehicle = vehicles.firstOrNull ?? '';
     var date = DateTime.now();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -127,12 +131,29 @@ class _ErpDeliveryStatusPanelState extends State<ErpDeliveryStatusPanel> {
                     () => second = drivers.where((d) => d.id == id).firstOrNull,
                   ),
                 ),
-                TextFormField(
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('status_assign_vehicle'),
                   initialValue: vehicle,
+                  isExpanded: true,
+                  menuMaxHeight: 320,
                   decoration: const InputDecoration(
                     labelText: 'Vehicle number',
+                    border: OutlineInputBorder(),
                   ),
-                  onChanged: (v) => vehicle = v,
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('No vehicle selected'),
+                    ),
+                    ...vehicles.map(
+                      (v) => DropdownMenuItem(
+                        value: v,
+                        child: Text(v, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => refresh(() => vehicle = v ?? ''),
                 ),
                 TextButton.icon(
                   icon: const Icon(Icons.date_range),

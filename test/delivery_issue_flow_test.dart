@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:convert';
 
 import 'package:daily_collection_app/models/erp_billing_models.dart';
@@ -371,7 +372,29 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Delivery Process remains separate; restoring it must not shift shortcuts.
+        expect(find.text('Delivery Process'), findsOneWidget);
+        final tabs = tester.widget<TabBar>(find.byType(TabBar));
+        for (final entry in {
+          LogicalKeyboardKey.f3: 4,
+          LogicalKeyboardKey.f4: 3,
+          LogicalKeyboardKey.f6: 5,
+          LogicalKeyboardKey.f10: 6,
+          LogicalKeyboardKey.f5: 7,
+          LogicalKeyboardKey.f7: 8,
+        }.entries) {
+          await tester.sendKeyEvent(entry.key);
+          await tester.pumpAndSettle();
+          expect(tabs.controller!.index, entry.value);
+          expect(tester.takeException(), isNull);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+        await tester.pumpAndSettle();
+        expect(find.text('All Logins (Drivers)'), findsOneWidget);
+        expect(find.text('Issue'), findsOneWidget);
+
         expect(find.text('Status (1 Issues)'), findsOneWidget);
+        await tester.ensureVisible(find.text('Status (1 Issues)'));
         await tester.tap(find.text('Status (1 Issues)'));
         await tester.pumpAndSettle();
 

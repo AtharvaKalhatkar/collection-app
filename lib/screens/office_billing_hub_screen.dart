@@ -34,6 +34,7 @@ import '../widgets/erp_order_billing_sheet_dialog.dart';
 import '../widgets/erp_purchase_order_panel.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_delivery_status_panel.dart';
+import '../widgets/erp_delivery_process_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
 import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
@@ -211,9 +212,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _salesMode = widget.isEmbedded
         ? _SalesSubMode.register
         : _SalesSubMode.orderToBill;
-    _prevTabIndex = widget.initialTab.clamp(0, 9);
+    // Preserve existing initialTab callers when inserting Delivery Process.
+    final requestedTab = widget.initialTab.clamp(0, 9);
+    _prevTabIndex = requestedTab >= 4 ? requestedTab + 1 : requestedTab;
     _tabController = TabController(
-      length: 10,
+      length: 11,
       vsync: this,
       initialIndex: _prevTabIndex,
     );
@@ -263,7 +266,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       });
     } else {
       _dayBookDateNotifier.value = picked;
-      _tabController.animateTo(5);
+      _tabController.animateTo(6);
     }
   }
 
@@ -290,7 +293,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   void _openNoteVoucher({required bool isDebit}) {
-    _tabController.animateTo(8);
+    _tabController.animateTo(9);
     _noteTypeNotifier.value =
         '${isDebit ? 'debit' : 'credit'}#${DateTime.now().microsecondsSinceEpoch}';
     setState(() {});
@@ -402,8 +405,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       ],
     );
     if (!mounted || choice == null) return;
-    _prevTabIndex = 4;
-    _tabController.animateTo(4);
+    _prevTabIndex = 5;
+    _tabController.animateTo(5);
     _receiptModeNotifier.value =
         '$choice#${DateTime.now().microsecondsSinceEpoch}';
   }
@@ -544,23 +547,23 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f3): () {
-          _tabController.animateTo(2);
-          setState(() {});
-        },
-        const SingleActivator(LogicalKeyboardKey.f6): () {
           _tabController.animateTo(4);
           setState(() {});
         },
-        const SingleActivator(LogicalKeyboardKey.f10): () {
+        const SingleActivator(LogicalKeyboardKey.f6): () {
           _tabController.animateTo(5);
           setState(() {});
         },
-        const SingleActivator(LogicalKeyboardKey.f5): () {
+        const SingleActivator(LogicalKeyboardKey.f10): () {
           _tabController.animateTo(6);
           setState(() {});
         },
-        const SingleActivator(LogicalKeyboardKey.f7): () {
+        const SingleActivator(LogicalKeyboardKey.f5): () {
           _tabController.animateTo(7);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f7): () {
+          _tabController.animateTo(8);
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f5, alt: true): () =>
@@ -568,7 +571,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const SingleActivator(LogicalKeyboardKey.f6, alt: true): () =>
             _openNoteVoucher(isDebit: false),
         const SingleActivator(LogicalKeyboardKey.f9, alt: true): () {
-          _tabController.animateTo(9);
+          _tabController.animateTo(10);
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f2): _pickTallyGlobalDate,
@@ -951,6 +954,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         Tab(text: readyForDispatchCount > 0
                           ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
                           : 'Delivery Dispatch ($activeDispatchCount Active)'),
+                        const Tab(text: 'Delivery Process'),
                         const Tab(text: 'Receipt Collection'),
                         const Tab(text: 'Day Book (F10)'),
                         const Tab(text: 'Stock & Catalog'),
@@ -1015,6 +1019,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       child: ErpDeliveryDispatchPanel(firmNotifier: _activeFirmNotifier),
                     ),
                     _KeepAliveTabSlot(
+                      child: ErpDeliveryProcessPanel(
+                        firmNotifier: _activeFirmNotifier,
+                        onSwitchToAssign: () => _tabController.animateTo(3),
+                      ),
+                    ),
+                    _KeepAliveTabSlot(
                       child: ErpReceiptCollectionPanel(
                         firmNotifier: _activeFirmNotifier,
                         modeTriggerNotifier: _receiptModeNotifier,
@@ -1037,7 +1047,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                     _KeepAliveTabSlot(
                       tabController: _tabController,
-                      tabIndex: 6,
+                      tabIndex: 7,
                       builder: (_) => _buildStockMasterTab(provider),
                     ),
                     _KeepAliveTabSlot(
@@ -1199,7 +1209,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                     _TallyShortcutRow('F9', 'Purchase Billing'),
                     _TallyShortcutRow('F4', 'Delivery Dispatch'),
-                    _TallyShortcutRow('F3', 'Status'),
+                    _TallyShortcutRow('F3', 'Delivery Process'),
                     _TallyShortcutRow('F6', 'Receipt Collection'),
                     _TallyShortcutRow('F10', 'Day Book'),
                     _TallyShortcutRow('F5', 'Stock & Catalog'),
@@ -1321,58 +1331,58 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   key(
                     'F4',
                     'Dispatch',
-                    active: activeIdx == 2,
+                    active: activeIdx == 3,
                     onTap: () => _tabController.animateTo(3),
                   ),
                   key(
                     'F3',
                     'Process',
-                    active: activeIdx == 3,
-                    onTap: () => _tabController.animateTo(2),
+                    active: activeIdx == 4,
+                    onTap: () => _tabController.animateTo(4),
                   ),
                   key(
                     'F6',
                     'Receipt',
-                    active: activeIdx == 4,
+                    active: activeIdx == 5,
                     onTap: _openReceiptModeChooser,
                   ),
                   key(
                     'F10',
                     'Day Book',
-                    active: activeIdx == 5,
-                    onTap: () => _tabController.animateTo(5),
-                  ),
-                  key(
-                    'F5',
-                    'Stock',
                     active: activeIdx == 6,
                     onTap: () => _tabController.animateTo(6),
                   ),
                   key(
+                    'F5',
+                    'Stock',
+                    active: activeIdx == 7,
+                    onTap: () => _tabController.animateTo(7),
+                  ),
+                  key(
                     'Alt+F5',
                     'Debit Note',
-                    active: activeIdx == 8,
+                    active: activeIdx == 9,
                     onTap: () => _openNoteVoucher(isDebit: true),
                   ),
                   key(
                     'Alt+F6',
                     'Credit Note',
-                    active: activeIdx == 8,
+                    active: activeIdx == 9,
                     onTap: () => _openNoteVoucher(isDebit: false),
                   ),
                   key(
                     'Alt+F9',
                     'PO',
-                    active: activeIdx == 9,
-                    onTap: () => _tabController.animateTo(9),
+                    active: activeIdx == 10,
+                    onTap: () => _tabController.animateTo(10),
                   ),
                   key('F2', 'Date', onTap: _pickTallyGlobalDate),
                   key(
                     'F7',
                     'Accounting',
-                    active: activeIdx == 7,
+                    active: activeIdx == 8,
                     onTap: () {
-                      _tabController.animateTo(7);
+                      _tabController.animateTo(8);
                     },
                   ),
                   key(
@@ -1560,7 +1570,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               color: const Color(0xFFB45309),
               label: 'Pending Collection',
               value: CurrencyFormatter.format(totalPendingCol),
-              onTap: () => _tabController.animateTo(4),
+              onTap: () => _tabController.animateTo(5),
             ),
           ],
         ),
