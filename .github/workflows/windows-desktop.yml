@@ -142,7 +142,7 @@ jobs:
 
           Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
 
-          New in this release: pending-first receipt workspace with a large keyboard entry dialog, pending-only invoice search and separate date ranges; purchase register rendering fix; exact supplier matching and automatic creditor creation on purchase save; wrong-firm scanned-bill warning; Previous discount reference for the selected customer; salesman mobile number on printed invoices.
+          New in this release: scan multiple pages of one purchase invoice directly from a Windows scanner. Use Scan next page, review/remove pages, then Read all pages once. Cancelling or failing a subsequent scan keeps pages already captured. Includes the receipt, supplier, previous-discount and salesman-phone updates from 1.0.39.
 
           Scan with scanner uses Windows WIA and requires the installed HP/scanner driver. Captured images are reviewed before AI extraction. Upload remains available. Physical scanner operation must be verified on the target PC. No existing supplier masters or transaction history are deleted.
 

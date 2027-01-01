@@ -18,6 +18,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
+import 'purchase_scan_pages_dialog.dart';
 import 'add_party_dialog.dart';
 import '../services/document_scanner.dart';
 import '../services/purchase_supplier_resolver.dart';
@@ -365,15 +366,19 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     try {
       final file = await (ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument)();
       if (!mounted || file == null) return;
-      final use = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('Review scanned bill'),
-        content: SizedBox(width: 700, height: MediaQuery.sizeOf(ctx).height * .65,
-          child: InteractiveViewer(child: Image.memory(file.bytes, fit: BoxFit.contain))),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Discard')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Read this bill'))],
-      ));
-      if (!mounted || use != true) return;
-      setState(() { _selectedFiles..clear()..add(file); _activePreviewIndex = 0; });
+      final pages = await showDialog<List<ScannedDocument>>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PurchaseScanPagesDialog(
+          firstPage: file,
+          capturePage: ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument,
+        ),
+      );
+      if (!mounted || pages == null || pages.isEmpty) return;
+      setState(() {
+        _selectedFiles..clear()..addAll(pages);
+        _activePreviewIndex = 0;
+      });
       await _scanSelectedFiles();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
