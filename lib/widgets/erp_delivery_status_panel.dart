@@ -34,6 +34,8 @@ class _ErpDeliveryStatusPanelState extends State<ErpDeliveryStatusPanel> {
   String _query = '';
   final _selected = <String>{};
   bool _busy = false;
+  final _horizontalScroll = ScrollController();
+  final _verticalScroll = ScrollController();
   @override
   void initState() {
     super.initState();
@@ -47,6 +49,8 @@ class _ErpDeliveryStatusPanelState extends State<ErpDeliveryStatusPanel> {
   @override
   void dispose() {
     widget.firmNotifier.removeListener(_firmChanged);
+    _horizontalScroll.dispose();
+    _verticalScroll.dispose();
     super.dispose();
   }
 
@@ -427,117 +431,390 @@ class _ErpDeliveryStatusPanelState extends State<ErpDeliveryStatusPanel> {
                 ? const Center(
                     child: Text('No bills match this status and date range.'),
                   )
-                : ListView.builder(
-                    itemCount: bills.length,
-                    itemBuilder: (ctx, i) {
-                      final b = bills[i];
-                      final d = p.getDispatchForBill(b.id);
-                      final sb = p.getSalesBillForPendingBill(b);
-                      final delivered = d?.isDelivered == true;
-                      final status = d?.isOfficeConfirmed == true
-                          ? 'Office confirmed'
-                          : delivered
-                          ? 'Awaiting office check'
-                          : d != null && p.isDispatchPendingReassignment(d)
-                          ? 'Pending reassignment'
-                          : d == null
-                          ? 'Not assigned'
-                          : 'Out for delivery';
-                      return Card(
-                        key: ValueKey('status_bill_${b.id}'),
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Checkbox(
-                                value: _selected.contains(b.id),
-                                onChanged: _busy
-                                    ? null
-                                    : (v) => setState(() {
-                                        if (v == true) {
-                                          _selected.add(b.id);
-                                        } else {
-                                          _selected.remove(b.id);
-                                        }
-                                      }),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '#${b.billNumber} • ${p.formatBillingDisplay(b.shopName)}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${DateFormat('dd MMM yyyy').format(d?.dispatchDate ?? b.invoiceDate)} • ${b.routeName} • ${CurrencyFormatter.format(b.totalAmount)}',
-                                    ),
-                                    Text(
-                                      '$status${d == null ? '' : ' • ${d.crewNames} • ${d.vehicleNo}'}',
-                                    ),
-                                    if (d?.isOfficeConfirmed == true)
-                                      Text(
-                                        'Checked by ${d!.officeConfirmedBy} • ${DateFormat('dd MMM, HH:mm').format(d.officeConfirmedAt!)}',
-                                      ),
-                                    if (sb != null)
-                                      Wrap(
-                                        spacing: 4,
-                                        children: [
-                                          TextButton.icon(
-                                            onPressed: () =>
-                                                SalesInvoicePdfService.showSalesInvoicePreviewDialog(
-                                                  context,
-                                                  sb,
-                                                ),
-                                            icon: const Icon(
-                                              Icons.visibility_outlined,
-                                            ),
-                                            label: const Text('View / Print'),
-                                          ),
-                                          if (!delivered || admin)
-                                            TextButton(
-                                              onPressed: _busy
-                                                  ? null
-                                                  : () => _run(
-                                                      () => widget.onEdit(sb),
-                                                    ),
-                                              child: const Text('Edit'),
-                                            ),
-                                          if (!delivered || admin)
-                                            TextButton(
-                                              onPressed: _busy
-                                                  ? null
-                                                  : () => _run(
-                                                      () => widget.onCancel(sb),
-                                                    ),
-                                              child: const Text('Cancel bill'),
-                                            ),
-                                          if (admin)
-                                            TextButton(
-                                              onPressed: _busy
-                                                  ? null
-                                                  : () => _run(
-                                                      () => widget.onDelete(sb),
-                                                    ),
-                                              child: const Text('Delete'),
-                                            ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                : _buildTable(p, bills, admin),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTable(
+    CollectionProvider p,
+    List<PendingBillModel> bills,
+    bool admin,
+  ) {
+    final selectedCount = bills.where((b) => _selected.contains(b.id)).length;
+    void toggleAll() => setState(() {
+      if (selectedCount == bills.length) {
+        _selected.clear();
+      } else {
+        _selected.addAll(bills.map((b) => b.id));
+      }
+    });
+    Widget cell(
+      Widget child,
+      double width, {
+      Alignment alignment = Alignment.centerLeft,
+    }) => SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Align(alignment: alignment, child: child),
+      ),
+    );
+    Widget text(String value, {bool bold = false, Color? color}) => Tooltip(
+      message: value,
+      child: Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
+          color: color,
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth < 1350
+            ? 1350.0
+            : constraints.maxWidth;
+        final outletWidth = width - 1136;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: const Color(0xFFD3DEEA)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Scrollbar(
+            controller: _horizontalScroll,
+            thumbVisibility: true,
+            thickness: 10,
+            notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+            child: SingleChildScrollView(
+              controller: _horizontalScroll,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  children: [
+                    Container(
+                      key: const ValueKey('status_table_header'),
+                      height: 46,
+                      color: const Color(0xFF284D89),
+                      child: DefaultTextStyle(
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 46,
+                              child: Theme(
+                                data: Theme.of(
+                                  context,
+                                ).copyWith(unselectedWidgetColor: Colors.white),
+                                child: Checkbox(
+                                  key: const ValueKey(
+                                    'status_table_select_all',
+                                  ),
+                                  side: const BorderSide(color: Colors.white),
+                                  checkColor: const Color(0xFF284D89),
+                                  activeColor: Colors.white,
+                                  tristate: true,
+                                  value: selectedCount == 0
+                                      ? false
+                                      : selectedCount == bills.length
+                                      ? true
+                                      : null,
+                                  onChanged: _busy ? null : (_) => toggleAll(),
+                                ),
+                              ),
+                            ),
+                            cell(
+                              Text(
+                                _mode == 'Delivered'
+                                    ? 'Delivered on'
+                                    : 'Delivery date',
+                              ),
+                              105,
+                            ),
+                            cell(const Text('Invoice no.'), 130),
+                            cell(const Text('Outlet / Route'), outletWidth),
+                            cell(
+                              const Text('Bill amount'),
+                              110,
+                              alignment: Alignment.centerRight,
+                            ),
+                            cell(const Text('Status'), 180),
+                            cell(const Text('Driver / Second person'), 165),
+                            cell(const Text('Vehicle no.'), 145),
+                            cell(const Text('Actions'), 255),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Scrollbar(
+                        controller: _verticalScroll,
+                        thumbVisibility: true,
+                        thickness: 10,
+                        notificationPredicate: (n) =>
+                            n.metrics.axis == Axis.vertical,
+                        child: ListView.builder(
+                          controller: _verticalScroll,
+                          itemExtent: 68,
+                          itemCount: bills.length,
+                          itemBuilder: (context, i) {
+                            final b = bills[i];
+                            final d = p.getDispatchForBill(b.id);
+                            final sb = p.getSalesBillForPendingBill(b);
+                            final delivered = d?.isDelivered == true;
+                            final confirmed = d?.isOfficeConfirmed == true;
+                            final selected = _selected.contains(b.id);
+                            final status = confirmed
+                                ? 'Office confirmed'
+                                : delivered
+                                ? 'Awaiting office check'
+                                : d != null &&
+                                      p.isDispatchPendingReassignment(d)
+                                ? 'Pending reassignment'
+                                : d == null
+                                ? 'Not assigned'
+                                : 'Out for delivery';
+                            final statusColor = confirmed
+                                ? const Color(0xFF087C52)
+                                : delivered
+                                ? const Color(0xFF2265A7)
+                                : const Color(0xFF9A5A00);
+                            final date = _mode == 'Delivered'
+                                ? (d?.completedAt ??
+                                      d?.dispatchDate ??
+                                      b.invoiceDate)
+                                : (d?.dispatchDate ?? b.invoiceDate);
+                            Widget action(
+                              String label,
+                              IconData icon,
+                              VoidCallback? onPressed, {
+                              Color? color,
+                            }) => IconButton(
+                              tooltip: label,
+                              icon: Icon(icon, size: 19),
+                              color: color,
+                              onPressed: onPressed,
+                              visualDensity: VisualDensity.compact,
+                            );
+                            return Container(
+                              key: ValueKey('status_bill_${b.id}'),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? const Color(0xFFFFF1CB)
+                                    : i.isEven
+                                    ? Colors.white
+                                    : const Color(0xFFF4F7FC),
+                                border: const Border(
+                                  bottom: BorderSide(color: Color(0xFFDFE6EF)),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 46,
+                                    child: Checkbox(
+                                      value: selected,
+                                      onChanged: _busy
+                                          ? null
+                                          : (v) => setState(() {
+                                              if (v == true) {
+                                                _selected.add(b.id);
+                                              } else {
+                                                _selected.remove(b.id);
+                                              }
+                                            }),
+                                    ),
+                                  ),
+                                  cell(
+                                    Tooltip(
+                                      message:
+                                          'Invoice date: ${DateFormat('dd MMM yyyy').format(b.invoiceDate)}',
+                                      child: text(
+                                        DateFormat('dd MMM yy').format(date),
+                                      ),
+                                    ),
+                                    105,
+                                  ),
+                                  cell(
+                                    text(
+                                      b.billNumber,
+                                      bold: true,
+                                      color: const Color(0xFF284D89),
+                                    ),
+                                    130,
+                                  ),
+                                  cell(
+                                    Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        text(
+                                          p.formatBillingDisplay(b.shopName),
+                                          bold: true,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        text(
+                                          b.routeName,
+                                          color: const Color(0xFF66778E),
+                                        ),
+                                      ],
+                                    ),
+                                    outletWidth,
+                                  ),
+                                  cell(
+                                    text(
+                                      CurrencyFormatter.format(b.totalAmount),
+                                      bold: true,
+                                    ),
+                                    110,
+                                    alignment: Alignment.centerRight,
+                                  ),
+                                  cell(
+                                    Tooltip(
+                                      message: confirmed
+                                          ? 'Checked by ${d!.officeConfirmedBy} • ${DateFormat('dd MMM, HH:mm').format(d.officeConfirmedAt!)}'
+                                          : status,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: statusColor.withValues(
+                                            alpha: 0.09,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                        ),
+                                        child: text(
+                                          status,
+                                          color: statusColor,
+                                          bold: true,
+                                        ),
+                                      ),
+                                    ),
+                                    180,
+                                  ),
+                                  cell(
+                                    text(
+                                      d?.crewNames.isNotEmpty == true
+                                          ? d!.crewNames
+                                          : '—',
+                                    ),
+                                    165,
+                                  ),
+                                  cell(
+                                    text(
+                                      d?.vehicleNo.isNotEmpty == true
+                                          ? d!.vehicleNo
+                                          : '—',
+                                    ),
+                                    145,
+                                  ),
+                                  cell(
+                                    sb == null
+                                        ? text('—')
+                                        : Row(
+                                            children: [
+                                              action(
+                                                'View / Print',
+                                                Icons.visibility_outlined,
+                                                () =>
+                                                    SalesInvoicePdfService.showSalesInvoicePreviewDialog(
+                                                      context,
+                                                      sb,
+                                                    ),
+                                                color: const Color(0xFF284D89),
+                                              ),
+                                              if (!delivered || admin)
+                                                action(
+                                                  'Edit',
+                                                  Icons.edit_outlined,
+                                                  _busy
+                                                      ? null
+                                                      : () => _run(
+                                                          () =>
+                                                              widget.onEdit(sb),
+                                                        ),
+                                                ),
+                                              if (!delivered || admin)
+                                                action(
+                                                  'Cancel bill',
+                                                  Icons.cancel_outlined,
+                                                  _busy
+                                                      ? null
+                                                      : () => _run(
+                                                          () => widget.onCancel(
+                                                            sb,
+                                                          ),
+                                                        ),
+                                                  color: const Color(
+                                                    0xFFB45309,
+                                                  ),
+                                                ),
+                                              if (admin)
+                                                action(
+                                                  'Delete',
+                                                  Icons.delete_outline,
+                                                  _busy
+                                                      ? null
+                                                      : () => _run(
+                                                          () => widget.onDelete(
+                                                            sb,
+                                                          ),
+                                                        ),
+                                                  color: Colors.red.shade700,
+                                                ),
+                                            ],
+                                          ),
+                                    255,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      color: const Color(0xFFEDF2FA),
+                      child: Row(
+                        children: [
+                          text(
+                            '${bills.length} bills • $selectedCount selected',
+                          ),
+                          const Spacer(),
+                          text(
+                            'Total: ${CurrencyFormatter.format(bills.fold<double>(0, (sum, b) => sum + b.totalAmount))}',
+                            bold: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -306,18 +306,31 @@ void main() {
         ),
       );
       await tester.pumpWidget(app());
+      expect(find.byKey(const ValueKey('status_table_header')), findsOneWidget);
+      expect(find.text('Invoice no.'), findsOneWidget);
+      expect(find.text('Vehicle no.'), findsOneWidget);
+      expect(tester.getSize(find.byKey(const ValueKey('status_bill_B'))).height, 68);
       await tester.tap(find.byKey(const ValueKey('delivery_status_Delivered')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('status_bill_A')), findsOneWidget);
       expect(find.byKey(const ValueKey('status_bill_B')), findsNothing);
-      expect(find.text('Edit'), findsNothing);
-      expect(find.text('Delete'), findsNothing);
-      expect(find.text('Cancel bill'), findsNothing);
+      expect(find.byTooltip('Edit'), findsNothing);
+      expect(find.byTooltip('Delete'), findsNothing);
+      expect(find.byTooltip('Cancel bill'), findsNothing);
       await tester.runAsync(() => auth.login(admin.phone, admin.password));
       p.setCurrentUser(admin);
       await tester.pumpAndSettle();
-      expect(find.text('Edit'), findsOneWidget);
-      expect(find.text('Delete'), findsOneWidget);
+      expect(find.byTooltip('Edit'), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsOneWidget);
+      expect(find.text('Delivered on'), findsOneWidget);
+      expect(tester.getSize(find.byKey(const ValueKey('status_bill_A'))).height, 68);
+      // Compact screens retain the table and scroll horizontally to all actions.
+      tester.view.physicalSize = const Size(600, 900);
+      await tester.pumpAndSettle();
+      final horizontal = find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal);
+      await tester.drag(horizontal, const Offset(-1000, 0));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Delete').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       firm.dispose();
