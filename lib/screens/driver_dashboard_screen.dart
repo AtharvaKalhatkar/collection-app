@@ -1,3 +1,4 @@
+import 'vehicle_team_report_screen.dart';
 import 'fuel_upload_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2134,6 +2135,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   }
 
   void _openSubmitReportScreen(BuildContext context, UserModel user) {
+    final provider = context.read<CollectionProvider>();
+    if (provider.vehicleAssignments(DateTime.now(), driverId: user.id).isNotEmpty ||
+        provider.vehicleNumbersForDate(DateTime.now(), collectorId: user.id).isNotEmpty) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const VehicleTeamReportScreen()));
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(

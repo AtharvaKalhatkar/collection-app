@@ -1,3 +1,4 @@
+import '../services/vehicle_team_report_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -7069,6 +7070,17 @@ class CollectionProvider extends ChangeNotifier {
       if (linked != null) finalCollection = finalCollection.copyWith(billingType: linked.billingType);
     }
 
+    if (finalCollection.vehicleNo.isEmpty && _currentUser?.isDriver == true) {
+      final user = _currentUser!;
+      final assignments = vehicleAssignments(finalCollection.collectedAt, driverId: user.id);
+      final linked = assignments.where((d) => d.shopId == finalCollection.shopId &&
+        (d.billNumber == finalCollection.billNumber || finalCollection.billAllocations.any((a) => a.pendingBillId == d.pendingBillId))).toList();
+      final candidates = linked.isNotEmpty ? linked : assignments;
+      final vehicles = {for (final d in candidates) VehicleTeamReportService.vehicleKey(d.vehicleNo): d.vehicleNo};
+      if (vehicles.length > 1) throw StateError('More than one vehicle is assigned today. Ask office to correct the vehicle assignment before collecting.');
+      if (vehicles.length == 1) finalCollection = finalCollection.copyWith(vehicleNo: vehicles.values.single, collectorId: user.id);
+    }
+
     _collections.removeWhere((c) => c.id == finalCollection.id);
     _collections.insert(0, finalCollection);
     _dirtyCollectionIds.add(finalCollection.id);
@@ -8964,7 +8976,10 @@ class CollectionProvider extends ChangeNotifier {
       if (bill == null ||
           bill.status == 'cancelled' ||
           bill.isPaid ||
-          (_requiresAssignedRouteScope && !_canViewRoute(bill.routeId))) {
+          (_requiresAssignedRouteScope && !_canViewRoute(bill.routeId) &&
+              !(_currentUser?.isDriver == true &&
+                getDispatchForBill(bill.id)?.includesDriver(_currentUser!.id) == true &&
+                getDispatchForBill(bill.id)?.isActiveForDriver == true))) {
         throw StateError(
           'A selected bill is no longer available. Refresh the bills.',
         );
@@ -10163,13 +10178,21 @@ _Generated via Daily Collection Pro_
     final staff = UserModel.cleanPlainName(
       handover.salesmanName,
     ).trim().toLowerCase();
+    if (handover.vehicleNo.isEmpty && _cashHandovers.any((h) =>
+        h.vehicleNo.isNotEmpty &&
+        (h.id == handover.id || (VehicleTeamReportService.sameDay(h.date, handover.date) &&
+          _matchesStaff(h.salesmanName, handover.salesmanName))))) {
+      throw StateError('This person has a vehicle report for this date. Open Vehicle reports to review it; do not submit the same cash again here.');
+    }
     final superseded = _cashHandovers
         .where(
           (h) =>
               h.id != handover.id &&
               h.businessName == handover.businessName &&
-              UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() ==
-                  staff &&
+              VehicleTeamReportService.vehicleKey(h.vehicleNo) == VehicleTeamReportService.vehicleKey(handover.vehicleNo) &&
+              (handover.collectorId.isNotEmpty
+                  ? h.collectorId == handover.collectorId
+                  : UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() == staff) &&
               h.date.year == handover.date.year &&
               h.date.month == handover.date.month &&
               h.date.day == handover.date.day,
@@ -10322,7 +10345,7 @@ _Generated via Daily Collection Pro_
 Date: $dateStr
 Firm: ${h.businessName}
 Salesman: ${h.salesmanName}
-Handed Over To: ${h.receivedByName}
+${h.vehicleNo.isEmpty ? '' : 'Vehicle: ${h.vehicleNo}\n'}Handed Over To: ${h.receivedByName}
 --------------------------------------------------
 *PHYSICAL CASH DENOMINATIONS:*
 $denomSection
@@ -10336,6 +10359,105 @@ _Daily Collection Pro Cash Verification_
 '''
         .trim();
   }
+
+  // Vehicle reports preserve each collector's receipt ownership and aggregate once.
+  List<DeliveryDispatchModel> vehicleAssignments(DateTime date, {String? driverId}) =>
+      _deliveryDispatches.where((d) => !d.isCancelled && d.vehicleNo.trim().isNotEmpty &&
+        VehicleTeamReportService.sameDay(d.dispatchDate, date) &&
+        (driverId == null || d.includesDriver(driverId))).toList();
+
+  Set<String> vehicleNumbersForDate(DateTime date, {String? collectorId}) => {
+    for (final c in _collections) if (c.vehicleNo.isNotEmpty && VehicleTeamReportService.sameDay(c.collectedAt, date) && (collectorId == null || c.collectorId == collectorId)) c.vehicleNo,
+  };
+
+  List<CollectionModel> vehicleReceipts(DateTime date, String vehicle, {String? collectorId}) =>
+      _collections.where((c) => VehicleTeamReportService.sameDay(c.collectedAt, date) &&
+        VehicleTeamReportService.vehicleKey(c.vehicleNo) == VehicleTeamReportService.vehicleKey(vehicle) &&
+        (collectorId == null || c.collectorId == collectorId)).toList();
+
+  List<CashHandoverModel> vehicleReports(DateTime date, String vehicle) =>
+      _cashHandovers.where((h) => h.vehicleNo.isNotEmpty &&
+        VehicleTeamReportService.sameDay(h.date, date) &&
+        VehicleTeamReportService.vehicleKey(h.vehicleNo) == VehicleTeamReportService.vehicleKey(vehicle)).toList();
+
+  Map<String, String> vehicleCrew(DateTime date, String vehicle) {
+    final key = VehicleTeamReportService.vehicleKey(vehicle);
+    return {
+      for (final d in vehicleAssignments(date).where((d) => VehicleTeamReportService.vehicleKey(d.vehicleNo) == key)) ...{
+        d.driverId: d.driverName,
+        if (d.secondDriverId.isNotEmpty) d.secondDriverId: d.secondDriverName,
+      },
+      for (final c in vehicleReceipts(date, vehicle)) if (c.collectorId.isNotEmpty) c.collectorId: c.salesmanName,
+      for (final h in vehicleReports(date, vehicle)) if (h.collectorId.isNotEmpty) h.collectorId: h.salesmanName,
+    };
+  }
+
+  VehicleCollectionModel? vehicleSettlement(DateTime date, String vehicle) => _vehicleCollections.where((v) =>
+      v.isTeamSettlement && VehicleTeamReportService.sameDay(v.date, date) &&
+      VehicleTeamReportService.vehicleKey(v.vehicleNo) == VehicleTeamReportService.vehicleKey(vehicle)).firstOrNull;
+
+  Future<void> submitVehicleReport({required DateTime date, required String vehicle, required double countedCash}) => _businessWrite(() async {
+    final user = _currentUser;
+    if (user == null || !user.isDriver) throw StateError('Sign in with the assigned driver login.');
+    if (!countedCash.isFinite || countedCash < 0) throw StateError('Enter a valid cash amount, zero or more.');
+    final crew = vehicleCrew(date, vehicle);
+    if (!crew.containsKey(user.id)) throw StateError('This vehicle is not assigned to you for this date.');
+    final settled = vehicleSettlement(date, vehicle);
+    if (settled != null && VehicleTeamReportService.sameSnapshot(settled.receiptCashPaise, VehicleTeamReportService.cashSnapshot(vehicleReceipts(date, vehicle)))) throw StateError('Office has already checked this vehicle report. Ask office to review it.');
+    final receipts = vehicleReceipts(date, vehicle, collectorId: user.id);
+    final cash = VehicleTeamReportService.cashSnapshot(receipts);
+    // Do not count money already handed in through the older personal report.
+    if (_cashHandovers.any((h) => h.vehicleNo.isEmpty &&
+      VehicleTeamReportService.sameDay(h.date, date) && _matchesStaff(h.salesmanName, user.plainName))) {
+      throw StateError('You already submitted a personal report for this date. Ask office to review that report before submitting by vehicle.');
+    }
+    final expected = VehicleTeamReportService.totalPaise(cash) / 100;
+    final key = VehicleTeamReportService.vehicleKey(vehicle);
+    final id = 'team_${DateFormat('yyyyMMdd').format(date)}_${Uri.encodeComponent(key)}_${Uri.encodeComponent(user.id)}';
+    await saveCashHandover(CashHandoverModel(id: id, date: date, businessName: 'All',
+      salesmanName: user.plainName, collectorId: user.id, vehicleNo: vehicle.trim(),
+      receiptCashPaise: cash, totalExpected: expected, totalCounted: (countedCash * 100).round() / 100,
+      variance: ((countedCash * 100).round() - VehicleTeamReportService.totalPaise(cash)) / 100));
+  });
+
+  Future<void> confirmVehicleCash({required DateTime date, required String vehicle,
+    required double actualCash, required Set<String> responsibleIds,
+    required Map<String, int> reviewedCashSnapshot}) => _businessWrite(() async {
+    final user = _currentUser;
+    if (user == null || !(user.isSuperAdmin || user.isOffice)) throw StateError('Office or Super Admin login required.');
+    if (!actualCash.isFinite || actualCash < 0) throw StateError('Enter the actual cash received, zero or more.');
+    final crew = vehicleCrew(date, vehicle);
+    if (crew.isEmpty) throw StateError('No vehicle team found for this date.');
+    if (responsibleIds.any((id) => !crew.containsKey(id))) throw StateError('Select people from this vehicle team only.');
+    final snapshot = VehicleTeamReportService.cashSnapshot(vehicleReceipts(date, vehicle));
+    if (!VehicleTeamReportService.sameSnapshot(snapshot, reviewedCashSnapshot)) throw StateError('Collections changed. Review the refreshed total and confirm again.');
+    final reports = vehicleReports(date, vehicle);
+    for (final id in crew.keys) {
+      final report = reports.where((h) => h.collectorId == id).firstOrNull;
+      final ownSnapshot = VehicleTeamReportService.cashSnapshot(vehicleReceipts(date, vehicle, collectorId: id));
+      if (report == null) throw StateError('${crew[id]} has not submitted the vehicle report yet.');
+      if (!VehicleTeamReportService.sameSnapshot(ownSnapshot, report.receiptCashPaise)) {
+        throw StateError('${crew[id]} has new or changed collections. Ask them to submit the updated report first.');
+      }
+    }
+    final expectedPaise = VehicleTeamReportService.totalPaise(snapshot);
+    final actualPaise = (actualCash * 100).round();
+    final shares = VehicleTeamReportService.splitShortage(expectedPaise - actualPaise, responsibleIds);
+    final key = VehicleTeamReportService.vehicleKey(vehicle);
+    await saveVehicleCollection(VehicleCollectionModel(
+      id: 'team_${DateFormat('yyyyMMdd').format(date)}_${Uri.encodeComponent(key)}',
+      date: date, vehicleNo: vehicle.trim(), employeeName: crew.values.join(' + '),
+      receivedByName: user.plainName, confirmedById: user.id, isTeamSettlement: true,
+      actualCash: actualPaise / 100, crewNames: crew, shortageSharesPaise: shares, receiptCashPaise: snapshot,
+      bills: [VehicleBillEntry(billNumber: 'Vehicle system cash', amount: expectedPaise / 100)],
+    ));
+  });
+
+  List<VehicleCollectionModel> shortagesForPerson(String userId, DateTime start, DateTime end) =>
+      _vehicleCollections.where((v) => v.isTeamSettlement && (v.shortageSharesPaise[userId] ?? 0) > 0 &&
+        !DateTime(v.date.year, v.date.month, v.date.day).isBefore(DateTime(start.year, start.month, start.day)) &&
+        !DateTime(v.date.year, v.date.month, v.date.day).isAfter(DateTime(end.year, end.month, end.day))).toList()
+        ..sort((a,b) => b.date.compareTo(a.date));
 
   // --- Vehicle Collection Operations ---
   Future<void> saveVehicleCollection(VehicleCollectionModel entry) async {
@@ -10396,6 +10518,7 @@ _Daily Collection Pro Cash Verification_
     final dateStr = DateFormat('yyyy-MM-dd').format(date);
     try {
       return _vehicleCollections.firstWhere((v) {
+        if (v.isTeamSettlement) return false;
         final vDateStr = DateFormat('yyyy-MM-dd').format(v.date);
         final sameDate = vDateStr == dateStr;
         if (!sameDate) return false;
@@ -15102,10 +15225,15 @@ _Daily Collection Pro Cash Verification_
     required UserModel driver,
     DateTime? dispatchDate,
     String vehicleNo = '',
+    UserModel? secondDriver,
     String assignedBy = 'Office Staff',
     String? note,
   }) async {
     if (bills.isEmpty) return;
+    if (!driver.isDriver || !driver.isActive || (secondDriver != null && (!secondDriver.isDriver || !secondDriver.isActive || secondDriver.id == driver.id))) {
+      throw StateError('Choose two different active driver logins.');
+    }
+    if (secondDriver != null && vehicleNo.trim().isEmpty) throw StateError('Select a vehicle for this two-person team.');
     final now = DateTime.now();
     final dDate = dispatchDate ?? now;
     final salesBillByPendingId = {
@@ -15127,6 +15255,8 @@ _Daily Collection Pro Cash Verification_
         dispatchDate: dDate,
         driverId: driver.id,
         driverName: driver.plainName,
+        secondDriverId: secondDriver?.id ?? '',
+        secondDriverName: secondDriver?.plainName ?? '',
         vehicleNo: vehicleNo.trim(),
         status: 'assigned',
         assignedBy: assignedBy,
@@ -15220,7 +15350,7 @@ _Daily Collection Pro Cash Verification_
   }) {
     final matchingDispatches = {
       for (final d in _deliveryDispatches)
-        if (d.driverId == driver.id &&
+        if (d.includesDriver(driver.id) &&
             (includeCompleted || d.isActiveForDriver))
           d.pendingBillId: d,
     };
@@ -15338,7 +15468,7 @@ _Daily Collection Pro Cash Verification_
   List<PendingBillModel> getRoutePendingBillsForDriver(UserModel driver) {
     final activeDispatchIds = {
       for (final d in _deliveryDispatches)
-        if (d.driverId == driver.id && d.isActiveForDriver) d.pendingBillId,
+        if (d.includesDriver(driver.id) && d.isActiveForDriver) d.pendingBillId,
     };
     final allowedRoutes = driver.effectiveAssignedRouteIds.toSet();
     if (allowedRoutes.isEmpty) return const [];

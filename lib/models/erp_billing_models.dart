@@ -1223,6 +1223,8 @@ class DeliveryDispatchModel {
   final String driverId;
   final String driverName;
   final String vehicleNo;
+  final String secondDriverId;
+  final String secondDriverName;
   final String
   status; // 'assigned', 'delivered_paid', 'delivered_pending', 'pending_redelivery', 'cancelled'
   final String assignedBy;
@@ -1245,6 +1247,8 @@ class DeliveryDispatchModel {
     required this.driverId,
     required this.driverName,
     this.vehicleNo = '',
+    this.secondDriverId = '',
+    this.secondDriverName = '',
     this.status = 'assigned',
     this.assignedBy = 'Office Staff',
     required this.assignedAt,
@@ -1254,6 +1258,8 @@ class DeliveryDispatchModel {
   });
 
   String get id => pendingBillId;
+  bool includesDriver(String id) => id.isNotEmpty && (driverId == id || secondDriverId == id);
+  String get crewNames => secondDriverName.isEmpty ? driverName : '$driverName + $secondDriverName';
 
   bool get isActiveForDriver => status == 'assigned';
   bool get isDelivered =>
@@ -1280,6 +1286,8 @@ class DeliveryDispatchModel {
     String? driverId,
     String? driverName,
     String? vehicleNo,
+    String? secondDriverId,
+    String? secondDriverName,
     String? status,
     String? assignedBy,
     DateTime? assignedAt,
@@ -1301,6 +1309,8 @@ class DeliveryDispatchModel {
     driverId: driverId ?? this.driverId,
     driverName: driverName ?? this.driverName,
     vehicleNo: vehicleNo ?? this.vehicleNo,
+    secondDriverId: secondDriverId ?? this.secondDriverId,
+    secondDriverName: secondDriverName ?? this.secondDriverName,
     status: status ?? this.status,
     assignedBy: assignedBy ?? this.assignedBy,
     assignedAt: assignedAt ?? this.assignedAt,
@@ -1325,6 +1335,8 @@ class DeliveryDispatchModel {
     'driverId': driverId,
     'driverName': driverName,
     'vehicleNo': vehicleNo,
+    'secondDriverId': secondDriverId,
+    'secondDriverName': secondDriverName,
     'status': status,
     'assignedBy': assignedBy,
     'assignedAt': assignedAt.toIso8601String(),
@@ -1352,6 +1364,8 @@ class DeliveryDispatchModel {
         driverId: json['driverId'] as String? ?? '',
         driverName: json['driverName'] as String? ?? '',
         vehicleNo: json['vehicleNo'] as String? ?? '',
+        secondDriverId: json['secondDriverId'] as String? ?? '',
+        secondDriverName: json['secondDriverName'] as String? ?? '',
         status: json['status'] as String? ?? 'assigned',
         assignedBy: json['assignedBy'] as String? ?? 'Office Staff',
         assignedAt:

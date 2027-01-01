@@ -587,7 +587,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
 
   void _showHistoryModal(BuildContext context) {
     final provider = context.read<CollectionProvider>();
-    final history = provider.vehicleCollections;
+    final history = provider.vehicleCollections.where((v) => !v.isTeamSettlement).toList();
 
     showModalBottomSheet(
       context: context,

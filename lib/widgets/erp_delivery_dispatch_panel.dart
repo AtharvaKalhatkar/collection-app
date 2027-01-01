@@ -35,6 +35,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
 
   final Set<String> _selectedBillIds = {};
   String? _selectedDriverId;
+  String _secondDriverId = '';
   String _selectedVehicle = '';
   bool _dispatching = false;
 
@@ -79,6 +80,10 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     } else if (_selectedDriverId != null &&
         drivers.every((d) => d.id != _selectedDriverId)) {
       _selectedDriverId = drivers.isNotEmpty ? drivers.first.id : null;
+    }
+    if (_secondDriverId == _selectedDriverId ||
+        !drivers.any((d) => d.id == _secondDriverId)) {
+      _secondDriverId = '';
     }
     if (_selectedVehicle.isEmpty && provider.vehicles.isNotEmpty) {
       _selectedVehicle = provider.vehicles.first;
@@ -401,7 +406,24 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                               ),
                             )
                             .toList(),
-                        onChanged: (v) => setState(() => _selectedDriverId = v),
+                        onChanged: (v) => setState(() {
+                          _selectedDriverId = v;
+                          if (_secondDriverId == v) _secondDriverId = '';
+                        }),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 230,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('disp_second_${_selectedDriverId}_$_secondDriverId'),
+                        initialValue: drivers.any((d) => d.id == _secondDriverId) ? _secondDriverId : '',
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Second person (driver login)', border: OutlineInputBorder()),
+                        items: [
+                          const DropdownMenuItem(value: '', child: Text('None — one person')),
+                          ...drivers.where((d) => d.id != _selectedDriverId).map((d) => DropdownMenuItem(value: d.id, child: Text(d.plainName))),
+                        ],
+                        onChanged: (v) => setState(() => _secondDriverId = v ?? ''),
                       ),
                     ),
                     SizedBox(
@@ -451,9 +473,11 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                               );
                               final assignedCount = visibleSelected.length;
                               setState(() => _dispatching = true);
+                              try {
                               await provider.dispatchBillsToDriver(
                                 bills: visibleSelected,
                                 driver: driver,
+                                secondDriver: drivers.where((d) => d.id == _secondDriverId).firstOrNull,
                                 dispatchDate: _selectedDate,
                                 vehicleNo: _selectedVehicle,
                                 assignedBy:
@@ -461,6 +485,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                     'Office Staff',
                                 note: _noteCtrl.text.trim(),
                               );
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                setState(() => _dispatching = false);
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))));
+                                return;
+                              }
                               if (!mounted) return;
                               setState(() {
                                 _selectedBillIds.clear();
@@ -687,7 +717,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        '${disp.vehicleNo.isNotEmpty ? "${disp.vehicleNo} • " : ""}${disp.driverName} (${_statusTag(disp)})',
+                                        '${disp.vehicleNo.isNotEmpty ? "${disp.vehicleNo} • " : ""}${disp.crewNames} (${_statusTag(disp)})',
                                         style: const TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w800,
@@ -781,7 +811,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                   ? 'No Vehicle'
                   : d.vehicleNo.trim();
               final datePart = DateFormat('yyyy-MM-dd').format(d.dispatchDate);
-              return '$datePart|$veh|${d.driverId}';
+              return '$datePart|$veh|${d.driverId}|${d.secondDriverId}';
             }
 
             final Map<String, List<DeliveryDispatchModel>> grouped = {};
@@ -794,12 +824,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                 final db = grouped[b]!.first;
                 final dateCmp = db.dispatchDate.compareTo(da.dispatchDate);
                 if (dateCmp != 0) return dateCmp;
-                if (da.driverId == highlightDriverId &&
-                    db.driverId != highlightDriverId) {
+                if (da.includesDriver(highlightDriverId ?? '') &&
+                    !db.includesDriver(highlightDriverId ?? '')) {
                   return -1;
                 }
-                if (db.driverId == highlightDriverId &&
-                    da.driverId != highlightDriverId) {
+                if (db.includesDriver(highlightDriverId ?? '') &&
+                    !da.includesDriver(highlightDriverId ?? '')) {
                   return 1;
                 }
                 return da.vehicleNo.compareTo(db.vehicleNo);
@@ -1095,7 +1125,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                           0.0),
                                 );
                                 final isHighlighted =
-                                    first.driverId == highlightDriverId;
+                                    first.includesDriver(highlightDriverId ?? '');
 
                                 return Container(
                                   decoration: BoxDecoration(
@@ -1137,7 +1167,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                             const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(
-                                                '${DateFormat("dd MMM").format(first.dispatchDate)} • $vehLabel • ${first.driverName} • ${list.length} bill(s) • ${CurrencyFormatter.format(driverTotal)}',
+                                                '${DateFormat("dd MMM").format(first.dispatchDate)} • $vehLabel • ${first.crewNames} • ${list.length} bill(s) • ${CurrencyFormatter.format(driverTotal)}',
                                                 style: const TextStyle(
                                                   fontWeight: FontWeight.w800,
                                                   fontSize: 12.5,
@@ -1181,7 +1211,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   SalesInvoicePdfService.printOrDownloadDriverTripSheet(
                                                     context,
                                                     driverName:
-                                                        first.driverName,
+                                                        first.crewNames,
                                                     vehicleNo: first.vehicleNo,
                                                     dispatchDate:
                                                         first.dispatchDate,

@@ -64,6 +64,12 @@ class VehicleCollectionModel {
   final String? remarks;
   final Map<String, int>? denominations;
   final DateTime createdAt;
+  final bool isTeamSettlement;
+  final double? actualCash;
+  final Map<String, String> crewNames;
+  final Map<String, int> shortageSharesPaise;
+  final Map<String, int> receiptCashPaise;
+  final String confirmedById;
 
   VehicleCollectionModel({
     required this.id,
@@ -78,6 +84,12 @@ class VehicleCollectionModel {
     this.remarks,
     this.denominations,
     DateTime? createdAt,
+    this.isTeamSettlement = false,
+    this.actualCash,
+    this.crewNames = const {},
+    this.shortageSharesPaise = const {},
+    this.receiptCashPaise = const {},
+    this.confirmedById = '',
   })  : expenses = expenses ??
             ((expenseAmount != null && expenseAmount > 0)
                 ? [VehicleExpenseEntry(type: expenseType ?? 'CNG', amount: expenseAmount)]
@@ -131,6 +143,12 @@ class VehicleCollectionModel {
       'remarks': remarks,
       'denominations': denominations,
       'createdAt': createdAt.toIso8601String(),
+      'isTeamSettlement': isTeamSettlement,
+      'actualCash': actualCash,
+      'crewNames': crewNames,
+      'shortageSharesPaise': shortageSharesPaise,
+      'receiptCashPaise': receiptCashPaise,
+      'confirmedById': confirmedById,
     };
   }
 
@@ -156,6 +174,18 @@ class VehicleCollectionModel {
     }
 
     return VehicleCollectionModel(
+      isTeamSettlement: json['isTeamSettlement'] == true,
+      actualCash: (json['actualCash'] as num?)?.toDouble(),
+      crewNames: (json['crewNames'] as Map? ?? {}).map(
+        (k, v) => MapEntry(k.toString(), v.toString()),
+      ),
+      shortageSharesPaise: (json['shortageSharesPaise'] as Map? ?? {}).map(
+        (k, v) => MapEntry(k.toString(), (v as num).toInt()),
+      ),
+      receiptCashPaise: (json['receiptCashPaise'] as Map? ?? {}).map(
+        (k, v) => MapEntry(k.toString(), (v as num).toInt()),
+      ),
+      confirmedById: json['confirmedById'] as String? ?? '',
       id: json['id'] as String,
       date: DateTime.parse(json['date'] as String),
       vehicleNo: json['vehicleNo'] as String? ?? 'MH 14 HG 2426',

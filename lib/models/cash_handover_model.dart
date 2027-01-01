@@ -1,5 +1,8 @@
 class CashHandoverModel {
   final String id;
+  final String vehicleNo;
+  final String collectorId;
+  final Map<String, int> receiptCashPaise;
   final DateTime date;
   final String businessName;
   final String salesmanName;
@@ -19,6 +22,9 @@ class CashHandoverModel {
 
   CashHandoverModel({
     required this.id,
+    this.vehicleNo = '',
+    this.collectorId = '',
+    this.receiptCashPaise = const {},
     required this.date,
     required this.businessName,
     required this.salesmanName,
@@ -44,6 +50,9 @@ class CashHandoverModel {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'vehicleNo': vehicleNo,
+      'collectorId': collectorId,
+      'receiptCashPaise': receiptCashPaise,
       'date': date.toIso8601String(),
       'businessName': businessName,
       'salesmanName': salesmanName,
@@ -66,6 +75,11 @@ class CashHandoverModel {
   factory CashHandoverModel.fromJson(Map<String, dynamic> json) {
     return CashHandoverModel(
       id: json['id'] as String,
+      vehicleNo: json['vehicleNo'] as String? ?? '',
+      collectorId: json['collectorId'] as String? ?? '',
+      receiptCashPaise: (json['receiptCashPaise'] as Map? ?? {}).map(
+        (k, v) => MapEntry(k.toString(), (v as num).toInt()),
+      ),
       date: DateTime.parse(json['date'] as String),
       businessName: json['businessName'] as String? ?? 'All',
       salesmanName: json['salesmanName'] as String? ?? 'Akash',

@@ -161,6 +161,8 @@ class CollectionModel {
   final Map<int, int>? cashDenominations;
   final Map<int, int>? cashReturnedDenominations;
   final String salesmanName;
+  final String collectorId;
+  final String vehicleNo;
   final DateTime collectedAt;
   final DateTime billDate;
 
@@ -207,6 +209,8 @@ class CollectionModel {
     Map<int, int>? cashDenominations,
     Map<int, int>? cashReturnedDenominations,
     this.salesmanName = 'Akash',
+    this.collectorId = '',
+    this.vehicleNo = '',
     DateTime? collectedAt,
     DateTime? billDate,
   }) : receivedAmount = collectedAmount,
@@ -348,6 +352,8 @@ class CollectionModel {
           (denomination, count) => MapEntry(denomination.toString(), count),
         ),
       'salesmanName': salesmanName,
+      'collectorId': collectorId,
+      'vehicleNo': vehicleNo,
       'collectedAt': collectedAt.toIso8601String(),
       'billDate': billDate.toIso8601String(),
     };
@@ -362,11 +368,13 @@ class CollectionModel {
       ..remove('receiptStatus')
       ..remove('discountAmount')
       ..remove('advanceCredited');
+    json.remove('collectorId');
+    json.remove('vehicleNo');
     json.remove('interFirmJournals');
     json.remove('isAccountingReceipt');
     json.remove('isConsolidatedCash');
     json.remove('chequeClearedAt');
-    if (chequeClearedAt != null ||
+    if (vehicleNo.isNotEmpty || collectorId.isNotEmpty || chequeClearedAt != null ||
         isConsolidatedCash ||
         isAccountingReceipt ||
         hasInterFirmJournals ||
@@ -377,6 +385,8 @@ class CollectionModel {
         discountAmount > 0.0001 ||
         advanceCredited > 0.0001) {
       final metadata = {
+        'collectorId': collectorId,
+        'vehicleNo': vehicleNo,
         'billingType': billingType.name,
         'remarks': remarks,
         'cashDenominations': cashDenominations?.map(
@@ -456,6 +466,8 @@ class CollectionModel {
     final singlePhoto = json['photoBase64'] as String?;
 
     return CollectionModel(
+      collectorId: (metadata?['collectorId'] ?? json['collectorId']) as String? ?? '',
+      vehicleNo: (metadata?['vehicleNo'] ?? json['vehicleNo']) as String? ?? '',
       chequeClearedAt: DateTime.tryParse(
         (metadata?['chequeClearedAt'] ?? json['chequeClearedAt'])?.toString() ??
             '',
@@ -622,6 +634,8 @@ class CollectionModel {
     Map<int, int>? cashReturnedDenominations,
     bool clearCashReturnedDenominations = false,
     String? salesmanName,
+    String? collectorId,
+    String? vehicleNo,
     DateTime? collectedAt,
     DateTime? billDate,
   }) {
@@ -670,6 +684,8 @@ class CollectionModel {
           ? null
           : (cashReturnedDenominations ?? this.cashReturnedDenominations),
       salesmanName: salesmanName ?? this.salesmanName,
+      collectorId: collectorId ?? this.collectorId,
+      vehicleNo: vehicleNo ?? this.vehicleNo,
       collectedAt: collectedAt ?? this.collectedAt,
       billDate: billDate ?? this.billDate,
     );

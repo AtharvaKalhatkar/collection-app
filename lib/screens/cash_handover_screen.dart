@@ -1,3 +1,4 @@
+import 'vehicle_team_report_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -275,7 +276,17 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     final handover = _buildModel(provider);
 
     setState(() => _isSaving = true);
-    await provider.saveCashHandover(handover);
+    try {
+      await provider.saveCashHandover(handover);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.toString().replaceFirst('Bad state: ', '')),
+        ));
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _existingHandoverId = handover.id;
@@ -429,7 +440,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        '${h.salesmanName} • $reportDayStr',
+                                        '${h.vehicleNo.isEmpty ? '' : '${h.vehicleNo} • '}${h.salesmanName} • $reportDayStr',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
@@ -727,6 +738,11 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (currentUser?.isSuperAdmin == true || currentUser?.isOffice == true)
+              Padding(padding: const EdgeInsets.only(bottom: 12), child: FilledButton.icon(
+                key: const ValueKey('open_vehicle_reports'),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VehicleTeamReportScreen())),
+                icon: const Icon(Icons.local_shipping), label: const Text('Vehicle reports & person shortages'))),
             // Filter Bar: Date & Firm Selectors
             Container(
               padding: const EdgeInsets.all(12),

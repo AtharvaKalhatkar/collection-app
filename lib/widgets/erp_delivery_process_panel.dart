@@ -90,7 +90,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
       if (!_allDates && !_isSameDay(d.dispatchDate, _selectedDate)) {
         return false;
       }
-      if (_selectedDriverId != 'ALL' && d.driverId != _selectedDriverId) {
+      if (_selectedDriverId != 'ALL' && !d.includesDriver(_selectedDriverId)) {
         return false;
       }
       return true;
@@ -152,7 +152,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
               activeFirm) {
         return false;
       }
-      if (_selectedDriverId != 'ALL' && d.driverId != _selectedDriverId) {
+      if (_selectedDriverId != 'ALL' && !d.includesDriver(_selectedDriverId)) {
         return false;
       }
       if (_selectedVehicleFilter != 'AUTO' &&
