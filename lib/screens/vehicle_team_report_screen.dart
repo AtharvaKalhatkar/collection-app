@@ -124,7 +124,7 @@ class _VehicleTeamReportScreenState extends State<VehicleTeamReportScreen> {
           content: Text(
             admin
                 ? 'Vehicle cash confirmed. Shortage totals updated.'
-                : 'Your report was submitted under $_vehicle.',
+                : 'Report submitted under $_vehicle. Pending deliveries returned to office for reassignment.',
           ),
         ),
       );
@@ -169,6 +169,22 @@ class _VehicleTeamReportScreenState extends State<VehicleTeamReportScreen> {
       _vehicle = vehicles.firstOrNull;
       _reset();
     }
+    final deliveryRun = p.deliveryDispatches
+        .where(
+          (d) =>
+              VehicleTeamReportService.sameDay(d.dispatchDate, _date) &&
+              VehicleTeamReportService.vehicleKey(d.vehicleNo) ==
+                  VehicleTeamReportService.vehicleKey(_vehicle ?? '') &&
+              (admin || d.includesDriver(user.id)),
+        )
+        .toList();
+    final deliveredCount = deliveryRun.where((d) => d.isDelivered).length;
+    final pendingCount = deliveryRun
+        .where((d) => !d.isDelivered && !d.isCancelled)
+        .length;
+    final cancelledCount = deliveryRun.where((d) => d.isCancelled).length;
+    final runSubmitted =
+        deliveryRun.isNotEmpty && deliveryRun.every(p.isDispatchReported);
     final crew = _vehicle == null
         ? <String, String>{}
         : p.vehicleCrew(_date, _vehicle!);
@@ -293,6 +309,41 @@ class _VehicleTeamReportScreenState extends State<VehicleTeamReportScreen> {
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
+            if (!admin && deliveryRun.isNotEmpty) ...[
+              Card(
+                key: const ValueKey('vehicle_delivery_summary'),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Delivery report',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          Text('Delivered: $deliveredCount'),
+                          Text('Pending delivery: $pendingCount'),
+                          if (cancelledCount > 0)
+                            Text('Cancelled: $cancelledCount'),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        runSubmitted
+                            ? 'Report submitted. Pending deliveries are with office for reassignment.'
+                            : 'Submit this report to finish this run. Pending deliveries automatically return to office for reassignment; delivered bills go for office checking.',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Text(
               '${admin ? 'Vehicle system cash' : 'Your system cash'}: ${CurrencyFormatter.format(expected)}',
               style: Theme.of(context).textTheme.titleLarge,

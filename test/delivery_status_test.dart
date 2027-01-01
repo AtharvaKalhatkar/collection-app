@@ -221,6 +221,31 @@ void main() {
       expect(p.allPendingBills.length, 2);
     },
   );
+  test('after-midnight report opens the unfinished run and returns pending bills to office', () async {
+    await setup();
+    await reportDelivered();
+    final afterMidnight = day.add(const Duration(days: 1, minutes: 10));
+    expect(p.driverReportDate(driver, now: afterMidnight), day);
+    await p.submitVehicleReport(date: p.driverReportDate(driver, now: afterMidnight), vehicle: 'MH 14 1', countedCash: 0);
+    expect(p.getDispatchedBillsForDriver(driver, includeCompleted: true), isEmpty);
+    expect(p.getDispatchForBill('B')!.isPendingReassign, isTrue);
+    expect(p.getDispatchForBill('A')!.isDelivered, isTrue);
+    expect(p.cashHandovers.single.deliveryBills.length, 2);
+    expect(p.driverReportDate(driver, now: afterMidnight), DateTime(2027, 1, 2));
+    // Tomorrow's assignments must not move the report date into the future.
+    p.setCurrentUser(office);
+    await p.dispatchBillsToDriver(bills: [pending('B')], driver: driver, vehicleNo: 'MH 14 1', dispatchDate: day.add(const Duration(days: 2)));
+    expect(p.driverReportDate(driver, now: afterMidnight), DateTime(2027, 1, 2));
+  });
+  test('current-day collections retain their date instead of entering the older run report', () async {
+    await setup();
+    final today = day.add(const Duration(days: 1));
+    p.setCurrentUser(driver);
+    await p.recordCollectionForPendingBill(pendingBill: p.getPendingBillById('A')!, collectedAmount: 10,
+      paymentMode: PaymentMode.cash, collectionDate: today);
+    expect(p.driverReportDate(driver, now: today), today);
+    expect(p.getDispatchForBill('B')!.reportSubmittedAt, isNull);
+  });
   test(
     'a submitted legacy report clears old assignments but not newer reassignments',
     () async {

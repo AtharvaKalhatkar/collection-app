@@ -10473,6 +10473,24 @@ _Daily Collection Pro Cash Verification_
         .trim();
   }
 
+  /// Keep report dates aligned with the run, including submissions after midnight.
+  /// Never move today's receipts into yesterday's cash report.
+  DateTime driverReportDate(UserModel driver, {DateTime? now}) {
+    final current = now ?? DateTime.now();
+    final today = DateTime(current.year, current.month, current.day);
+    final hasTodaysWork = _deliveryDispatches.any((d) =>
+        d.includesDriver(driver.id) && VehicleTeamReportService.sameDay(d.dispatchDate, today)) ||
+        _collections.any((c) => VehicleTeamReportService.sameDay(c.collectedAt, today) &&
+          (c.collectorId == driver.id || (c.collectorId.isEmpty && _matchesStaff(c.salesmanName, driver.plainName))));
+    if (hasTodaysWork) return today;
+    final unfinished = _deliveryDispatches.where((d) => d.includesDriver(driver.id) &&
+        !isDispatchReported(d) && !DateTime(d.dispatchDate.year, d.dispatchDate.month, d.dispatchDate.day).isAfter(today)).toList()
+      ..sort((a, b) => b.dispatchDate.compareTo(a.dispatchDate));
+    if (unfinished.isEmpty) return today;
+    final date = unfinished.first.dispatchDate;
+    return DateTime(date.year, date.month, date.day);
+  }
+
   // Vehicle reports preserve each collector's receipt ownership and aggregate once.
   List<DeliveryDispatchModel> vehicleAssignments(DateTime date, {String? driverId}) =>
       _deliveryDispatches.where((d) => !d.isCancelled && d.vehicleNo.trim().isNotEmpty &&

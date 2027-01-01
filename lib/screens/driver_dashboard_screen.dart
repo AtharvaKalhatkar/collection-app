@@ -2136,16 +2136,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
   void _openSubmitReportScreen(BuildContext context, UserModel user) {
     final provider = context.read<CollectionProvider>();
-    if (provider.vehicleAssignments(DateTime.now(), driverId: user.id).isNotEmpty ||
-        provider.vehicleNumbersForDate(DateTime.now(), collectorId: user.id).isNotEmpty) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const VehicleTeamReportScreen()));
+    final reportDate = provider.driverReportDate(user);
+    if (provider.vehicleAssignments(reportDate, driverId: user.id).isNotEmpty ||
+        provider.vehicleNumbersForDate(reportDate, collectorId: user.id).isNotEmpty) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => VehicleTeamReportScreen(initialDate: reportDate)));
       return;
     }
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => CashHandoverScreen(
-          initialDate: DateTime.now(),
+          initialDate: reportDate,
           initialBusiness: 'All',
           initialStaffName: user.plainName,
           isSubmitReportFlow: true,
@@ -2160,8 +2161,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     UserModel user,
     double total,
   ) {
+    final reportDate = provider.driverReportDate(user);
     final existing = provider.getLatestReportForStaff(
-      DateTime.now(),
+      reportDate,
       staffName: user.plainName,
       business: 'All',
     );
@@ -2178,7 +2180,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         label: Text(
           submitted
               ? 'Submitted • ${CurrencyFormatter.format(existing.totalCounted)}'
-              : 'Submit Report (${CurrencyFormatter.format(total)})',
+              : DateUtils.isSameDay(reportDate, DateTime.now())
+              ? 'Submit Report (${CurrencyFormatter.format(total)})'
+              : 'Submit Report • ${DateFormat('dd MMM').format(reportDate)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
