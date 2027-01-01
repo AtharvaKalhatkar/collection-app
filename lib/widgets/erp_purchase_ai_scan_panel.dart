@@ -271,10 +271,39 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     }
   }
 
+  void _setActiveFirm(String nextFirm, {bool notifyHub = true}) {
+    final norm = CollectionProvider.normalizeFirmName(nextFirm);
+    final resolvedFirm = norm.isNotEmpty ? norm : nextFirm;
+    final previousFirm = _firm;
+    var clearStaleSupplier = false;
+    final typedSupplier = _supplierCtrl.text.trim().toLowerCase();
+    if (typedSupplier.isNotEmpty && previousFirm != resolvedFirm) {
+      final provider = context.read<CollectionProvider>();
+      final existsInNext = provider
+          .allKnownPurchasePartiesForFirm(resolvedFirm)
+          .any((p) => p.name.trim().toLowerCase() == typedSupplier);
+      final existsInPrev = provider
+          .allKnownPurchasePartiesForFirm(previousFirm)
+          .any((p) => p.name.trim().toLowerCase() == typedSupplier);
+      clearStaleSupplier = existsInPrev && !existsInNext;
+    }
+    if (_firm == resolvedFirm && !clearStaleSupplier) return;
+    setState(() {
+      _firm = resolvedFirm;
+      if (clearStaleSupplier) {
+        _supplierCtrl.clear();
+        _gstinCtrl.clear();
+      }
+    });
+    if (notifyHub && widget.firmNotifier?.value != resolvedFirm) {
+      widget.firmNotifier?.value = resolvedFirm;
+    }
+  }
+
   void _onExternalFirmChanged() {
     final nextFirm = widget.firmNotifier?.value;
-    if (!mounted || nextFirm == null || _firm == nextFirm) return;
-    setState(() => _firm = nextFirm);
+    if (!mounted || nextFirm == null) return;
+    _setActiveFirm(nextFirm, notifyHub: false);
   }
 
   @override
@@ -409,8 +438,6 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       );
 
       if (!mounted || epoch != _scanEpoch) return;
-      final knownSuppliers =
-          context.read<CollectionProvider>().allKnownPurchaseParties;
 
       if (!aiResult.success) {
         setState(() {
@@ -428,13 +455,17 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       }
       _rows.clear();
 
+      final detectedFirm = aiResult.firmHint ?? _firm;
+      final knownSuppliers = context
+          .read<CollectionProvider>()
+          .allKnownPurchasePartiesForFirm(detectedFirm);
       final matchedSupplier = PurchaseBillAiService.matchSupplierParty(
         supplierName: aiResult.supplierName,
         supplierGstin: aiResult.supplierGstin,
         knownSuppliers: knownSuppliers,
       );
 
-      _firm = aiResult.firmHint ?? _firm;
+      _firm = detectedFirm;
       _billNoCtrl.text = (aiResult.billNumber ?? '').trim();
       _invoiceDate = aiResult.billDate;
       _dateCtrl.text = aiResult.billDate != null
@@ -1026,8 +1057,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final knownSuppliers =
-        context.watch<CollectionProvider>().allKnownPurchaseParties;
+    final knownSuppliers = context
+        .watch<CollectionProvider>()
+        .allKnownPurchasePartiesForFirm(_firm);
     final actionRows = _rows.where((r) => r.needsUserAction).toList();
     final readyRows = _rows.where((r) => !r.needsUserAction).toList();
     final includedRows = _rows.where((r) => r.included).toList();
@@ -1717,8 +1749,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               ],
               onChanged: (v) {
                 final next = v ?? OrderCatalogService.purva;
-                setState(() => _firm = next);
-                widget.firmNotifier?.value = next;
+                _setActiveFirm(next);
               },
             ),
           ),

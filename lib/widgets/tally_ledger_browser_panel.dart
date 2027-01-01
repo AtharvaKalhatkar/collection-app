@@ -178,7 +178,9 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
   Future<void> _openCreateLedger() async {
     await AddPartyDialog.show(
       context,
-      initialFirm: _firmFilter == 'All' ? 'Purva Enterprises' : _firmFilter,
+      initialFirm:
+          widget.firmNotifier?.value ??
+          (_firmFilter == 'All' ? 'Purva Enterprises' : _firmFilter),
       allowTypeSwitch: true,
       initialGroupName:
           _groupFilter == 'All Groups' ? null : _groupFilter,

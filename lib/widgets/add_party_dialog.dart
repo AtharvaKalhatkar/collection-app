@@ -158,7 +158,8 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   @override
   void initState() {
     super.initState();
-    _firm = widget.initialFirm;
+    final normInitialFirm = CollectionProvider.normalizeFirmName(widget.initialFirm);
+    _firm = normInitialFirm.isNotEmpty ? normInitialFirm : 'Purva Enterprises';
     final provider = context.read<CollectionProvider>();
 
     _linkedLedger = widget.existingLedger;
@@ -210,7 +211,8 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
 
     if (_linkedLedger != null) {
       final l = _linkedLedger!;
-      _firm = l.firm;
+      final normFirm = CollectionProvider.normalizeFirmName(l.firm);
+      if (normFirm.isNotEmpty) _firm = normFirm;
       _nameCtrl.text = l.name;
       _aliasCtrl.text = l.alias;
       _mailingNameCtrl.text = l.mailingName;
@@ -257,7 +259,8 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       }
     } else if (_linkedSupplier != null) {
       final p = _linkedSupplier!;
-      _firm = p.firm;
+      final normFirm = CollectionProvider.normalizeFirmName(p.firm);
+      if (normFirm.isNotEmpty) _firm = normFirm;
       _nameCtrl.text = p.name;
       _mailingNameCtrl.text = p.name;
       _gstinCtrl.text = p.gstin;
@@ -899,6 +902,83 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             onTap: () => _activateSelector('group', provider),
           ),
         ),
+        if (!isDebtor) ...[
+          const SizedBox(height: 6),
+          TallyFieldRow(
+            label: 'Company / Firm',
+            labelWidth: 138,
+            subHint: '(F3: Switch)',
+            valueWidget: ExcludeFocus(
+              child: Row(
+                children: [
+                  for (final firmOpt in const [
+                    'Purva Enterprises',
+                    'Manas Sales',
+                  ]) ...[
+                    Expanded(
+                      child: InkWell(
+                        key: ValueKey(
+                          firmOpt == 'Purva Enterprises'
+                              ? 'add_party_firm_purva_btn'
+                              : 'add_party_firm_manas_btn',
+                        ),
+                        onTap: () => setState(() => _firm = firmOpt),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _firm == firmOpt
+                                ? TallyPalette.navyHeader
+                                : Colors.white,
+                            border: Border.all(
+                              color: _firm == firmOpt
+                                  ? TallyPalette.navyHeader
+                                  : const Color(0xFF94A3B8),
+                              width: _firm == firmOpt ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _firm == firmOpt
+                                    ? Icons.radio_button_checked
+                                    : Icons.radio_button_unchecked,
+                                size: 13,
+                                color: _firm == firmOpt
+                                    ? Colors.white
+                                    : TallyPalette.textMuted,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  firmOpt,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: _firm == firmOpt
+                                        ? Colors.white
+                                        : TallyPalette.textDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (firmOpt == 'Purva Enterprises')
+                      const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
         if (isParty) ...[
           const SizedBox(height: 6),
           TallyFieldRow(

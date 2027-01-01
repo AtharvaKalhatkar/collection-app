@@ -1715,94 +1715,40 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       );
       return;
     }
-    final routes = activeBills
+    final res = await ErpOrderBillingSheetDialog.show(
+      context,
+      firmName: _activeFirm,
+      bills: activeBills,
+      initialStep: 0,
+      titleOverride: 'LOAD SHEET & BILL ADJUSTMENT  •  ${_activeFirm.toUpperCase()}',
+    );
+    if (res == null || !mounted) return;
+    final billsForSheet = res.updatedBills.isNotEmpty
+        ? res.updatedBills
+        : activeBills;
+    final routes = billsForSheet
         .map((b) => MarathiSearchHelper.toEnglishDisplay(b.routeName).trim())
         .where((r) => r.isNotEmpty)
         .toSet()
         .join(', ');
     final lsCfg = context.read<CollectionProvider>().erpSettings.loadSheet;
-    bool includeItem = lsCfg.includeItemSheetByDefault;
-    bool includeBilling = lsCfg.includeBillingSheetByDefault;
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dlgCtx) => StatefulBuilder(
-        builder: (_, setDlgState) => AlertDialog(
-          title: Text(
-            'Generate Load Sheet (${activeBills.length} Bill${activeBills.length == 1 ? '' : 's'})',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Firm: $_activeFirm',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-              ),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: includeItem,
-                title: const Text('Loading Item Sheet (Cartons + Loose PCS)'),
-                onChanged: (v) => setDlgState(() => includeItem = v == true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: includeBilling,
-                title: const Text(
-                  'Loading Billing Sheet (Invoice No, Party, Amount)',
-                ),
-                onChanged: (v) => setDlgState(() => includeBilling = v == true),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dlgCtx, null),
-              child: const Text('Cancel'),
-            ),
-            OutlinedButton.icon(
-              onPressed: (!includeItem && !includeBilling)
-                  ? null
-                  : () => Navigator.pop(dlgCtx, 'share'),
-              icon: const Icon(Icons.share_rounded, size: 16),
-              label: const Text('Share PDF'),
-            ),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: TallyPalette.navyHeader,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: (!includeItem && !includeBilling)
-                  ? null
-                  : () => Navigator.pop(dlgCtx, 'print'),
-              icon: const Icon(Icons.print_rounded, size: 16),
-              label: const Text('Print Load Sheet'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (action == 'print') {
+    if (res.printLoadSheetNow) {
       await LoadSheetPdfService.previewOrPrintLoadSheet(
         context,
         firmName: _activeFirm,
-        bills: activeBills,
-        includeItemSheet: includeItem,
-        includeBillingSheet: includeBilling,
+        bills: billsForSheet,
+        includeItemSheet: res.includeItemSheet,
+        includeBillingSheet: res.includeBillingSheet,
         routeLabel: routes.isEmpty ? null : routes,
         settingsOverride: lsCfg,
       );
-    } else if (action == 'share') {
+    } else if (res.shareLoadSheetNow) {
       await LoadSheetPdfService.shareLoadSheetPdf(
         context,
         firmName: _activeFirm,
-        bills: activeBills,
-        includeItemSheet: includeItem,
-        includeBillingSheet: includeBilling,
+        bills: billsForSheet,
+        includeItemSheet: res.includeItemSheet,
+        includeBillingSheet: res.includeBillingSheet,
         routeLabel: routes.isEmpty ? null : routes,
         settingsOverride: lsCfg,
       );

@@ -221,8 +221,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     final out = <_NotePartyOption>[];
     final seen = <String>{};
     if (_isDebit) {
-      for (final p in _provider.allKnownPurchaseParties) {
-        if (p.firm.isNotEmpty && p.firm != _firm) continue;
+      for (final p in _provider.allKnownPurchasePartiesForFirm(_firm)) {
         if (!_matchesParty(p.name, q)) continue;
         final key = p.name.trim().toLowerCase();
         if (key.isEmpty || !seen.add(key)) continue;

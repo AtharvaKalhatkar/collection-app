@@ -2129,7 +2129,7 @@ void main() {
         expect(billA.items.single.totalUnits, equals(14));
         expect(billB.items.single.totalUnits, equals(10));
 
-        // Open Sales Register -> Select All -> Load Sheet (2) -> Print Load Sheet
+        // Open Sales Register -> Select All -> Load Sheet (2) -> Full Editable Load Sheet Modal -> Edit qty -> Save -> Generate PDF
         await tester.tap(find.text('Register (2)'));
         await tester.pumpAndSettle();
         await tester.tap(
@@ -2139,9 +2139,34 @@ void main() {
         expect(find.text('Load Sheet (2)'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('sales_reg_load_sheet_btn')));
         await tester.pumpAndSettle();
-        expect(find.text('Generate Load Sheet (2 Bills)'), findsOneWidget);
-        await tester.tap(find.text('Print Load Sheet'));
+        expect(
+          find.textContaining('LOAD SHEET & BILL ADJUSTMENT'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('sfa_continue_to_billing_btn')), findsNothing);
+
+        // Adjust billA qty 14 -> 12 in Step 2 -> verify auto-save on Generate Load Sheet updates bill AND restores 2 units to stock!
+        final stockBeforeBillEdit = OrderCatalogService.getLiveStock(
+          ordA.items.single.productId,
+        );
+        await tester.tap(find.byKey(const ValueKey('sfa_continue_products_btn')));
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(ValueKey('sfa_sku_qty_input_${billA.id}__$itemKey')),
+          '12',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
+        );
+        await tester.pumpAndSettle();
+        final updatedBillA = provider.salesBills.firstWhere((b) => b.id == billA.id);
+        expect(updatedBillA.totalUnits, equals(12));
+        expect(
+          OrderCatalogService.getLiveStock(ordA.items.single.productId),
+          closeTo(stockBeforeBillEdit + 2.0, 0.001),
+        );
       },
     );
 

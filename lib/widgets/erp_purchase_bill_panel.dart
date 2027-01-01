@@ -174,19 +174,48 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
-  void _onExternalFirmChanged() {
-    final nextFirm = widget.firmNotifier?.value;
-    if (!mounted || nextFirm == null) return;
-    if (_firm == nextFirm &&
-        _importFirm == nextFirm &&
-        _selectedPurchaseRegIds.isEmpty) {
+  void _setActiveFirm(String nextFirm, {bool notifyHub = true}) {
+    final norm = CollectionProvider.normalizeFirmName(nextFirm);
+    final resolvedFirm = norm.isNotEmpty ? norm : nextFirm;
+    final previousFirm = _firm;
+    var clearStaleSupplier = false;
+    final typedSupplier = _supplierController.text.trim().toLowerCase();
+    if (_editingBill == null &&
+        typedSupplier.isNotEmpty &&
+        previousFirm != resolvedFirm) {
+      final provider = context.read<CollectionProvider>();
+      final existsInNext = provider
+          .allKnownPurchasePartiesForFirm(resolvedFirm)
+          .any((p) => p.name.trim().toLowerCase() == typedSupplier);
+      final existsInPrev = provider
+          .allKnownPurchasePartiesForFirm(previousFirm)
+          .any((p) => p.name.trim().toLowerCase() == typedSupplier);
+      clearStaleSupplier = existsInPrev && !existsInNext;
+    }
+    if (_firm == resolvedFirm &&
+        _importFirm == resolvedFirm &&
+        _selectedPurchaseRegIds.isEmpty &&
+        !clearStaleSupplier) {
       return;
     }
     setState(() {
-      _firm = nextFirm;
-      _importFirm = nextFirm;
+      _firm = resolvedFirm;
+      _importFirm = resolvedFirm;
       _selectedPurchaseRegIds.clear();
+      if (clearStaleSupplier) {
+        _supplierController.clear();
+        _gstinController.clear();
+      }
     });
+    if (notifyHub && widget.firmNotifier?.value != resolvedFirm) {
+      widget.firmNotifier?.value = resolvedFirm;
+    }
+  }
+
+  void _onExternalFirmChanged() {
+    final nextFirm = widget.firmNotifier?.value;
+    if (!mounted || nextFirm == null) return;
+    _setActiveFirm(nextFirm, notifyHub: false);
   }
 
   @override
@@ -209,11 +238,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       widget.firmNotifier?.addListener(_onExternalFirmChanged);
       final nextFirm = widget.firmNotifier?.value;
       if (nextFirm != null) {
-        setState(() {
-          _firm = nextFirm;
-          _importFirm = nextFirm;
-          _selectedPurchaseRegIds.clear();
-        });
+        _setActiveFirm(nextFirm, notifyHub: false);
       }
     }
   }
@@ -258,11 +283,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       allowTypeSwitch: false,
     );
     if (!mounted) return;
-    if (res?.supplier != null) {
+    final created = res?.supplier;
+    if (created != null) {
+      final createdFirm = CollectionProvider.normalizeFirmName(created.firm);
+      if (createdFirm.isNotEmpty && createdFirm != _firm) {
+        _setActiveFirm(createdFirm);
+      }
       setState(() {
-        _supplierController.text = res!.supplier!.name;
-        if (res.supplier!.gstin.isNotEmpty) {
-          _gstinController.text = res.supplier!.gstin;
+        _supplierController.text = created.name;
+        if (created.gstin.isNotEmpty) {
+          _gstinController.text = created.gstin;
         }
       });
     }
@@ -319,11 +349,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             TallySelectionOption(label: 'Manas Sales'),
           ],
           onSelected: (val) {
-            setState(() {
-              _firm = val;
-              _importFirm = val;
-            });
-            widget.firmNotifier?.value = val;
+            _setActiveFirm(val);
             _focusAndSelect(_billNoFocus, _billNoController);
           },
         );
@@ -396,11 +422,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             final nextFirm = _firm == OrderCatalogService.purva
                 ? OrderCatalogService.manas
                 : OrderCatalogService.purva;
-            setState(() {
-              _firm = nextFirm;
-              _importFirm = nextFirm;
-            });
-            widget.firmNotifier?.value = nextFirm;
+            _setActiveFirm(nextFirm);
           },
         ),
         TallyFKeyAction(
@@ -1306,11 +1328,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           final nextFirm = _firm == OrderCatalogService.purva
               ? OrderCatalogService.manas
               : OrderCatalogService.purva;
-          setState(() {
-            _firm = nextFirm;
-            _importFirm = nextFirm;
-          });
-          widget.firmNotifier?.value = nextFirm;
+          _setActiveFirm(nextFirm);
         },
         const SingleActivator(LogicalKeyboardKey.f3): () {
           final nextFirm = _firm == OrderCatalogService.purva
@@ -1377,8 +1395,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 900;
           final showDockedTallyPanels = constraints.maxWidth >= 1020;
-          final knownSuppliers =
-              context.watch<CollectionProvider>().allKnownPurchaseParties;
+          final knownSuppliers = context
+              .watch<CollectionProvider>()
+              .allKnownPurchasePartiesForFirm(_firm);
           final sideSpec = showDockedTallyPanels
               ? _buildPurchaseSelectionSpec(knownSuppliers)
               : null;
@@ -1410,8 +1429,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   }
 
   Widget _buildManualInvoiceSheet(BuildContext context, {bool isWide = true}) {
-    final knownSuppliers =
-        context.watch<CollectionProvider>().allKnownPurchaseParties;
+    final knownSuppliers = context
+        .watch<CollectionProvider>()
+        .allKnownPurchasePartiesForFirm(_firm);
     return Container(
       decoration: BoxDecoration(
         color: TallyPalette.paperBg,
@@ -1593,13 +1613,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         itemLabel: (v) => v,
                         compactAccountingStyle: true,
                         onFocusGained: () => _setSideContext('firm'),
-                        onChanged: (v) {
-                          setState(() {
-                            _firm = v;
-                            _importFirm = v;
-                          });
-                          widget.firmNotifier?.value = v;
-                        },
+                        onChanged: _setActiveFirm,
                         onAdvanceFocus: () =>
                             _focusAndSelect(_billNoFocus, _billNoController),
                       ),
@@ -1747,23 +1761,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       message: 'Add Purchase Party / Supplier',
                       child: OutlinedButton.icon(
                         key: const ValueKey('purchase_add_supplier_btn'),
-                        onPressed: () async {
-                          final res = await AddPartyDialog.show(
-                            context,
-                            initialType: PartyCreationType.purchaseSupplier,
-                            initialFirm: _firm,
-                            allowTypeSwitch: false,
-                          );
-                          if (res?.supplier != null && mounted) {
-                            setState(() {
-                              _supplierController.text = res!.supplier!.name;
-                              if (res.supplier!.gstin.isNotEmpty) {
-                                _gstinController.text = res.supplier!.gstin;
-                              }
-                            });
-                            _focusAndSelect(_itemSearchFocus);
-                          }
-                        },
+                        onPressed: _openCreateSupplierDialog,
                         icon: const Icon(Icons.person_add_alt_1_outlined, size: 14),
                         label: const Text(
                           '+ Party',
@@ -2430,11 +2428,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                     ],
                     onChanged: (v) {
                       final next = v ?? OrderCatalogService.purva;
-                      setState(() {
-                        _importFirm = next;
-                        _firm = next;
-                      });
-                      widget.firmNotifier?.value = next;
+                      _setActiveFirm(next);
                     },
                   ),
                 ),

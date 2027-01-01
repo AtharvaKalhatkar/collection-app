@@ -1443,7 +1443,9 @@ class PurchasePartyModel {
       PurchasePartyModel(
         id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? '',
-        firm: json['firm'] as String? ?? 'Purva Enterprises',
+        firm: (json['firm'] as String?)?.trim().isNotEmpty == true
+            ? (json['firm'] as String).trim()
+            : 'Purva Enterprises',
         gstin: json['gstin'] as String? ?? '',
         mobileNumber: json['mobileNumber'] as String? ?? '',
         address: json['address'] as String? ?? '',

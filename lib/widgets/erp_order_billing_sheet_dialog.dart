@@ -21,6 +21,7 @@ import '../utils/marathi_search_helper.dart';
 ///   immediately after the modal closes cleanly.
 class ErpLoadSheetDialogResult {
   final List<SalesOrderModel> updatedOrders;
+  final List<SalesBillModel> updatedBills;
   final List<SalesBillModel> generatedBills;
   final bool printLoadSheetNow;
   final bool shareLoadSheetNow;
@@ -29,6 +30,7 @@ class ErpLoadSheetDialogResult {
 
   const ErpLoadSheetDialogResult({
     this.updatedOrders = const [],
+    this.updatedBills = const [],
     this.generatedBills = const [],
     this.printLoadSheetNow = false,
     this.shareLoadSheetNow = false,
@@ -49,6 +51,7 @@ class ErpLoadSheetDialogResult {
 class ErpOrderBillingSheetDialog extends StatefulWidget {
   final String firmName;
   final List<SalesOrderModel> orders;
+  final List<SalesBillModel> bills;
   final int initialStep;
   final String? titleOverride;
   final bool stockAllocationMode;
@@ -56,7 +59,8 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
   const ErpOrderBillingSheetDialog({
     super.key,
     required this.firmName,
-    required this.orders,
+    this.orders = const [],
+    this.bills = const [],
     this.initialStep = 0,
     this.titleOverride,
     this.stockAllocationMode = false,
@@ -65,7 +69,8 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
   static Future<ErpLoadSheetDialogResult?> show(
     BuildContext context, {
     required String firmName,
-    required List<SalesOrderModel> orders,
+    List<SalesOrderModel> orders = const [],
+    List<SalesBillModel> bills = const [],
     int initialStep = 0,
     String? titleOverride,
     bool stockAllocationMode = false,
@@ -76,6 +81,7 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
       builder: (_) => ErpOrderBillingSheetDialog(
         firmName: firmName,
         orders: orders,
+        bills: bills,
         initialStep: initialStep,
         titleOverride: titleOverride,
         stockAllocationMode: stockAllocationMode,
@@ -262,6 +268,8 @@ class _SkuGroup {
   }
   int get totalToBeBilledWithFree => totalToBeBilled + totalFreeQty;
   int get totalOrgQty => lines.fold<int>(0, (s, l) => s + l.orgQty);
+  double heldByBills = 0.0;
+  double get effectiveStock => liveStock + heldByBills;
   int get cartons => unitsPerCase > 1 ? (totalToBeBilled ~/ unitsPerCase) : 0;
   int get loose =>
       unitsPerCase > 1 ? (totalToBeBilled % unitsPerCase) : totalToBeBilled;
@@ -273,12 +281,54 @@ class _ErpOrderBillingSheetDialogState
 
   late int _step; // 0 = Outlets, 1 = Products (SKU-wise)
   late List<SalesOrderModel> _orders;
+  final Map<String, SalesBillModel> _billsById = {};
+  final Map<String, ErpBillLineItem> _billItemsByKey = {};
   final Map<String, bool> _createBillByOrderId = {};
   final Map<String, Map<String, _MutableLineState>> _linesByOrder = {};
   final Map<String, List<OrderItem>> _syntheticComboItemsByOrder = {};
   final Map<String, TextEditingController> _skuStockCtrls = {};
   final Set<String> _removedLineKeys = {}; // "$orderId::$itemKey"
   final Set<String> _excludedCompanies = {};
+
+  bool get _isBillMode => _billsById.isNotEmpty;
+
+  static SalesOrderModel _wrapBillAsOrder(SalesBillModel b) => SalesOrderModel(
+    id: b.id,
+    orderNumber: b.billNumber,
+    shopId: b.shopId,
+    shopName: b.shopName,
+    shopMobile: b.shopMobile,
+    routeId: b.routeId,
+    routeName: b.routeName,
+    salesmanName: b.salesmanName,
+    firm: b.firm,
+    orderDate: b.billDate,
+    status: b.status,
+    totalAmount: b.grandTotal,
+    totalQuantity: b.totalUnits,
+    items: [
+      for (final it in b.items)
+        OrderItem(
+          productId: it.productId,
+          productName: it.productName,
+          company: it.company,
+          category: it.category,
+          subcategory: it.subcategory,
+          packing: it.packing,
+          rate: it.rate,
+          gstPercent: it.gstPercent,
+          discountPercent: it.discountPercent,
+          quantity: it.totalUnits,
+          unit: it.unit,
+          cases: it.cases,
+          units: it.units,
+          unitsPerCase: it.safeUnitsPerCase,
+          variantLabel: it.variantLabel,
+          isFreeGift: it.isSchemeFree,
+          customRateLock: true,
+        ),
+    ],
+  );
 
   int _dialogDataRev = 0;
   int _cachedRev = -1;
@@ -335,7 +385,14 @@ class _ErpOrderBillingSheetDialogState
   void initState() {
     super.initState();
     _step = widget.initialStep.clamp(0, 1);
-    _orders = List<SalesOrderModel>.from(widget.orders);
+    if (widget.bills.isNotEmpty) {
+      for (final b in widget.bills) {
+        _billsById[b.id] = b;
+      }
+      _orders = widget.bills.map(_wrapBillAsOrder).toList(growable: false);
+    } else {
+      _orders = List<SalesOrderModel>.from(widget.orders);
+    }
     try {
       final ls = context.read<CollectionProvider>().erpSettings.loadSheet;
       _includeItemSheet = ls.includeItemSheetByDefault;
@@ -347,24 +404,38 @@ class _ErpOrderBillingSheetDialogState
   void _initStateMaps() {
     _disposeLineControllers();
     _linesByOrder.clear();
+    _billItemsByKey.clear();
     _syntheticComboItemsByOrder.clear();
     _skuStockCtrls.clear();
 
     for (final ord in _orders) {
       _createBillByOrderId.putIfAbsent(ord.id, () => true);
       final map = <String, _MutableLineState>{};
-      final missingCombos =
-          OrderCatalogService.expandMissingComboChildrenForOrder(ord);
+      final origBill = _billsById[ord.id];
+      final missingCombos = origBill != null
+          ? const <OrderItem>[]
+          : OrderCatalogService.expandMissingComboChildrenForOrder(ord);
       if (missingCombos.isNotEmpty) {
         _syntheticComboItemsByOrder[ord.id] = missingCombos;
       }
       final effectiveItems = missingCombos.isEmpty
           ? ord.items
           : <OrderItem>[...ord.items, ...missingCombos];
-      for (final it in effectiveItems) {
-        final key = it.cartKey;
+      for (int idx = 0; idx < effectiveItems.length; idx++) {
+        final it = effectiveItems[idx];
+        final baseKey = it.cartKey;
+        final key = (origBill != null && map.containsKey(baseKey))
+            ? '$baseKey::idx::$idx'
+            : baseKey;
         final stockKey = it.baseCartKey;
         if (_removedLineKeys.contains('${ord.id}::$key')) continue;
+        final origBillItem =
+            (origBill != null && idx < origBill.items.length)
+            ? origBill.items[idx]
+            : null;
+        if (origBillItem != null) {
+          _billItemsByKey['${ord.id}::$key'] = origBillItem;
+        }
         final resolved = _resolveStockForOrderItem(ord, it);
         final prod = resolved.product;
         final effPid = prod?.id ?? it.productId;
@@ -383,53 +454,64 @@ class _ErpOrderBillingSheetDialogState
                 unitsPerCase: it.unitsPerCase > 0 ? it.unitsPerCase : 24,
                 unit: it.unit,
               );
-        final resolvedMrp = pricing.mrp > 0
-            ? pricing.mrp
-            : (resolved.hasCatalogTarget ? (prod?.mrp ?? 0.0) : 0.0);
+        final resolvedMrp = origBillItem != null
+            ? (origBillItem.mrp > 0
+                  ? origBillItem.mrp
+                  : (pricing.mrp > 0 ? pricing.mrp : (prod?.mrp ?? 0.0)))
+            : (pricing.mrp > 0
+                  ? pricing.mrp
+                  : (resolved.hasCatalogTarget ? (prod?.mrp ?? 0.0) : 0.0));
         final catalogRate = pricing.rate > 0
             ? pricing.rate
             : pricing.purchaseRate;
         final useLiveCatalogRate =
+            origBillItem == null &&
             !it.isFreeGift &&
             resolved.hasCatalogTarget &&
             !it.customRateLock &&
             it.gheeMarginPerKg <= 0 &&
             catalogRate > 0;
-        final resolvedRate = it.isFreeGift
-            ? 0.0
-            : (useLiveCatalogRate
-                  ? catalogRate
-                  : (it.rate > 0 ? it.rate : catalogRate));
-        final resolvedGst = it.isFreeGift
-            ? 0.0
-            : (resolved.hasCatalogTarget
-                  ? pricing.gstPercent
-                  : (pricing.gstPercent > 0
+        final resolvedRate = origBillItem != null
+            ? (origBillItem.isSchemeFree ? 0.0 : origBillItem.rate)
+            : (it.isFreeGift
+                  ? 0.0
+                  : (useLiveCatalogRate
+                        ? catalogRate
+                        : (it.rate > 0 ? it.rate : catalogRate)));
+        final resolvedGst = origBillItem != null
+            ? (origBillItem.isSchemeFree ? 0.0 : origBillItem.gstPercent)
+            : (it.isFreeGift
+                  ? 0.0
+                  : (resolved.hasCatalogTarget
                         ? pricing.gstPercent
-                        : it.gstPercent));
-        final upc = it.unitsPerCase > 0
-            ? it.unitsPerCase
-            : pricing.unitsPerCase;
+                        : (pricing.gstPercent > 0
+                              ? pricing.gstPercent
+                              : it.gstPercent)));
+        final upc = origBillItem != null
+            ? origBillItem.safeUnitsPerCase
+            : (it.unitsPerCase > 0 ? it.unitsPerCase : pricing.unitsPerCase);
         final liveStk = resolved.liveStock;
 
-        final initialDisc = it.isFreeGift
-            ? 0.0
-            : (it.schemePerCase > 0
-                  ? OrderItem.discountPercentForCaseScheme(
-                      schemePerCase: it.schemePerCase,
-                      rate: resolvedRate,
-                      gstPercent: resolvedGst,
-                      unitsPerCase: upc,
-                    )
-                  : (it.discountPercent > 0.0001
-                        ? it.discountPercent
-                        : _resolveLineAutoDisc(
-                            ord,
-                            it,
-                            it.totalUnits,
-                            upc,
-                            fallbackCompany: prod?.company,
-                          )));
+        final initialDisc = origBillItem != null
+            ? (origBillItem.isSchemeFree ? 0.0 : origBillItem.discountPercent)
+            : (it.isFreeGift
+                  ? 0.0
+                  : (it.schemePerCase > 0
+                        ? OrderItem.discountPercentForCaseScheme(
+                            schemePerCase: it.schemePerCase,
+                            rate: resolvedRate,
+                            gstPercent: resolvedGst,
+                            unitsPerCase: upc,
+                          )
+                        : (it.discountPercent > 0.0001
+                              ? it.discountPercent
+                              : _resolveLineAutoDisc(
+                                  ord,
+                                  it,
+                                  it.totalUnits,
+                                  upc,
+                                  fallbackCompany: prod?.company,
+                                ))));
 
         map[key] = _MutableLineState(
           order: ord,
@@ -440,7 +522,7 @@ class _ErpOrderBillingSheetDialogState
           mrp: resolvedMrp,
           rate: resolvedRate,
           discPercent: initialDisc,
-          userOverrodeDisc: it.discountPercent > 0.0001,
+          userOverrodeDisc: origBillItem != null || it.discountPercent > 0.0001,
           gstPercent: resolvedGst,
           unitsPerCase: upc,
           unit: it.unit.toUpperCase(),
@@ -554,6 +636,7 @@ class _ErpOrderBillingSheetDialogState
         }
         final resolved = _resolveStockForOrderItem(ord, l.sourceItem);
         final prod = resolved.product;
+        final heldForSku = _isBillMode ? _heldBillUnitsForBaseKey(stkKey) : 0.0;
         map[stkKey] = _SkuGroup(
           itemKey: stkKey,
           productId: l.sourceItem.productId,
@@ -569,13 +652,15 @@ class _ErpOrderBillingSheetDialogState
           mrp: l.mrp,
           rate: l.rate,
           liveStock: resolved.liveStock,
-        )..lines.add(l);
+        )
+          ..heldByBills = heldForSku
+          ..lines.add(l);
       }
     }
     final list = map.values.toList()
       ..sort((a, b) {
-        final aShort = a.totalToBeBilled > a.liveStock ? 0 : 1;
-        final bShort = b.totalToBeBilled > b.liveStock ? 0 : 1;
+        final aShort = a.totalToBeBilled > a.effectiveStock ? 0 : 1;
+        final bShort = b.totalToBeBilled > b.effectiveStock ? 0 : 1;
         if (aShort != bShort) return aShort.compareTo(bShort);
         return a.displayName.toLowerCase().compareTo(
           b.displayName.toLowerCase(),
@@ -734,6 +819,7 @@ class _ErpOrderBillingSheetDialogState
   }
 
   void _syncComboChildrenForParentLine(_MutableLineState parentLine) {
+    if (_isBillMode) return;
     final pCombo = parentLine.sourceItem.comboParentKey;
     if (pCombo != null && pCombo.trim().isNotEmpty) return;
     final map = _linesByOrder[parentLine.order.id];
@@ -830,12 +916,14 @@ class _ErpOrderBillingSheetDialogState
       final set = removeByOrder.putIfAbsent(t.order.id, () => <String>{});
       set.add(t.itemKey);
       // Also remove combo-grant children tied to a deleted parent item.
-      final pCombo = t.sourceItem.comboParentKey?.trim() ?? '';
-      if (pCombo.isEmpty) {
-        final parentBaseKey = t.sourceItem.baseCartKey;
-        for (final other in orderMap.values) {
-          if (other.sourceItem.comboParentKey?.trim() == parentBaseKey) {
-            set.add(other.itemKey);
+      if (!_isBillMode) {
+        final pCombo = t.sourceItem.comboParentKey?.trim() ?? '';
+        if (pCombo.isEmpty) {
+          final parentBaseKey = t.sourceItem.baseCartKey;
+          for (final other in orderMap.values) {
+            if (other.sourceItem.comboParentKey?.trim() == parentBaseKey) {
+              set.add(other.itemKey);
+            }
           }
         }
       }
@@ -871,11 +959,25 @@ class _ErpOrderBillingSheetDialogState
         SnackBar(
           duration: const Duration(seconds: 2),
           content: Text(
-            'Removed $feedbackLabel ($removedCount line${removedCount == 1 ? "" : "s"}). Press Save or Continue to Billing.',
+            'Removed $feedbackLabel ($removedCount line${removedCount == 1 ? "" : "s"}). ${_isBillMode ? "Press Save." : "Press Save or Continue to Billing."}',
           ),
         ),
       );
     }
+  }
+
+  double _heldBillUnitsForBaseKey(String baseCartKey) {
+    if (!_isBillMode) return 0.0;
+    var total = 0;
+    for (final b in _billsById.values) {
+      for (final it in b.items) {
+        if (OrderItem.cartKeyFor(it.productId, it.variantLabel) ==
+            baseCartKey) {
+          total += it.restoreUnits;
+        }
+      }
+    }
+    return total.toDouble();
   }
 
   void _removeZeroStockOrQty() {
@@ -884,7 +986,10 @@ class _ErpOrderBillingSheetDialogState
         for (final entry
             in (_linesByOrder[ord.id] ?? const <String, _MutableLineState>{})
                 .entries)
-          if (_resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock <=
+          if ((_resolveStockForOrderItem(ord, entry.value.sourceItem).liveStock +
+                      _heldBillUnitsForBaseKey(
+                        entry.value.sourceItem.baseCartKey,
+                      )) <=
                   0.0001 ||
               entry.value.toBeBilledQty <= 0)
             entry.value,
@@ -949,6 +1054,82 @@ class _ErpOrderBillingSheetDialogState
     );
   }
 
+  Future<List<SalesBillModel>> _persistEditsToBills(
+    CollectionProvider provider,
+  ) async {
+    final resultBills = <SalesBillModel>[];
+    for (final ord in _selectedOrders) {
+      final origBill = _billsById[ord.id];
+      if (origBill == null) continue;
+      final map = _linesByOrder[ord.id] ?? {};
+      final nextItems = <ErpBillLineItem>[];
+      var changed = map.length != origBill.items.length;
+
+      for (final line in map.values) {
+        final origItem = _billItemsByKey['${origBill.id}::${line.itemKey}'];
+        if (origItem == null) continue;
+        if (line.toBeBilledQty <= 0) {
+          changed = true;
+          continue;
+        }
+        final upc = line.unitsPerCase > 0 ? line.unitsPerCase : 1;
+        final cases = upc > 1 ? (line.toBeBilledQty ~/ upc) : 0;
+        final units = upc > 1 ? (line.toBeBilledQty % upc) : line.toBeBilledQty;
+        final effRate = line.sourceItem.isFreeGift ? 0.0 : line.rate;
+        final effDisc = line.sourceItem.isFreeGift ? 0.0 : line.discPercent;
+        if (origItem.totalUnits != line.toBeBilledQty ||
+            (origItem.rate - effRate).abs() > 0.0001 ||
+            (origItem.mrp - line.mrp).abs() > 0.005 ||
+            (origItem.discountPercent - effDisc).abs() > 0.0001) {
+          changed = true;
+        }
+        nextItems.add(
+          origItem.copyWith(
+            cases: cases,
+            units: units,
+            mrp: line.mrp,
+            rate: effRate,
+            discountPercent: effDisc,
+          ),
+        );
+      }
+
+      if (!changed) {
+        resultBills.add(origBill);
+        continue;
+      }
+      if (nextItems.isEmpty) {
+        // Keep original bill unmodified if every line was deleted or 0-qty.
+        resultBills.add(origBill);
+        continue;
+      }
+
+      final rawSubtotal = nextItems.fold<double>(
+        0.0,
+        (s, it) => s + it.taxableAmount,
+      );
+      final rawGst = origBill.billingType == BillingType.withoutGst
+          ? 0.0
+          : nextItems.fold<double>(0.0, (s, it) => s + it.gstAmount);
+      final grandTotal = (rawSubtotal + rawGst).roundToDouble();
+      final roundOff = grandTotal - (rawSubtotal + rawGst);
+      final updatedDraft = origBill.copyWith(
+        items: nextItems,
+        subtotal: rawSubtotal,
+        totalGst: rawGst,
+        roundOff: roundOff,
+        grandTotal: grandTotal,
+      );
+      final saved = await provider.updateSalesBill(
+        existingBill: origBill,
+        updatedDraft: updatedDraft,
+      );
+      _billsById[saved.id] = saved;
+      resultBills.add(saved);
+    }
+    return resultBills;
+  }
+
   Future<void> _saveEditsInPlace(CollectionProvider provider) async {
     if (_selectedOrders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -960,21 +1141,44 @@ class _ErpOrderBillingSheetDialogState
     }
     setState(() => _busy = true);
     try {
-      final updatedOrders = await _persistEditsToOrders(provider);
-      final updatedById = {for (final o in updatedOrders) o.id: o};
-      if (!mounted) return;
-      setState(() {
-        _orders = _orders
-            .map((o) => updatedById[o.id] ?? o)
-            .toList(growable: false);
-        _hasUnsavedEdits = false;
-      });
+      if (_isBillMode) {
+        final updatedBills = await _persistEditsToBills(provider);
+        final updatedById = {for (final b in updatedBills) b.id: b};
+        if (!mounted) return;
+        setState(() {
+          for (final b in updatedById.values) {
+            _billsById[b.id] = b;
+          }
+          _removedLineKeys.clear();
+          _orders = _orders
+              .map(
+                (o) => updatedById[o.id] != null
+                    ? _wrapBillAsOrder(updatedById[o.id]!)
+                    : o,
+              )
+              .toList(growable: false);
+          _initStateMaps();
+          _hasUnsavedEdits = false;
+        });
+      } else {
+        final updatedOrders = await _persistEditsToOrders(provider);
+        final updatedById = {for (final o in updatedOrders) o.id: o};
+        if (!mounted) return;
+        setState(() {
+          _orders = _orders
+              .map((o) => updatedById[o.id] ?? o)
+              .toList(growable: false);
+          _hasUnsavedEdits = false;
+        });
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Saved item changes. Generate & Share Load Sheet are now enabled.',
+            _isBillMode
+                ? 'Saved changes to bills, live stock & pending ledger.'
+                : 'Saved item changes. Generate & Share Load Sheet are now enabled.',
           ),
-          backgroundColor: Color(0xFF15803D),
+          backgroundColor: const Color(0xFF15803D),
         ),
       );
     } finally {
@@ -994,6 +1198,26 @@ class _ErpOrderBillingSheetDialogState
       );
       return;
     }
+    if (_isBillMode && _hasUnsavedEdits) {
+      setState(() => _busy = true);
+      try {
+        final updatedBills = await _persistEditsToBills(provider);
+        if (!mounted) return;
+        Navigator.pop(
+          context,
+          ErpLoadSheetDialogResult(
+            updatedBills: updatedBills,
+            printLoadSheetNow: !shareOnly,
+            shareLoadSheetNow: shareOnly,
+            includeItemSheet: _includeItemSheet,
+            includeBillingSheet: _includeBillingSheet,
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     if (_hasUnsavedEdits) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1007,7 +1231,10 @@ class _ErpOrderBillingSheetDialogState
     Navigator.pop(
       context,
       ErpLoadSheetDialogResult(
-        updatedOrders: _selectedOrders,
+        updatedOrders: _isBillMode ? const [] : _selectedOrders,
+        updatedBills: _isBillMode
+            ? [for (final o in _selectedOrders) ?_billsById[o.id]]
+            : const [],
         printLoadSheetNow: !shareOnly,
         shareLoadSheetNow: shareOnly,
         includeItemSheet: _includeItemSheet,
@@ -1093,10 +1320,10 @@ class _ErpOrderBillingSheetDialogState
               .toList(growable: false);
     final companies = _availableCompanies;
     final shortageCount = allSkus
-        .where((s) => s.totalToBeBilledWithFree > s.liveStock + 0.0001)
+        .where((s) => s.totalToBeBilledWithFree > s.effectiveStock + 0.0001)
         .length;
     final zeroCount = allSkus
-        .where((s) => s.liveStock <= 0.0001 || s.totalToBeBilled <= 0)
+        .where((s) => s.effectiveStock <= 0.0001 || s.totalToBeBilled <= 0)
         .length;
     final headerTitle =
         widget.titleOverride ??
@@ -1385,38 +1612,43 @@ class _ErpOrderBillingSheetDialogState
                         ),
                         _sfaActionButton(
                           key: const ValueKey('sfa_generate_load_sheet_btn'),
-                          label: 'Generate Load Sheet (PDF)',
+                          label: _isBillMode && _hasUnsavedEdits
+                              ? 'Save & Generate Load Sheet (PDF)'
+                              : 'Generate Load Sheet (PDF)',
                           color: const Color(0xFF1E3A5F),
                           icon: Icons.print_rounded,
-                          onPressed: (_busy || _hasUnsavedEdits)
+                          onPressed: (_busy || (!_isBillMode && _hasUnsavedEdits))
                               ? null
                               : () => _generateLoadSheet(provider),
                         ),
                         _sfaActionButton(
                           key: const ValueKey('sfa_share_load_sheet_btn'),
-                          label: 'Share Load Sheet (PDF)',
+                          label: _isBillMode && _hasUnsavedEdits
+                              ? 'Save & Share Load Sheet (PDF)'
+                              : 'Share Load Sheet (PDF)',
                           color: const Color(0xFF0F766E),
                           icon: Icons.share_rounded,
-                          onPressed: (_busy || _hasUnsavedEdits)
+                          onPressed: (_busy || (!_isBillMode && _hasUnsavedEdits))
                               ? null
                               : () => _generateLoadSheet(
                                   provider,
                                   shareOnly: true,
                                 ),
                         ),
-                        _sfaActionButton(
-                          key: const ValueKey('sfa_continue_to_billing_btn'),
-                          label: _busy
-                              ? 'Converting...'
-                              : (widget.stockAllocationMode
-                                    ? 'Convert All (${_selectedOrders.length}) to Bills'
-                                    : 'Continue to Billing (${_selectedOrders.length})'),
-                          color: const Color(0xFF15803D),
-                          icon: Icons.receipt_long_rounded,
-                          onPressed: _busy
-                              ? null
-                              : () => _continueToBilling(provider),
-                        ),
+                        if (!_isBillMode)
+                          _sfaActionButton(
+                            key: const ValueKey('sfa_continue_to_billing_btn'),
+                            label: _busy
+                                ? 'Converting...'
+                                : (widget.stockAllocationMode
+                                      ? 'Convert All (${_selectedOrders.length}) to Bills'
+                                      : 'Continue to Billing (${_selectedOrders.length})'),
+                            color: const Color(0xFF15803D),
+                            icon: Icons.receipt_long_rounded,
+                            onPressed: _busy
+                                ? null
+                                : () => _continueToBilling(provider),
+                          ),
                         OutlinedButton(
                           key: const ValueKey('sfa_exit_btn'),
                           onPressed: _busy
@@ -1534,17 +1766,17 @@ class _ErpOrderBillingSheetDialogState
             )
             .toList();
 
-    const outletCols = <_GridCol>[
-      _GridCol('OutletCode', 96),
-      _GridCol('Outlet Name', 230, expand: true),
-      _GridCol('Route', 135),
-      _GridCol('BillType', 68, align: TextAlign.center),
-      _GridCol('SKUs', 52, align: TextAlign.right),
-      _GridCol('GrossAmt', 94, align: TextAlign.right),
-      _GridCol('RODSAmt', 82, align: TextAlign.right),
-      _GridCol('RTNAmt', 82, align: TextAlign.right),
-      _GridCol('Create Bill', 88, align: TextAlign.center),
-      _GridCol('Order #', 132),
+    final outletCols = <_GridCol>[
+      const _GridCol('OutletCode', 96),
+      const _GridCol('Outlet Name', 230, expand: true),
+      const _GridCol('Route', 135),
+      const _GridCol('BillType', 68, align: TextAlign.center),
+      const _GridCol('SKUs', 52, align: TextAlign.right),
+      const _GridCol('GrossAmt', 94, align: TextAlign.right),
+      const _GridCol('RODSAmt', 82, align: TextAlign.right),
+      const _GridCol('RTNAmt', 82, align: TextAlign.right),
+      _GridCol(_isBillMode ? 'In Sheet' : 'Create Bill', 88, align: TextAlign.center),
+      _GridCol(_isBillMode ? 'Bill #' : 'Order #', 132),
     ];
 
     const outletLineCols = <_GridCol>[
@@ -1716,7 +1948,7 @@ class _ErpOrderBillingSheetDialogState
         ),
         const SizedBox(height: 8),
         Text(
-          'Order Details  •  ${MarathiSearchHelper.toProperEnglishName(activeOrder.shopName).toUpperCase()} (${activeOrder.orderNumber})',
+          '${_isBillMode ? 'Bill Details' : 'Order Details'}  •  ${MarathiSearchHelper.toProperEnglishName(activeOrder.shopName).toUpperCase()} (${activeOrder.orderNumber})',
           style: const TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w900,
@@ -1983,8 +2215,8 @@ class _ErpOrderBillingSheetDialogState
                       final isSelected =
                           activeSku != null && sku.itemKey == activeSku.itemKey;
                       final isShort =
-                          sku.totalToBeBilledWithFree > sku.liveStock + 0.0001;
-                      final isZero = sku.liveStock <= 0.0001;
+                          sku.totalToBeBilledWithFree > sku.effectiveStock + 0.0001;
+                      final isZero = sku.effectiveStock <= 0.0001;
                       final stockCtrl = _skuStockCtrls[sku.itemKey];
 
                       return InkWell(
@@ -2292,7 +2524,7 @@ class _ErpOrderBillingSheetDialogState
                               height: 36,
                               child: _compactInput(
                                 fieldKey: ValueKey(
-                                  'sfa_sku_qty_input_${line.order.id}__${activeSku.itemKey}',
+                                  'sfa_sku_qty_input_${line.order.id}__${line.itemKey}',
                                 ),
                                 ctrl: line.qtyCtrl,
                                 bold: true,

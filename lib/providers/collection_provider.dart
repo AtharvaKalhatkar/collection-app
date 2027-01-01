@@ -1609,50 +1609,107 @@ class CollectionProvider extends ChangeNotifier {
     return null;
   }
 
-  /// Merges saved Purchase Parties (Creditors) with distinct suppliers from historical
-  /// purchase vouchers so F9 Purchase always shows every known supplier.
-  List<PurchasePartyModel> get allKnownPurchaseParties {
+  /// Normalizes firm labels (`Purva Enterprises` / `Manas Sales`) across legacy & synced records.
+  static String normalizeFirmName(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower == 'manas' || lower.contains('manas')) {
+      return OrderCatalogService.manas;
+    }
+    if (lower == 'purva' || lower.contains('purva')) {
+      return OrderCatalogService.purva;
+    }
+    return '';
+  }
+
+  List<PurchasePartyModel> _collectKnownPurchaseParties({String? firmFilter}) {
+    final targetFirm = firmFilter == null ? '' : normalizeFirmName(firmFilter);
     final byKey = <String, PurchasePartyModel>{};
+    final linkedLedgerByPartyId = <String, TallyLedgerModel>{};
+    for (final l in _tallyLedgers) {
+      final pid = l.linkedPurchasePartyId?.trim() ?? '';
+      if (pid.isNotEmpty) {
+        linkedLedgerByPartyId[pid] = l;
+      }
+    }
+
     for (final p in _purchaseParties) {
       final k = p.name.trim().toLowerCase();
-      if (k.isNotEmpty) byKey[k] = p;
+      if (k.isEmpty) continue;
+      final linkedLedger = linkedLedgerByPartyId[p.id];
+      final rawFirm = p.firm.trim().isNotEmpty
+          ? p.firm
+          : (linkedLedger?.firm ?? OrderCatalogService.purva);
+      final resolvedFirm = normalizeFirmName(rawFirm).isNotEmpty
+          ? normalizeFirmName(rawFirm)
+          : OrderCatalogService.purva;
+      if (targetFirm.isNotEmpty && resolvedFirm != targetFirm) continue;
+      final entryKey = targetFirm.isNotEmpty ? k : '$resolvedFirm|$k';
+      byKey[entryKey] =
+          p.firm == resolvedFirm ? p : p.copyWith(firm: resolvedFirm);
     }
+
     for (final pb in _purchaseBills) {
+      final resolvedFirm = normalizeFirmName(pb.firm).isNotEmpty
+          ? normalizeFirmName(pb.firm)
+          : pb.firm.trim();
+      if (targetFirm.isNotEmpty && resolvedFirm != targetFirm) continue;
       final rawName = pb.supplierName.trim();
       final k = rawName.toLowerCase();
       if (k.isEmpty) continue;
-      if (!byKey.containsKey(k)) {
-        byKey[k] = PurchasePartyModel(
-          id: 'hist_$k',
+      final entryKey = targetFirm.isNotEmpty ? k : '$resolvedFirm|$k';
+      if (!byKey.containsKey(entryKey)) {
+        byKey[entryKey] = PurchasePartyModel(
+          id: 'hist_${resolvedFirm.toLowerCase()}_$k',
           name: rawName,
-          firm: pb.firm,
+          firm: resolvedFirm,
           gstin: pb.supplierGst,
           mobileNumber: pb.supplierPhone,
           createdAt: pb.purchaseDate,
         );
       }
     }
+
     for (final l in _tallyLedgers) {
       if (l.groupName != TallyLedgerGroups.sundryCreditors) continue;
+      final resolvedFirm = normalizeFirmName(l.firm).isNotEmpty
+          ? normalizeFirmName(l.firm)
+          : l.firm.trim();
+      if (targetFirm.isNotEmpty && resolvedFirm != targetFirm) continue;
       final rawName = l.name.trim();
       final k = rawName.toLowerCase();
-      if (k.isEmpty || byKey.containsKey(k)) continue;
-      byKey[k] = PurchasePartyModel(
+      if (k.isEmpty) continue;
+      final entryKey = targetFirm.isNotEmpty ? k : '$resolvedFirm|$k';
+      if (byKey.containsKey(entryKey)) continue;
+      byKey[entryKey] = PurchasePartyModel(
         id: (l.linkedPurchasePartyId?.trim().isNotEmpty == true)
             ? l.linkedPurchasePartyId!.trim()
             : l.id,
         name: rawName,
-        firm: l.firm,
+        firm: resolvedFirm,
         gstin: l.gstin,
         mobileNumber: l.mobileNumber,
         address: l.address,
         createdAt: l.createdAt,
       );
     }
+
     final list = byKey.values.toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      ..sort((a, b) {
+        final nameCmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        if (nameCmp != 0) return nameCmp;
+        return a.firm.toLowerCase().compareTo(b.firm.toLowerCase());
+      });
     return list;
   }
+
+  /// Merges saved Purchase Parties (Creditors) with distinct suppliers from historical
+  /// purchase vouchers across both firms.
+  List<PurchasePartyModel> get allKnownPurchaseParties =>
+      _collectKnownPurchaseParties();
+
+  /// Returns only Purchase Parties / Creditors belonging to [firm] (`Purva Enterprises` or `Manas Sales`).
+  List<PurchasePartyModel> allKnownPurchasePartiesForFirm(String firm) =>
+      _collectKnownPurchaseParties(firmFilter: firm);
 
   /// Unifies active outlets (`_shops`) with any `Sundry Debtors` ledgers in
   /// `_tallyLedgers` whose linked outlet is missing or unlinked, so Sales Billing
@@ -10610,12 +10667,17 @@ _Daily Collection Pro Cash Verification_
   }) async {
     final cleanName = name.trim();
     final norm = cleanName.toLowerCase();
+    final normalizedFirm = normalizeFirmName(firm).isNotEmpty
+        ? normalizeFirmName(firm)
+        : OrderCatalogService.purva;
     var existingIdx = existingId != null
         ? _purchaseParties.indexWhere((p) => p.id == existingId)
         : -1;
     if (existingIdx == -1) {
       existingIdx = _purchaseParties.indexWhere(
-        (p) => p.name.trim().toLowerCase() == norm,
+        (p) =>
+            p.name.trim().toLowerCase() == norm &&
+            normalizeFirmName(p.firm) == normalizedFirm,
       );
     }
     final party = PurchasePartyModel(
@@ -10623,7 +10685,7 @@ _Daily Collection Pro Cash Verification_
           ? _purchaseParties[existingIdx].id
           : 'pp_${_uuid.v4()}',
       name: cleanName,
-      firm: firm,
+      firm: normalizedFirm,
       gstin: gstin.trim().toUpperCase(),
       mobileNumber: mobileNumber.trim(),
       address: address.trim(),
