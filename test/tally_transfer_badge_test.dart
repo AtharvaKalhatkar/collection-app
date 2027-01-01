@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/services/tally_receipt_sync_service.dart';
 import 'package:daily_collection_app/services/tally_transfer_status_service.dart';
 import 'package:daily_collection_app/widgets/erp_receipt_register.dart';
@@ -86,6 +87,42 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     TallyTransferStatusService.invalidate();
   });
+
+  testWidgets(
+    'purchase badge renders unsent and confirmed purchase without receipt',
+    (tester) async {
+      final bill = PurchaseBillModel(
+        id: 'purchase-regression',
+        billNumber: 'PUR-001',
+        firm: 'Manas Sales',
+        supplierName: 'Test Supplier',
+        purchaseDate: DateTime(2027, 1, 1),
+        items: const [],
+        subtotal: 7328,
+        totalGst: 0,
+        grandTotal: 7328,
+      );
+      await _showBadge(tester, TallyTransferBadge.purchase(bill));
+      _expectLabel(tester, 'Not sent to Tally', const Color(0xFF64748B));
+      expect(
+        find.byKey(const ValueKey('tally_transfer_purchase-regression')),
+        findsOneWidget,
+      );
+      await _saveHistory(
+        kind: 'purchase_send',
+        firm: bill.firm,
+        company: 'MANAS SALES',
+        entries: {
+          bill.id: _record(
+            'sent',
+            TallyTransferStatusService.purchaseFingerprint(bill),
+          ),
+        },
+      );
+      await tester.pumpAndSettle();
+      _expectLabel(tester, 'Sent to Tally', _green);
+    },
+  );
 
   testWidgets('confirmed sales status reloads from durable history in green', (
     tester,

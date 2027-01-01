@@ -24,6 +24,7 @@ import '../models/location_timeline_entry.dart';
 import '../models/attendance_record.dart';
 import '../models/outlet_advance_deduction.dart';
 import '../services/order_catalog_service.dart';
+import '../services/purchase_supplier_resolver.dart';
 import '../services/storage_service.dart';
 import '../services/inventory_sync_service.dart';
 import '../services/supabase_service.dart';
@@ -239,6 +240,10 @@ class CollectionProvider extends ChangeNotifier {
           rows('app_sales_orders_v1', _salesOrders, prevSalesOrders),
       'app_sales_bills_v1':
           rows('app_sales_bills_v1', _salesBills, prevSalesBills),
+      'app_purchase_parties_v1': rows('app_purchase_parties_v1', _purchaseParties, null),
+      'app_tally_ledgers_v1': rows('app_tally_ledgers_v1', _tallyLedgers, null),
+      _keyDirtyPurchasePartiesFlag: _dirtyPurchasePartiesFlag,
+      _keyDirtyTallyLedgersFlag: _dirtyTallyLedgersFlag,
       'app_purchase_bills_v1':
           rows('app_purchase_bills_v1', _purchaseBills, prevPurchaseBills),
       'app_delivery_dispatches_v1': rows(
@@ -13011,11 +13016,50 @@ _Daily Collection Pro Cash Verification_
   }
 
   /// Saves a Purchase Bill and posts net stock + batch rate updates into inventory.
+  Future<PurchaseBillModel> _resolvePurchaseSupplier(PurchaseBillModel bill) async {
+    if (bill.supplierName.trim().isEmpty) {
+      throw StateError('Enter the supplier name before saving the purchase bill.');
+    }
+    final firm = normalizeFirmName(bill.firm);
+    if (firm.isEmpty) throw StateError('Select Purva Enterprises or Manas Sales.');
+    final match = PurchaseSupplierResolver.resolve(name: bill.supplierName,
+      gstin: bill.supplierGst, parties: allKnownPurchasePartiesForFirm(firm));
+    final name = match?.name ?? bill.supplierName.trim();
+    final existingLedger = _tallyLedgers.where((l) =>
+      normalizeFirmName(l.firm) == firm &&
+      (l.linkedPurchasePartyId == match?.id && match != null ||
+       PurchaseSupplierResolver.nameKey(l.name) == PurchaseSupplierResolver.nameKey(name))).toList();
+    if (existingLedger.length > 1 || (existingLedger.isNotEmpty &&
+        existingLedger.first.groupName != TallyLedgerGroups.sundryCreditors)) {
+      throw StateError('The supplier ledger is not unique or is not a purchase creditor. Check the ledger before saving.');
+    }
+    final ledger = existingLedger.isEmpty ? null : existingLedger.first;
+    final canonicalName = ledger?.name ?? name;
+    final party = await addPurchaseParty(
+      existingId: match != null && _purchaseParties.any((p) => p.id == match.id) ? match.id : null,
+      name: canonicalName, firm: firm,
+      gstin: match?.gstin.trim().isNotEmpty == true ? match!.gstin : bill.supplierGst,
+      mobileNumber: match?.mobileNumber.trim().isNotEmpty == true ? match!.mobileNumber : bill.supplierPhone,
+      address: match?.address ?? '',
+    );
+    if (ledger == null) {
+      await addTallyLedger(TallyLedgerModel(id: '', name: party.name, firm: firm,
+        groupName: TallyLedgerGroups.sundryCreditors, gstin: party.gstin,
+        mobileNumber: party.mobileNumber, address: party.address,
+        linkedPurchasePartyId: party.id));
+    } else if (ledger.linkedPurchasePartyId != party.id) {
+      await addTallyLedger(ledger.copyWith(linkedPurchasePartyId: party.id));
+    }
+    return bill.copyWith(firm: firm, supplierName: canonicalName,
+      supplierGst: party.gstin, supplierPhone: party.mobileNumber);
+  }
+
   Future<PurchaseBillModel> savePurchaseBill(
     PurchaseBillModel bill, {
     Map<String, double>? saleRateOverridesByItemKey,
     Map<String, double>? mrpOverridesByItemKey,
   }) => _businessWrite(() async {
+    bill = await _resolvePurchaseSupplier(bill);
     final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
     final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
     final hasSaleRateOverrides =
@@ -13113,7 +13157,8 @@ _Daily Collection Pro Cash Verification_
     }
 
     final savedBills = <PurchaseBillModel>[];
-    for (final bill in bills) {
+    for (final draft in bills) {
+      final bill = await _resolvePurchaseSupplier(draft);
       // Idempotently match existing voucher by ID or (firm + supplier + voucher number)
       var oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
       if (oldIdx == -1 && bill.billNumber.trim().isNotEmpty) {

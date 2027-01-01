@@ -1039,6 +1039,7 @@ class SalesInvoicePdfService {
     final String buyerAddrEn = prepared.buyerAddrEn as String;
     final String routeEn = prepared.routeEn as String;
     final String salesmanEn = prepared.salesmanEn as String;
+    final String salesmanPhone = prepared.salesmanPhone as String;
     final double cellVertPad = compactChrome ? 1.8 : 3.0;
     final double metaVertTop = compactChrome ? 0.9 : 1.5;
     final double metaVertBottom = compactChrome ? 1.1 : 2.0;
@@ -1217,6 +1218,8 @@ class SalesInvoicePdfService {
                   routeEn,
                   smallStyle,
                   boldStyle,
+                  v1Subtext: salesmanEn != '-' && salesmanPhone.isNotEmpty
+                      ? 'Mob: $salesmanPhone' : null,
                   topPad: metaVertTop,
                   bottomPad: metaVertBottom,
                 ),

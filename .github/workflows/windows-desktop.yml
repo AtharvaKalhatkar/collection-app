@@ -39,7 +39,7 @@ jobs:
         run: flutter pub get
 
       - name: Test desktop storage and Tally matching
-        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart test/tally_sales_force_test.dart test/tally_sales_sequence_test.dart test/invoice_number_allocator_test.dart test/invoice_controls_test.dart test/invoice_series_continuation_test.dart test/vehicle_team_reports_test.dart test/vehicle_team_screen_test.dart test/purchase_party_firm_scoping_test.dart --reporter expanded
+        run: flutter test --no-pub test/desktop_offline_vault_test.dart test/tally_ledger_matching_test.dart test/tally_sales_force_test.dart test/tally_sales_sequence_test.dart test/invoice_number_allocator_test.dart test/invoice_controls_test.dart test/invoice_series_continuation_test.dart test/vehicle_team_reports_test.dart test/vehicle_team_screen_test.dart test/purchase_party_firm_scoping_test.dart test/purchase_supplier_resolution_test.dart test/purchase_scanner_test.dart test/purchase_ai_supplier_safety_test.dart test/previous_discount_test.dart test/erp_receipt_workspace_test.dart test/erp_purchase_register_test.dart --reporter expanded
 
       - name: Build Windows release
         run: flutter build windows --release
@@ -142,7 +142,9 @@ jobs:
 
           Download PurvaEnterprises_Setup.exe and install over the existing app after closing it. A portable ZIP is also available.
 
-          New in this release: optional second driver login with shared assigned bills; vehicle reports; cash-only shortage allocation to explicitly selected team members; per-person date-range shortage totals. UPI, bank transfers and cheques are excluded from cash shortages. Includes firm-specific purchase suppliers and the editable load-sheet/bill-adjustment screen.
+          New in this release: pending-first receipt workspace with a large keyboard entry dialog, pending-only invoice search and separate date ranges; purchase register rendering fix; exact supplier matching and automatic creditor creation on purchase save; wrong-firm scanned-bill warning; Previous discount reference for the selected customer; salesman mobile number on printed invoices.
+
+          Scan with scanner uses Windows WIA and requires the installed HP/scanner driver. Captured images are reviewed before AI extraction. Upload remains available. Physical scanner operation must be verified on the target PC. No existing supplier masters or transaction history are deleted.
 
           Invoice updates: salesman selection for both firms; buyer name above GSTIN; Customer and Office copies selected by default, side by side for short bills and complete separate sets for long bills; read-only invoice numbers with shared server claims; blank invoice reservations; cancellation clears active products and restores held stock once; deleted numbers stay reserved. Tally Send is disabled after all selected bills are accepted, and retries exclude accepted bills.
 

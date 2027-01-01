@@ -84,7 +84,7 @@ void main() {
         final text = await _extractPdfText(bytes);
         expect(text, contains('Tax Invoice'));
         expect(text, contains('Akash Sales'));
-        expect(text, isNot(contains('7620995547')));
+        expect(text, contains('7620995547'));
         expect(
           text.indexOf('Mahalaxmi Sales Corporation'),
           lessThan(text.indexOf('GSTIN/UIN: 27AABCU9603R1ZM')),

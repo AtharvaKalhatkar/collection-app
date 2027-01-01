@@ -21,6 +21,7 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
+import 'previous_discount_button.dart';
 import 'add_product_dialog.dart';
 import 'tally_creation_chrome.dart';
 import 'tally_voucher_widgets.dart';
@@ -2593,6 +2594,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 ),
                               )
                             : const SizedBox.shrink();
+                        final previousDiscount = PreviousDiscountButton(
+                          bills: provider.salesBills,
+                          shopId: _selectedShop?.id ?? widget.sourceOrder?.shopId,
+                          firm: _firm, billingType: _billingType,
+                          billDate: _billDate, excludeId: widget.existingBill?.id,
+                        );
                         final curBalPill = Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 5,
@@ -2648,7 +2655,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               ] else
                                 Expanded(child: orderPartyBadge),
                               const SizedBox(width: 3),
-                              curBalPill,
+                              previousDiscount,
+                            curBalPill,
                             ],
                           );
                         }
@@ -2671,6 +2679,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               addOutletBtn,
                             ] else
                               orderPartyBadge,
+                            previousDiscount,
                             curBalPill,
                           ],
                         );

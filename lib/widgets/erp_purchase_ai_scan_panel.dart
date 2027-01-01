@@ -18,6 +18,9 @@ import '../utils/currency_formatter.dart';
 import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
+import 'add_party_dialog.dart';
+import '../services/document_scanner.dart';
+import '../services/purchase_supplier_resolver.dart';
 import 'tally_voucher_widgets.dart';
 
 typedef AiLoadIntoManualCallback = void Function({
@@ -200,6 +203,9 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
       Function()? testFilePickerOverride;
 
   @visibleForTesting
+  static Future<ScannedDocument?> Function()? testScannerOverride;
+
+  @visibleForTesting
   static Future<List<AiBillInputFile>?> Function()?
       testMultiFilePickerOverride;
 
@@ -243,6 +249,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   String? _statusMessage;
   String? _detectedFormatBanner;
   String? _errorMessage;
+  String? _scannedBuyerFirm;
+  bool _hardwareScanning = false;
   String? _pickedFileName;
   final List<AiBillInputFile> _selectedFiles = [];
   int _activePreviewIndex = 0;
@@ -334,6 +342,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     _supplierCtrl.clear();
     _gstinCtrl.clear();
     _pickedFileName = null;
+    _scannedBuyerFirm = null;
     _selectedFiles.clear();
     _activePreviewIndex = 0;
     _printedGrandTotal = 0.0;
@@ -349,6 +358,28 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     if (files.length == 1) return files.first.fileName;
     final first = files.first.fileName;
     return '${files.length} files ($first +${files.length - 1})';
+  }
+
+  Future<void> _scanFromDevice() async {
+    setState(() => _hardwareScanning = true);
+    try {
+      final file = await (ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument)();
+      if (!mounted || file == null) return;
+      final use = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Review scanned bill'),
+        content: SizedBox(width: 700, height: MediaQuery.sizeOf(ctx).height * .65,
+          child: InteractiveViewer(child: Image.memory(file.bytes, fit: BoxFit.contain))),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Discard')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Read this bill'))],
+      ));
+      if (!mounted || use != true) return;
+      setState(() { _selectedFiles..clear()..add(file); _activePreviewIndex = 0; });
+      await _scanSelectedFiles();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _hardwareScanning = false);
+    }
   }
 
   Future<void> _pickAndScanBill({bool append = false}) async {
@@ -455,17 +486,19 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       }
       _rows.clear();
 
-      final detectedFirm = aiResult.firmHint ?? _firm;
+      _scannedBuyerFirm = aiResult.firmHint;
       final knownSuppliers = context
           .read<CollectionProvider>()
-          .allKnownPurchasePartiesForFirm(detectedFirm);
-      final matchedSupplier = PurchaseBillAiService.matchSupplierParty(
-        supplierName: aiResult.supplierName,
-        supplierGstin: aiResult.supplierGstin,
-        knownSuppliers: knownSuppliers,
-      );
+          .allKnownPurchasePartiesForFirm(_firm);
+      PurchasePartyModel? matchedSupplier;
+      try {
+        matchedSupplier = PurchaseBillAiService.matchSupplierParty(
+          supplierName: aiResult.supplierName, supplierGstin: aiResult.supplierGstin,
+          knownSuppliers: knownSuppliers);
+      } on StateError catch (e) {
+        _errorMessage = e.message;
+      }
 
-      _firm = detectedFirm;
       _billNoCtrl.text = (aiResult.billNumber ?? '').trim();
       _invoiceDate = aiResult.billDate;
       _dateCtrl.text = aiResult.billDate != null
@@ -858,7 +891,44 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     WidgetsBinding.instance.addPostFrameCallback((_) => row.dispose());
   }
 
+  String? get _buyerFirmWarning {
+    final detected = CollectionProvider.normalizeFirmName(_scannedBuyerFirm ?? '');
+    if (detected.isEmpty || detected == CollectionProvider.normalizeFirmName(_firm)) return null;
+    return 'This bill appears to be for $detected, but $_firm is selected. Check the buyer on the bill and select the correct firm before saving.';
+  }
+
   bool _validateBeforeProceeding() {
+    final warning = _buyerFirmWarning;
+    if (warning != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(warning)));
+      return false;
+    }
+    if (_supplierCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter or select the supplier name first.')));
+      _supplierFocus.requestFocus();
+      return false;
+    }
+    try {
+      final provider = context.read<CollectionProvider>();
+      final match = PurchaseSupplierResolver.resolve(name: _supplierCtrl.text,
+        gstin: _gstinCtrl.text, parties: provider.allKnownPurchasePartiesForFirm(_firm));
+      if (match == null) {
+        final elsewhere = provider.allKnownPurchaseParties.where((p) =>
+          CollectionProvider.normalizeFirmName(p.firm) != CollectionProvider.normalizeFirmName(_firm) &&
+          (PurchaseSupplierResolver.nameKey(p.name) == PurchaseSupplierResolver.nameKey(_supplierCtrl.text) ||
+           (_gstinCtrl.text.trim().isNotEmpty && PurchaseSupplierResolver.gstKey(p.gstin) == PurchaseSupplierResolver.gstKey(_gstinCtrl.text))));
+        if (elsewhere.isNotEmpty) {
+          throw StateError('This supplier is registered in ${elsewhere.first.firm}, not $_firm. Check the bill’s buyer. If this supplier also sells to $_firm, use New supplier to create it in that firm first.');
+        }
+      } else {
+        _supplierCtrl.text = match.name;
+        if (_gstinCtrl.text.trim().isEmpty) _gstinCtrl.text = match.gstin;
+      }
+    } on StateError catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return false;
+    }
+
     if (_billNoCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1028,6 +1098,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
 
       if (!mounted) return;
       await provider.lockFirmForwardDateIfNeeded(_firm, saved.purchaseDate);
+      if (!mounted) return;
       _clearScannedDraft();
       final shouldPrint = await TallyPostSavePrintDialog.show(
         context,
@@ -1097,7 +1168,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               children: [
                 FilledButton.icon(
                   key: const ValueKey('purchase_ai_upload_btn'),
-                  onPressed: _scanning ? null : () => _pickAndScanBill(),
+                  onPressed: _scanning || _hardwareScanning || _saving ? null : () => _pickAndScanBill(),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF1E3A8A),
                   ),
@@ -1119,6 +1190,12 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             ? 'Upload Bill Photos / PDFs'
                             : 'Scan Another Bill'),
                   ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('purchase_hardware_scan_btn'),
+                  onPressed: _scanning || _hardwareScanning || _saving ? null : _scanFromDevice,
+                  icon: const Icon(Icons.scanner_outlined, size: 17),
+                  label: Text(_hardwareScanning ? 'Waiting for scanner...' : 'Scan with scanner'),
                 ),
                 if (_scanning)
                   OutlinedButton.icon(
@@ -1325,6 +1402,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             ),
           ),
 
+          if (_buyerFirmWarning != null)
+            Container(key: const ValueKey('purchase_wrong_firm_warning'),
+              padding: const EdgeInsets.all(12), color: const Color(0xFFFFF3CD),
+              child: Text(_buyerFirmWarning!)),
           if (_missingApiKey || _errorMessage != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1835,6 +1916,19 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 ),
               ),
             ),
+          ),
+          TextButton.icon(
+            key: const ValueKey('purchase_ai_new_supplier'),
+            icon: const Icon(Icons.person_add_alt_1, size: 16),
+            label: const Text('New supplier'),
+            onPressed: _saving ? null : () async {
+              final result = await AddPartyDialog.show(context,
+                initialType: PartyCreationType.purchaseSupplier,
+                initialFirm: _firm, allowTypeSwitch: false);
+              if (!mounted || result?.supplier == null) return;
+              setState(() { _supplierCtrl.text = result!.supplier!.name;
+                _gstinCtrl.text = result.supplier!.gstin; });
+            },
           ),
           SizedBox(
             width: 150,

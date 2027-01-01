@@ -1,3 +1,4 @@
+import 'purchase_supplier_resolver.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -448,7 +449,7 @@ Extract STRICTLY into pure JSON with NO markdown code fences:
   "bill_date": "YYYY-MM-DD (or null if missing/illegible — NEVER guess today)",
   "supplier_name": "seller / supplier firm name from invoice header",
   "supplier_gstin": "15-char seller GSTIN if printed or empty string",
-  "firm_hint": "Purva Enterprises or Manas Sales if clear from Buyer/Consignee or products, else null",
+  "firm_hint": "Purva Enterprises or Manas Sales only if clearly printed as Buyer/Consignee; NEVER infer from products or seller; otherwise null",
   "grand_total": numeric final payable invoice total (e.g. 14280.00),
   "items": [
     {
@@ -1097,7 +1098,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
         ? OrderCatalogService.manas
         : (firmHintRaw.toLowerCase().contains('purva')
             ? OrderCatalogService.purva
-            : (preferredFirm ?? formatProfile.firmHint));
+            : null);
     final grandTotal = _toDouble(decoded['grand_total']);
 
     final rawItems = (decoded['items'] as List<dynamic>?) ?? const [];
@@ -1435,39 +1436,13 @@ Include every product line from the bill table (skip column headers, subtotals, 
     );
   }
 
-  /// Fuzzy-matches extracted seller name / GSTIN against saved [PurchasePartyModel] masters.
+  /// Auto-select only a unique exact GST/name match in the selected firm.
   static PurchasePartyModel? matchSupplierParty({
-    String? supplierName,
-    String? supplierGstin,
+    String? supplierName, String? supplierGstin,
     required List<PurchasePartyModel> knownSuppliers,
   }) {
-    final gst = (supplierGstin ?? '').trim().toUpperCase();
-    if (gst.isNotEmpty) {
-      for (final p in knownSuppliers) {
-        if (p.gstin.trim().toUpperCase() == gst) return p;
-      }
-    }
-    final raw = _normalize(supplierName ?? '');
-    if (raw.isEmpty) return null;
-    final tokens = _tokenize(raw);
-    PurchasePartyModel? best;
-    double bestScore = 0.0;
-    for (final p in knownSuppliers) {
-      final pNorm = _normalize(p.name);
-      if (pNorm == raw || pNorm.contains(raw) || raw.contains(pNorm)) {
-        return p;
-      }
-      final pTokens = _tokenize(p.name);
-      if (tokens.isNotEmpty && pTokens.isNotEmpty) {
-        final inter = tokens.intersection(pTokens).length;
-        final sc = inter / math.max(tokens.length, pTokens.length);
-        if (sc > bestScore && sc >= 0.5) {
-          bestScore = sc;
-          best = p;
-        }
-      }
-    }
-    return best;
+    return PurchaseSupplierResolver.resolve(name: supplierName ?? '',
+      gstin: supplierGstin ?? '', parties: knownSuppliers);
   }
 
   static String _buildCompactCatalogPromptContext({

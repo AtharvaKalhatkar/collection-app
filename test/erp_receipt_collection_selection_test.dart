@@ -108,6 +108,10 @@ void main() {
             await tester.tap(find.byKey(const ValueKey('erp_receipt_filters')));
             await tester.pumpAndSettle();
           }
+          await tester.tap(
+            find.byKey(const ValueKey('erp_receipt_register_toggle_btn')),
+          );
+          await tester.pumpAndSettle();
           if (selectedFirm == 'Purva Enterprises') {
             expect(
               find.text('Received by Manas Sales · linked settlement'),

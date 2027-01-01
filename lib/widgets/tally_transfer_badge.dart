@@ -149,7 +149,9 @@ class TallyTransferBadge extends StatelessWidget {
             message:
                 '$label${details.isEmpty ? '' : '\n$details'}\nStatus from this device’s transfer log. Sending checks Tally again.',
             child: Container(
-              key: ValueKey('tally_transfer_${bill?.id ?? receipt!.id}'),
+              key: ValueKey(
+                'tally_transfer_${bill?.id ?? purchaseBill?.id ?? receipt!.id}',
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                 color: color.withValues(alpha: 0.09),
