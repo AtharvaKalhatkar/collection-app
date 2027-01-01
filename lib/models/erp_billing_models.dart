@@ -427,8 +427,10 @@ class PurchaseBillModel {
   final double subtotal;
   final double totalGst;
   final double roundOff;
+  final double additionalDiscount;
   final double grandTotal;
   final String? notes;
+  final List<String> priceWarnings;
   final String createdBy;
   final bool stockPosted;
   final DateTime createdAt;
@@ -445,8 +447,10 @@ class PurchaseBillModel {
     required this.subtotal,
     required this.totalGst,
     this.roundOff = 0.0,
+    this.additionalDiscount = 0.0,
     required this.grandTotal,
     this.notes,
+    this.priceWarnings = const [],
     this.createdBy = 'Office Staff',
     this.stockPosted = true,
     DateTime? createdAt,
@@ -468,8 +472,10 @@ class PurchaseBillModel {
     double? subtotal,
     double? totalGst,
     double? roundOff,
+    double? additionalDiscount,
     double? grandTotal,
     String? notes,
+    List<String>? priceWarnings,
     String? createdBy,
     bool? stockPosted,
     DateTime? createdAt,
@@ -485,8 +491,10 @@ class PurchaseBillModel {
     subtotal: subtotal ?? this.subtotal,
     totalGst: totalGst ?? this.totalGst,
     roundOff: roundOff ?? this.roundOff,
+    additionalDiscount: additionalDiscount ?? this.additionalDiscount,
     grandTotal: grandTotal ?? this.grandTotal,
     notes: notes ?? this.notes,
+    priceWarnings: priceWarnings ?? this.priceWarnings,
     createdBy: createdBy ?? this.createdBy,
     stockPosted: stockPosted ?? this.stockPosted,
     createdAt: createdAt ?? this.createdAt,
@@ -507,39 +515,45 @@ class PurchaseBillModel {
     'subtotal': subtotal,
     'totalGst': totalGst,
     'roundOff': roundOff,
+    'additionalDiscount': additionalDiscount,
     'grandTotal': grandTotal,
     'notes': notes,
+    'priceWarnings': priceWarnings,
     'createdBy': createdBy,
     'stockPosted': stockPosted,
     'createdAt': createdAt.toIso8601String(),
   };
 
-  factory PurchaseBillModel.fromJson(Map<String, dynamic> json) =>
-      PurchaseBillModel(
-        id: json['id'] as String,
-        billNumber: json['billNumber'] as String? ?? '',
-        firm: json['firm'] as String? ?? 'Purva Enterprises',
-        supplierName: json['supplierName'] as String? ?? '',
-        supplierGst: json['supplierGst'] as String? ?? '',
-        supplierPhone: json['supplierPhone'] as String? ?? '',
-        purchaseDate:
-            DateTime.tryParse(json['purchaseDate'] as String? ?? '') ??
-            DateTime.now(),
-        items: (json['items'] as List<dynamic>? ?? const [])
-            .whereType<Map>()
-            .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
-        subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
-        totalGst: (json['totalGst'] as num?)?.toDouble() ?? 0.0,
-        roundOff: (json['roundOff'] as num?)?.toDouble() ?? 0.0,
-        grandTotal: (json['grandTotal'] as num?)?.toDouble() ?? 0.0,
-        notes: json['notes'] as String?,
-        createdBy: json['createdBy'] as String? ?? 'Office Staff',
-        stockPosted: json['stockPosted'] as bool? ?? true,
-        createdAt:
-            DateTime.tryParse(json['createdAt'] as String? ?? '') ??
-            DateTime.now(),
-      );
+  factory PurchaseBillModel.fromJson(
+    Map<String, dynamic> json,
+  ) => PurchaseBillModel(
+    id: json['id'] as String,
+    billNumber: json['billNumber'] as String? ?? '',
+    firm: json['firm'] as String? ?? 'Purva Enterprises',
+    supplierName: json['supplierName'] as String? ?? '',
+    supplierGst: json['supplierGst'] as String? ?? '',
+    supplierPhone: json['supplierPhone'] as String? ?? '',
+    purchaseDate:
+        DateTime.tryParse(json['purchaseDate'] as String? ?? '') ??
+        DateTime.now(),
+    items: (json['items'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
+        .toList(),
+    subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
+    totalGst: (json['totalGst'] as num?)?.toDouble() ?? 0.0,
+    roundOff: (json['roundOff'] as num?)?.toDouble() ?? 0.0,
+    additionalDiscount: (json['additionalDiscount'] as num?)?.toDouble() ?? 0.0,
+    grandTotal: (json['grandTotal'] as num?)?.toDouble() ?? 0.0,
+    notes: json['notes'] as String?,
+    priceWarnings: (json['priceWarnings'] as List<dynamic>? ?? const [])
+        .whereType<String>()
+        .toList(),
+    createdBy: json['createdBy'] as String? ?? 'Office Staff',
+    stockPosted: json['stockPosted'] as bool? ?? true,
+    createdAt:
+        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+  );
 
   Map<String, dynamic> toSupabaseRow() => {
     'id': 'pbill_$id',
@@ -857,13 +871,11 @@ class DeliveryIssueItemChange {
 
   bool get hasChange => revisedTotalUnits != originalTotalUnits;
 
-  double get returnedLineTotal =>
-      (originalLineTotal - revisedLineTotal) > 0
-          ? (originalLineTotal - revisedLineTotal)
-          : 0.0;
+  double get returnedLineTotal => (originalLineTotal - revisedLineTotal) > 0
+      ? (originalLineTotal - revisedLineTotal)
+      : 0.0;
 
-  int get returnedCases =>
-      unitsPerCase > 0 ? returnedUnits ~/ unitsPerCase : 0;
+  int get returnedCases => unitsPerCase > 0 ? returnedUnits ~/ unitsPerCase : 0;
 
   int get returnedLooseUnits =>
       unitsPerCase > 0 ? returnedUnits % unitsPerCase : returnedUnits;
@@ -914,8 +926,7 @@ class DeliveryIssueItemChange {
         revisedTotalUnits: (json['revisedTotalUnits'] as num?)?.toInt() ?? 0,
         originalLineTotal:
             (json['originalLineTotal'] as num?)?.toDouble() ?? 0.0,
-        revisedLineTotal:
-            (json['revisedLineTotal'] as num?)?.toDouble() ?? 0.0,
+        revisedLineTotal: (json['revisedLineTotal'] as num?)?.toDouble() ?? 0.0,
       );
 }
 
@@ -969,8 +980,7 @@ class DeliveryIssueModel {
 
   bool get hasAnyChange => items.any((i) => i.hasChange);
 
-  int get cancelledItemsCount =>
-      items.where((i) => i.isCancelled).length;
+  int get cancelledItemsCount => items.where((i) => i.isCancelled).length;
 
   int get qtyReducedItemsCount =>
       items.where((i) => i.hasChange && !i.isCancelled).length;
@@ -978,10 +988,9 @@ class DeliveryIssueModel {
   int get totalReturnedUnits =>
       items.fold<int>(0, (s, i) => s + i.returnedUnits);
 
-  double get returnTotal =>
-      (originalGrandTotal - revisedGrandTotal) > 0
-          ? (originalGrandTotal - revisedGrandTotal)
-          : 0.0;
+  double get returnTotal => (originalGrandTotal - revisedGrandTotal) > 0
+      ? (originalGrandTotal - revisedGrandTotal)
+      : 0.0;
 
   bool get isFullCancellation => items.every((i) => i.revisedTotalUnits <= 0);
 
@@ -1044,38 +1053,34 @@ class DeliveryIssueModel {
       'resolutionNote': resolutionNote,
   };
 
-  factory DeliveryIssueModel.fromJson(Map<String, dynamic> json) =>
-      DeliveryIssueModel(
-        status: json['status'] as String? ?? 'pending',
-        reportedById: json['reportedById'] as String? ?? '',
-        reportedBy: json['reportedBy'] as String? ?? '',
-        reportedAt:
-            DateTime.tryParse(json['reportedAt'] as String? ?? '') ??
-            DateTime.now(),
-        vehicleNo: json['vehicleNo'] as String? ?? '',
-        driverNote: json['driverNote'] as String?,
-        originalSubtotal:
-            (json['originalSubtotal'] as num?)?.toDouble() ?? 0.0,
-        originalTotalGst:
-            (json['originalTotalGst'] as num?)?.toDouble() ?? 0.0,
-        originalGrandTotal:
-            (json['originalGrandTotal'] as num?)?.toDouble() ?? 0.0,
-        revisedSubtotal: (json['revisedSubtotal'] as num?)?.toDouble() ?? 0.0,
-        revisedTotalGst: (json['revisedTotalGst'] as num?)?.toDouble() ?? 0.0,
-        revisedRoundOff: (json['revisedRoundOff'] as num?)?.toDouble() ?? 0.0,
-        revisedGrandTotal:
-            (json['revisedGrandTotal'] as num?)?.toDouble() ?? 0.0,
-        items: (json['items'] as List<dynamic>? ?? const [])
-            .whereType<Map>()
-            .map(
-              (e) =>
-                  DeliveryIssueItemChange.fromJson(Map<String, dynamic>.from(e)),
-            )
-            .toList(),
-        approvedBy: json['approvedBy'] as String?,
-        approvedAt: DateTime.tryParse(json['approvedAt'] as String? ?? ''),
-        resolutionNote: json['resolutionNote'] as String?,
-      );
+  factory DeliveryIssueModel.fromJson(
+    Map<String, dynamic> json,
+  ) => DeliveryIssueModel(
+    status: json['status'] as String? ?? 'pending',
+    reportedById: json['reportedById'] as String? ?? '',
+    reportedBy: json['reportedBy'] as String? ?? '',
+    reportedAt:
+        DateTime.tryParse(json['reportedAt'] as String? ?? '') ??
+        DateTime.now(),
+    vehicleNo: json['vehicleNo'] as String? ?? '',
+    driverNote: json['driverNote'] as String?,
+    originalSubtotal: (json['originalSubtotal'] as num?)?.toDouble() ?? 0.0,
+    originalTotalGst: (json['originalTotalGst'] as num?)?.toDouble() ?? 0.0,
+    originalGrandTotal: (json['originalGrandTotal'] as num?)?.toDouble() ?? 0.0,
+    revisedSubtotal: (json['revisedSubtotal'] as num?)?.toDouble() ?? 0.0,
+    revisedTotalGst: (json['revisedTotalGst'] as num?)?.toDouble() ?? 0.0,
+    revisedRoundOff: (json['revisedRoundOff'] as num?)?.toDouble() ?? 0.0,
+    revisedGrandTotal: (json['revisedGrandTotal'] as num?)?.toDouble() ?? 0.0,
+    items: (json['items'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map(
+          (e) => DeliveryIssueItemChange.fromJson(Map<String, dynamic>.from(e)),
+        )
+        .toList(),
+    approvedBy: json['approvedBy'] as String?,
+    approvedAt: DateTime.tryParse(json['approvedAt'] as String? ?? ''),
+    resolutionNote: json['resolutionNote'] as String?,
+  );
 }
 
 /// Shared calculation helper used by both Driver item-qty/cancel UI and ERP
@@ -1161,7 +1166,9 @@ class DeliveryIssueCalculator {
       reportedBy: reportedBy,
       reportedAt: reportedAt ?? DateTime.now(),
       vehicleNo: vehicleNo,
-      driverNote: driverNote?.trim().isEmpty == true ? null : driverNote?.trim(),
+      driverNote: driverNote?.trim().isEmpty == true
+          ? null
+          : driverNote?.trim(),
       originalSubtotal: salesBill.subtotal,
       originalTotalGst: salesBill.totalGst,
       originalGrandTotal: salesBill.grandTotal,
@@ -1197,10 +1204,7 @@ class DeliveryIssueCalculator {
       final clampedTotal = change.revisedTotalUnits.clamp(0, orig.totalUnits);
       if (clampedTotal <= 0) continue;
       out.add(
-        orig.copyWith(
-          cases: clampedTotal ~/ upc,
-          units: clampedTotal % upc,
-        ),
+        orig.copyWith(cases: clampedTotal ~/ upc, units: clampedTotal % upc),
       );
     }
     return out;
@@ -1258,8 +1262,10 @@ class DeliveryDispatchModel {
   });
 
   String get id => pendingBillId;
-  bool includesDriver(String id) => id.isNotEmpty && (driverId == id || secondDriverId == id);
-  String get crewNames => secondDriverName.isEmpty ? driverName : '$driverName + $secondDriverName';
+  bool includesDriver(String id) =>
+      id.isNotEmpty && (driverId == id || secondDriverId == id);
+  String get crewNames =>
+      secondDriverName.isEmpty ? driverName : '$driverName + $secondDriverName';
 
   bool get isActiveForDriver => status == 'assigned';
   bool get isDelivered =>

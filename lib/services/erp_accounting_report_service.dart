@@ -136,6 +136,7 @@ class ErpAccountingReportService {
       required bool sale,
       bool reversal = false,
       String? account,
+      double additionalDiscount = 0,
     }) {
       final partyDr = sale != reversal;
       final taxHalf = money(gst / 2);
@@ -178,7 +179,10 @@ class ErpAccountingReportService {
           ),
         ],
       ];
-      final difference = money(total - money(taxable) - money(gst));
+      if (!sale && additionalDiscount > 0) {
+        lines.add(line(firm, 'Discount Received', 'Indirect Incomes', partyDr, additionalDiscount));
+      }
+      final difference = money(total - money(taxable) - money(gst) + additionalDiscount);
       if (difference != 0)
         lines.add(
           line(
@@ -309,6 +313,7 @@ class ErpAccountingReportService {
             b.subtotal,
             b.totalGst,
             sale: false,
+            additionalDiscount: b.additionalDiscount,
           ),
         ),
       );

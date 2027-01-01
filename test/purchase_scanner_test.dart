@@ -82,6 +82,7 @@ void main() {
                       required supplierName,
                       required supplierGstin,
                       required purchaseLedger,
+                      required additionalDiscount,
                       required items,
                       required saleRateOverrides,
                       required mrpOverrides,

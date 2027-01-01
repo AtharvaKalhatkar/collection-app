@@ -1,3 +1,4 @@
+import '../services/purchase_price_guard.dart';
 import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -24,17 +25,19 @@ import '../services/document_scanner.dart';
 import '../services/purchase_supplier_resolver.dart';
 import 'tally_voucher_widgets.dart';
 
-typedef AiLoadIntoManualCallback = void Function({
-  required String firm,
-  required String billNumber,
-  DateTime? invoiceDate,
-  required String supplierName,
-  required String supplierGstin,
-  required String purchaseLedger,
-  required List<ErpBillLineItem> items,
-  required Map<String, double> saleRateOverrides,
-  required Map<String, double> mrpOverrides,
-});
+typedef AiLoadIntoManualCallback =
+    void Function({
+      required String firm,
+      required String billNumber,
+      DateTime? invoiceDate,
+      required String supplierName,
+      required String supplierGstin,
+      required String purchaseLedger,
+      required double additionalDiscount,
+      required List<ErpBillLineItem> items,
+      required Map<String, double> saleRateOverrides,
+      required Map<String, double> mrpOverrides,
+    });
 
 class _AiReviewRow {
   final AiExtractedPurchaseItem source;
@@ -42,6 +45,11 @@ class _AiReviewRow {
   bool included;
   bool userConfirmed;
   bool resolvedFromSavedChoice;
+  bool quantityEdited = false;
+  bool amountsEdited = false;
+  bool mrpEdited = false;
+  bool saleRateEdited = false;
+  String? _appliedSkuKey;
   CatalogProduct? resolvedProduct;
   ProductPackVariant? resolvedVariant;
 
@@ -70,25 +78,24 @@ class _AiReviewRow {
     required double mrp,
     required double saleRate,
     required this.gstPercent,
-  })  : _fallbackUpc = fallbackUpc > 0 ? fallbackUpc : 24,
-        csCtrl = TextEditingController(text: '$cases'),
-        utCtrl = TextEditingController(text: '$units'),
-        pRateCtrl = TextEditingController(
-          text: purchaseRate > 0 ? RatePrecision.format(purchaseRate) : '',
-        ),
-        discCtrl = TextEditingController(
-          text: discountPercent > 0
-              ? (discountPercent == discountPercent.roundToDouble()
-                  ? discountPercent.toStringAsFixed(0)
-                  : discountPercent.toStringAsFixed(2))
-              : '0',
-        ),
-        mrpCtrl = TextEditingController(
-          text: mrp > 0 ? mrp.toStringAsFixed(2) : '',
-        ),
-        saleRateCtrl = TextEditingController(
-          text: saleRate > 0 ? RatePrecision.format(saleRate) : '',
-        );
+  }) : _fallbackUpc = fallbackUpc > 0 ? fallbackUpc : 24,
+       csCtrl = TextEditingController(text: '$cases'),
+       utCtrl = TextEditingController(text: '$units'),
+       pRateCtrl = TextEditingController(
+         text: purchaseRate > 0 ? _decimal(purchaseRate) : '0',
+       ),
+       discCtrl = TextEditingController(text: _decimal(discountPercent)),
+       mrpCtrl = TextEditingController(
+         text: mrp > 0 ? mrp.toStringAsFixed(2) : '',
+       ),
+       saleRateCtrl = TextEditingController(
+         text: saleRate > 0 ? RatePrecision.format(saleRate) : '',
+       );
+
+  static String _decimal(double value) => value
+      .toStringAsFixed(8)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
 
   bool _disposed = false;
 
@@ -112,11 +119,16 @@ class _AiReviewRow {
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get looseUnits => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * unitsPerCase) + looseUnits;
-  double get grossRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
+  double get grossRate {
+    final v = double.tryParse(pRateCtrl.text.trim()) ?? 0;
+    return v.isFinite ? v : 0;
+  }
+
   double get discountPercent =>
       (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
-  double get purchaseRate =>
-      discountPercent > 0 ? grossRate * (1.0 - (discountPercent / 100.0)) : grossRate;
+  double get purchaseRate => discountPercent > 0
+      ? grossRate * (1.0 - (discountPercent / 100.0))
+      : grossRate;
   double get grossAmount => totalUnits * grossRate;
   double get discountAmount => grossAmount * (discountPercent / 100.0);
   double get taxableAmount => grossAmount - discountAmount;
@@ -133,33 +145,54 @@ class _AiReviewRow {
     return resolvedProduct!.tallyDisplayName(resolvedVariant);
   }
 
-  void applyCatalogSelection(
-    CatalogProduct prod,
-    ProductPackVariant? variant,
-  ) {
-    final prevTotal = source.totalUnits > 0 ? source.totalUnits : totalUnits;
+  void applyCatalogSelection(CatalogProduct prod, ProductPackVariant? variant) {
+    final previousUnits = totalUnits;
     final effVar = variant ?? (prod.hasVariants ? prod.variants.first : null);
     final effective = effVar != null ? prod.resolveVariant(effVar) : prod;
+    final nextSkuKey = OrderItem.cartKeyFor(prod.id, effVar?.label);
+    final skuChanged = _appliedSkuKey != null && _appliedSkuKey != nextSkuKey;
+    _appliedSkuKey = nextSkuKey;
+    final normalized = PurchaseBillAiService.remapItem(source, prod, effVar);
+    final nextUnits = quantityEdited ? previousUnits : normalized.totalUnits;
     resolvedProduct = prod;
     resolvedVariant = effVar;
     userConfirmed = true;
     final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 24;
-    // Always preserve extracted total physical units when mapping to a SKU with
-    // a different pack size so totalUnits is never accidentally inflated.
-    if (prevTotal > 0 && ((cases * upc) + looseUnits) != prevTotal) {
-      csCtrl.text = upc > 1 ? '${prevTotal ~/ upc}' : '0';
-      utCtrl.text = upc > 1 ? '${prevTotal % upc}' : '$prevTotal';
+    csCtrl.text = upc > 1 ? '${nextUnits ~/ upc}' : '0';
+    utCtrl.text = upc > 1 ? '${nextUnits % upc}' : '$nextUnits';
+    if (!amountsEdited) {
+      pRateCtrl.text = _decimal(
+        normalized.grossUnitRate > 0
+            ? normalized.grossUnitRate
+            : normalized.purchaseRate,
+      );
+      discCtrl.text = _decimal(normalized.discountPercent);
+      gstPercent = normalized.gstPercent;
     }
-    if ((double.tryParse(mrpCtrl.text.trim()) ?? 0) <= 0 &&
-        effective.mrp > 0) {
-      mrpCtrl.text = effective.mrp.toStringAsFixed(2);
-    }
-    if ((double.tryParse(saleRateCtrl.text.trim()) ?? 0) <= 0 &&
-        effective.rate > 0) {
-      saleRateCtrl.text = RatePrecision.format(effective.rate);
-    }
-    if (gstPercent <= 0 && effective.gstPercent > 0) {
-      gstPercent = effective.gstPercent;
+    if (skuChanged) {
+      mrpEdited = false;
+      saleRateEdited = false;
+      mrpCtrl.text = effective.mrp > 0
+          ? effective.mrp.toStringAsFixed(2)
+          : (source.mrp > 0 ? source.mrp.toStringAsFixed(2) : '');
+      saleRateCtrl.text = effective.rate > 0
+          ? RatePrecision.format(effective.rate)
+          : (source.suggestedSaleRate > 0
+                ? RatePrecision.format(source.suggestedSaleRate)
+                : '');
+    } else {
+      if (!mrpEdited && effective.mrp > 0) {
+        mrpCtrl.text = effective.mrp.toStringAsFixed(2);
+      } else if ((double.tryParse(mrpCtrl.text.trim()) ?? 0) <= 0 &&
+          effective.mrp > 0) {
+        mrpCtrl.text = effective.mrp.toStringAsFixed(2);
+      }
+      if (!saleRateEdited && effective.rate > 0) {
+        saleRateCtrl.text = RatePrecision.format(effective.rate);
+      } else if ((double.tryParse(saleRateCtrl.text.trim()) ?? 0) <= 0 &&
+          effective.rate > 0) {
+        saleRateCtrl.text = RatePrecision.format(effective.rate);
+      }
     }
   }
 
@@ -181,7 +214,7 @@ class _AiReviewRow {
       unitsPerCase: effective.unitsPerCase,
       cases: cases,
       units: looseUnits,
-      mrp: double.tryParse(mrpCtrl.text.trim()) ?? effective.mrp,
+      mrp: source.mrp > 0 ? source.mrp : effective.mrp,
       rate: grossRate,
       discountPercent: discountPercent,
       gstPercent: gstPercent,
@@ -201,14 +234,14 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
 
   @visibleForTesting
   static Future<({Uint8List bytes, String fileName, String mimeType})?>
-      Function()? testFilePickerOverride;
+  Function()?
+  testFilePickerOverride;
 
   @visibleForTesting
   static Future<ScannedDocument?> Function()? testScannerOverride;
 
   @visibleForTesting
-  static Future<List<AiBillInputFile>?> Function()?
-      testMultiFilePickerOverride;
+  static Future<List<AiBillInputFile>?> Function()? testMultiFilePickerOverride;
 
   const ErpPurchaseAiScanPanel({
     super.key,
@@ -219,8 +252,7 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
   });
 
   @override
-  State<ErpPurchaseAiScanPanel> createState() =>
-      _ErpPurchaseAiScanPanelState();
+  State<ErpPurchaseAiScanPanel> createState() => _ErpPurchaseAiScanPanelState();
 }
 
 class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
@@ -233,11 +265,24 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   final FocusNode _billNoFocus = FocusNode();
   final TextEditingController _dateCtrl = TextEditingController();
   final FocusNode _dateFocus = FocusNode();
-  DateTime? _invoiceDate; // Populated only if extracted cleanly from uploaded bill
+  DateTime?
+  _invoiceDate; // Populated only if extracted cleanly from uploaded bill
 
   final TextEditingController _supplierCtrl = TextEditingController();
   final FocusNode _supplierFocus = FocusNode();
   final TextEditingController _gstinCtrl = TextEditingController();
+  final TextEditingController _additionalDiscountCtrl = TextEditingController(
+    text: '0',
+  );
+  double get _additionalDiscount {
+    final v =
+        double.tryParse(
+          _additionalDiscountCtrl.text.replaceAll(',', '').trim(),
+        ) ??
+        0;
+    return v.isFinite ? v : 0;
+  }
+
   final TextEditingController _formatHintCtrl = TextEditingController();
   AiCompanyBillFormat _selectedFormat = AiCompanyBillFormat.autoDetect;
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
@@ -326,6 +371,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     _supplierFocus.dispose();
     _gstinCtrl.dispose();
     _formatHintCtrl.dispose();
+    _additionalDiscountCtrl.dispose();
     for (final r in _rows) {
       r.dispose();
     }
@@ -338,6 +384,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     }
     _rows.clear();
     _billNoCtrl.clear();
+    _additionalDiscountCtrl.text = '0';
     _dateCtrl.clear();
     _invoiceDate = null;
     _supplierCtrl.clear();
@@ -364,24 +411,31 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   Future<void> _scanFromDevice() async {
     setState(() => _hardwareScanning = true);
     try {
-      final file = await (ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument)();
+      final file =
+          await (ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument)();
       if (!mounted || file == null) return;
       final pages = await showDialog<List<ScannedDocument>>(
         context: context,
         barrierDismissible: false,
         builder: (_) => PurchaseScanPagesDialog(
           firstPage: file,
-          capturePage: ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument,
+          capturePage:
+              ErpPurchaseAiScanPanel.testScannerOverride ?? scanDocument,
         ),
       );
       if (!mounted || pages == null || pages.isEmpty) return;
       setState(() {
-        _selectedFiles..clear()..addAll(pages);
+        _selectedFiles
+          ..clear()
+          ..addAll(pages);
         _activePreviewIndex = 0;
       });
       await _scanSelectedFiles();
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _hardwareScanning = false);
     }
@@ -392,12 +446,13 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     final pickedList = <AiBillInputFile>[];
 
     if (ErpPurchaseAiScanPanel.testMultiFilePickerOverride != null) {
-      final res =
-          await ErpPurchaseAiScanPanel.testMultiFilePickerOverride!.call();
+      final res = await ErpPurchaseAiScanPanel.testMultiFilePickerOverride!
+          .call();
       if (res == null || res.isEmpty) return;
       pickedList.addAll(res);
     } else if (ErpPurchaseAiScanPanel.testFilePickerOverride != null) {
-      final picked = await ErpPurchaseAiScanPanel.testFilePickerOverride!.call();
+      final picked = await ErpPurchaseAiScanPanel.testFilePickerOverride!
+          .call();
       if (picked == null) return;
       pickedList.add(picked);
     } else {
@@ -437,7 +492,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       _scanEpoch++;
       _scanning = false;
       _scanProgress = 0.0;
-      _statusMessage = 'Scan cancelled — tap Upload or Add Photos to try again.';
+      _statusMessage =
+          'Scan cancelled — tap Upload or Add Photos to try again.';
     });
   }
 
@@ -460,18 +516,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       await PurchaseBillAiService.loadSavedItemChoices();
       final aiResult =
           await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
-        files: List<AiBillInputFile>.from(_selectedFiles),
-        preferredFirm: _firm,
-        formatProfile: _selectedFormat,
-        customFormatHint: _formatHintCtrl.text.trim(),
-        onProgress: (progress, msg) {
-          if (!mounted || epoch != _scanEpoch) return;
-          setState(() {
-            _scanProgress = progress.clamp(0.0, 1.0);
-            _statusMessage = msg;
-          });
-        },
-      );
+            files: List<AiBillInputFile>.from(_selectedFiles),
+            preferredFirm: _firm,
+            formatProfile: _selectedFormat,
+            customFormatHint: _formatHintCtrl.text.trim(),
+            onProgress: (progress, msg) {
+              if (!mounted || epoch != _scanEpoch) return;
+              setState(() {
+                _scanProgress = progress.clamp(0.0, 1.0);
+                _statusMessage = msg;
+              });
+            },
+          );
 
       if (!mounted || epoch != _scanEpoch) return;
 
@@ -498,8 +554,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       PurchasePartyModel? matchedSupplier;
       try {
         matchedSupplier = PurchaseBillAiService.matchSupplierParty(
-          supplierName: aiResult.supplierName, supplierGstin: aiResult.supplierGstin,
-          knownSuppliers: knownSuppliers);
+          supplierName: aiResult.supplierName,
+          supplierGstin: aiResult.supplierGstin,
+          knownSuppliers: knownSuppliers,
+        );
       } on StateError catch (e) {
         _errorMessage = e.message;
       }
@@ -514,6 +572,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       _gstinCtrl.text =
           aiResult.supplierGstin ?? (matchedSupplier?.gstin ?? '');
       _printedGrandTotal = aiResult.printedGrandTotal;
+      _additionalDiscountCtrl.text = aiResult.additionalDiscount
+          .toStringAsFixed(2);
 
       _reviewFilterIndex = 0;
       for (final item in aiResult.items) {
@@ -526,20 +586,23 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             isSavedMatch ||
             (item.status == AiPurchaseMatchStatus.matched &&
                 item.bestMatch != null);
-        final matchedProd = savedPick?.product ??
+        final matchedProd =
+            savedPick?.product ??
             (item.status == AiPurchaseMatchStatus.matched
                 ? item.bestMatch?.product
                 : null);
-        final matchedVar = savedPick?.variant ??
+        final matchedVar =
+            savedPick?.variant ??
             (item.status == AiPurchaseMatchStatus.matched
                 ? item.bestMatch?.variant
                 : null);
         final effective = matchedProd != null
             ? (matchedVar != null
-                ? matchedProd.resolveVariant(matchedVar)
-                : matchedProd)
+                  ? matchedProd.resolveVariant(matchedVar)
+                  : matchedProd)
             : null;
-        final fallbackUpc = (item.cases > 0 &&
+        final fallbackUpc =
+            (item.cases > 0 &&
                 item.totalUnits > item.cases &&
                 item.totalUnits % item.cases == 0 &&
                 (item.totalUnits ~/ item.cases) >= 6)
@@ -559,8 +622,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         _rows.add(
           _AiReviewRow(
             source: item,
-            originalStatus:
-                isSavedMatch ? AiPurchaseMatchStatus.matched : item.status,
+            originalStatus: isSavedMatch
+                ? AiPurchaseMatchStatus.matched
+                : item.status,
             included: true,
             userConfirmed: isClear,
             resolvedFromSavedChoice:
@@ -574,14 +638,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 ? item.grossUnitRate
                 : item.purchaseRate,
             discountPercent: item.discountPercent,
-            mrp: item.mrp > 0 ? item.mrp : (effective?.mrp ?? 0.0),
-            saleRate: item.suggestedSaleRate > 0
-                ? item.suggestedSaleRate
-                : (effective?.rate ?? 0.0),
-            gstPercent:
-                item.gstPercent > 0 ? item.gstPercent : (effective?.gstPercent ?? 0.0),
+            mrp: (effective?.mrp ?? 0.0) > 0 ? effective!.mrp : item.mrp,
+            saleRate: (effective?.rate ?? 0.0) > 0
+                ? effective!.rate
+                : item.suggestedSaleRate,
+            gstPercent: item.gstPercent,
           ),
         );
+      }
+
+      for (final row in _rows) {
+        if (row.resolvedProduct != null)
+          row.applyCatalogSelection(row.resolvedProduct!, row.resolvedVariant);
       }
 
       final bannerParts = <String>[
@@ -594,8 +662,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       setState(() {
         _scanning = false;
         _scanProgress = 1.0;
-        _detectedFormatBanner =
-            bannerParts.isEmpty ? null : bannerParts.join(' • ');
+        _detectedFormatBanner = bannerParts.isEmpty
+            ? null
+            : bannerParts.join(' • ');
         _statusMessage =
             'AI read ${_rows.length} items (100%): ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
       });
@@ -664,9 +733,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (stCtx, setDlg) => AlertDialog(
-          title: Text(
-            'Attached Bill Pages (${_selectedFiles.length})',
-          ),
+          title: Text('Attached Bill Pages (${_selectedFiles.length})'),
           content: SizedBox(
             width: 560,
             child: SingleChildScrollView(
@@ -677,8 +744,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                     SizedBox(
                       height: 360,
                       child: Image.memory(
-                        _selectedFiles[_activePreviewIndex
-                                .clamp(0, _selectedFiles.length - 1)]
+                        _selectedFiles[_activePreviewIndex.clamp(
+                              0,
+                              _selectedFiles.length - 1,
+                            )]
                             .bytes,
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) => const Center(
@@ -754,32 +823,40 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   }
 
   Future<void> _pickCatalogSkuForRow(_AiReviewRow row) async {
-    final candidates = TallyStockItemOption.buildOptions(preferredFirm: _firm);
+    final candidates = TallyStockItemOption.buildOptions(preferredFirm: _firm)
+        .where(
+          (option) => option.product.firm.toLowerCase() == _firm.toLowerCase(),
+        )
+        .toList();
     final searchCtrl = TextEditingController(text: row.source.rawName);
     String query = row.source.rawName;
+    var createNew = false;
     final picked = await showDialog<TallyStockItemOption>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (stCtx, setDlg) {
           final q = query.trim().toLowerCase();
-          final words =
-              q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+          final words = q
+              .split(RegExp(r'\s+'))
+              .where((w) => w.isNotEmpty)
+              .toList();
           final matches = q.isEmpty
               ? candidates.take(40).toList()
               : candidates
-                  .where((o) => words.every((w) => o.searchIndex.contains(w)))
-                  .take(40)
-                  .toList();
+                    .where((o) => words.every((w) => o.searchIndex.contains(w)))
+                    .take(40)
+                    .toList();
           final fallback = matches.isNotEmpty
               ? matches
               : (row.source.candidates
-                  .map(
-                    (c) => TallyStockItemOption(
-                      product: c.product,
-                      variant: c.variant,
-                    ),
-                  )
-                  .toList());
+                    .where((c) => c.product.firm == _firm)
+                    .map(
+                      (c) => TallyStockItemOption(
+                        product: c.product,
+                        variant: c.variant,
+                      ),
+                    )
+                    .toList());
 
           return AlertDialog(
             title: Text(
@@ -808,11 +885,12 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                     child: fallback.isEmpty
                         ? Center(
                             child: TextButton.icon(
-                              onPressed: () => Navigator.pop(dlgCtx),
-                              icon: const Icon(Icons.close),
-                              label: const Text(
-                                'No exact SKU — close and tap + New SKU',
-                              ),
+                              onPressed: () {
+                                createNew = true;
+                                Navigator.pop(dlgCtx);
+                              },
+                              icon: const Icon(Icons.add),
+                              label: const Text('Create new product'),
                             ),
                           )
                         : ListView.separated(
@@ -843,6 +921,15 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               ),
             ),
             actions: [
+              TextButton.icon(
+                key: const ValueKey('ai_picker_create_product'),
+                onPressed: () {
+                  createNew = true;
+                  Navigator.pop(dlgCtx);
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Create new product'),
+              ),
               TextButton(
                 onPressed: () => Navigator.pop(dlgCtx),
                 child: const Text('Cancel'),
@@ -852,7 +939,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         },
       ),
     );
-    searchCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => searchCtrl.dispose());
+    if (createNew && mounted) {
+      await _createNewSkuForRow(row);
+    }
     if (picked != null && mounted) {
       _selectCatalogForRow(row, picked.product, picked.variant);
     }
@@ -863,6 +953,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     CatalogProduct product,
     ProductPackVariant? variant,
   ) {
+    if (product.firm != _firm) return;
     setState(() {
       row.applyCatalogSelection(product, variant);
     });
@@ -876,13 +967,276 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     );
   }
 
+  Future<void> _editReviewRow(_AiReviewRow row) async {
+    var unit = 'PCS';
+    var discountUnit = '%';
+    var rateUnit = 'PCS';
+    final qty = TextEditingController(text: '${row.totalUnits}');
+    final loose = TextEditingController(text: '0');
+    final rate = TextEditingController(text: row.pRateCtrl.text);
+    final discount = TextEditingController(text: row.discCtrl.text);
+    var gst = row.gstPercent;
+    String? error;
+    int totalUnits() => unit == 'CV'
+        ? (int.tryParse(qty.text) ?? 0) * row.unitsPerCase +
+              (int.tryParse(loose.text) ?? 0)
+        : (int.tryParse(qty.text) ?? 0);
+    double unitRate() =>
+        (double.tryParse(rate.text) ?? 0) /
+        (rateUnit == 'CV' ? row.unitsPerCase : 1);
+    double gross() => totalUnits() * unitRate();
+    double percent() => discountUnit == '%'
+        ? (double.tryParse(discount.text) ?? 0)
+        : (gross() > 0
+              ? (double.tryParse(discount.text) ?? 0) / gross() * 100
+              : 0);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          Widget field(String label, TextEditingController ctrl, String key) =>
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  key: ValueKey(key),
+                  controller: ctrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => update(() {}),
+                  decoration: InputDecoration(
+                    labelText: label,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              );
+          final taxable = gross() * (1 - percent() / 100);
+          return AlertDialog(
+            title: const Text('Edit purchase item'),
+            content: SizedBox(
+              width: 650,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      row.displayResolvedName,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Bill: ${row.source.rawName} • 1 CV = ${row.unitsPerCase} PCS',
+                    ),
+                    if (row.source.normalizationData.isNotEmpty)
+                      ExpansionTile(
+                        title: const Text('Original bill values'),
+                        tilePadding: EdgeInsets.zero,
+                        children: [
+                          SelectableText(
+                            'Paid cases: ${row.source.normalizationData['cases']} • Loose PCS: ${row.source.normalizationData['looseUnits']} • Free PCS: ${row.source.normalizationData['freeUnits']}\nPrinted rate: ₹${row.source.normalizationData['rawRate']} (${row.source.normalizationData['rateBasis']}) • Discount: ${row.source.normalizationData['discountPercent']}% / ₹${row.source.normalizationData['discountAmount']}\nPrinted taxable: ₹${row.source.normalizationData['taxableAmount']} • Printed row total: ₹${row.source.lineTotal.toStringAsFixed(2)}',
+                          ),
+                          for (final e
+                              in (row.source.normalizationData['sourceColumns']
+                                          as Map? ??
+                                      const {})
+                                  .entries)
+                            ListTile(
+                              dense: true,
+                              title: Text('${e.key}'),
+                              trailing: Text('${e.value}'),
+                            ),
+                        ],
+                      ),
+                    const SizedBox(height: 18),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 16,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        field('Quantity', qty, 'ai_edit_quantity'),
+                        DropdownButton<String>(
+                          key: const ValueKey('ai_edit_unit'),
+                          value: unit,
+                          items: ['PCS', 'CV']
+                              .map(
+                                (u) =>
+                                    DropdownMenuItem(value: u, child: Text(u)),
+                              )
+                              .toList(),
+                          onChanged: (next) => update(() {
+                            final units = totalUnits();
+                            unit = next!;
+                            qty.text = unit == 'CV'
+                                ? '${units ~/ row.unitsPerCase}'
+                                : '$units';
+                            loose.text = unit == 'CV'
+                                ? '${units % row.unitsPerCase}'
+                                : '0';
+                          }),
+                        ),
+                        if (unit == 'CV')
+                          field('Loose PCS', loose, 'ai_edit_loose'),
+                        field(
+                          'Rate / $rateUnit ₹ (before discount)',
+                          rate,
+                          'ai_edit_rate',
+                        ),
+                        DropdownButton<String>(
+                          key: const ValueKey('ai_edit_rate_unit'),
+                          value: rateUnit,
+                          items: ['PCS', 'CV']
+                              .map(
+                                (u) => DropdownMenuItem(
+                                  value: u,
+                                  child: Text('Rate / $u'),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (next) => update(() {
+                            final perPiece = unitRate();
+                            rateUnit = next!;
+                            rate.text = _AiReviewRow._decimal(
+                              perPiece *
+                                  (rateUnit == 'CV' ? row.unitsPerCase : 1),
+                            );
+                          }),
+                        ),
+                        field('Row discount', discount, 'ai_edit_discount'),
+                        DropdownButton<String>(
+                          key: const ValueKey('ai_edit_discount_unit'),
+                          value: discountUnit,
+                          items: ['%', '₹']
+                              .map(
+                                (u) =>
+                                    DropdownMenuItem(value: u, child: Text(u)),
+                              )
+                              .toList(),
+                          onChanged: (next) => update(() {
+                            final pct = percent();
+                            discountUnit = next!;
+                            discount.text = _AiReviewRow._decimal(
+                              next == '%' ? pct : gross() * pct / 100,
+                            );
+                          }),
+                        ),
+                        DropdownButton<double>(
+                          value: gst,
+                          items:
+                              {
+                                    ...[0.0, 5.0, 12.0, 18.0, 28.0],
+                                    gst,
+                                  }
+                                  .map(
+                                    (g) => DropdownMenuItem(
+                                      value: g,
+                                      child: Text('GST $g%'),
+                                    ),
+                                  )
+                                  .toList(),
+                          onChanged: (value) => update(() => gst = value!),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      '$unit quantity → ${totalUnits()} PCS • Discount ${percent().toStringAsFixed(4)}% = ₹${(gross() - taxable).toStringAsFixed(2)}',
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Taxable ₹${taxable.toStringAsFixed(2)} + GST ₹${(taxable * gst / 100).toStringAsFixed(2)} = ₹${(taxable * (1 + gst / 100)).toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Gross ₹${gross().toStringAsFixed(2)} • Net purchase / PCS ₹${(totalUnits() > 0 ? taxable / totalUnits() : 0).toStringAsFixed(4)} • Net / CV ₹${(totalUnits() > 0 ? taxable / totalUnits() * row.unitsPerCase : 0).toStringAsFixed(4)}',
+                      key: const ValueKey('ai_edit_net_rate'),
+                    ),
+                    Text(
+                      'Net purchase cost excludes GST. Additional bill discount is shown separately.',
+                    ),
+                    if (row.source.taxableAmount > 0)
+                      Text(
+                        'Scanned taxable: ₹${row.source.taxableAmount.toStringAsFixed(2)} • Difference: ₹${(taxable - row.source.taxableAmount).toStringAsFixed(2)}',
+                      ),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          error!,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('ai_edit_apply'),
+                onPressed: () {
+                  final q = int.tryParse(qty.text);
+                  final l = int.tryParse(loose.text);
+                  final r = double.tryParse(rate.text);
+                  final d = double.tryParse(discount.text);
+                  if (q == null ||
+                      q < 0 ||
+                      l == null ||
+                      l < 0 ||
+                      totalUnits() <= 0 ||
+                      r == null ||
+                      !r.isFinite ||
+                      r < 0 ||
+                      d == null ||
+                      !d.isFinite ||
+                      d < 0 ||
+                      percent() > 100 ||
+                      (discountUnit == '₹' && d > gross())) {
+                    update(
+                      () => error =
+                          'Check quantity and rate. Discount cannot exceed the row amount (100%).',
+                    );
+                    return;
+                  }
+                  final units = totalUnits();
+                  setState(() {
+                    row.csCtrl.text = '${units ~/ row.unitsPerCase}';
+                    row.utCtrl.text = '${units % row.unitsPerCase}';
+                    row.pRateCtrl.text = _AiReviewRow._decimal(unitRate());
+                    row.discCtrl.text = _AiReviewRow._decimal(percent());
+                    row.gstPercent = gst;
+                    row.quantityEdited = true;
+                    row.amountsEdited = true;
+                  });
+                  Navigator.pop(ctx);
+                },
+                child: const Text('Apply changes'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final ctrl in [qty, loose, rate, discount]) {
+        ctrl.dispose();
+      }
+    });
+  }
+
   Future<void> _createNewSkuForRow(_AiReviewRow row) async {
     final created = await showDialog<CatalogProduct>(
       context: context,
-      builder: (_) => AddProductDialog(
-        initialFirm: _firm,
-        enableSchemeAndStock: true,
-      ),
+      builder: (_) =>
+          AddProductDialog(initialFirm: _firm, enableSchemeAndStock: true),
     );
     if (created != null && mounted) {
       _selectCatalogForRow(row, created, null);
@@ -897,40 +1251,63 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   }
 
   String? get _buyerFirmWarning {
-    final detected = CollectionProvider.normalizeFirmName(_scannedBuyerFirm ?? '');
-    if (detected.isEmpty || detected == CollectionProvider.normalizeFirmName(_firm)) return null;
+    final detected = CollectionProvider.normalizeFirmName(
+      _scannedBuyerFirm ?? '',
+    );
+    if (detected.isEmpty ||
+        detected == CollectionProvider.normalizeFirmName(_firm))
+      return null;
     return 'This bill appears to be for $detected, but $_firm is selected. Check the buyer on the bill and select the correct firm before saving.';
   }
 
   bool _validateBeforeProceeding() {
     final warning = _buyerFirmWarning;
     if (warning != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(warning)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(warning)));
       return false;
     }
     if (_supplierCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter or select the supplier name first.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter or select the supplier name first.'),
+        ),
+      );
       _supplierFocus.requestFocus();
       return false;
     }
     try {
       final provider = context.read<CollectionProvider>();
-      final match = PurchaseSupplierResolver.resolve(name: _supplierCtrl.text,
-        gstin: _gstinCtrl.text, parties: provider.allKnownPurchasePartiesForFirm(_firm));
+      final match = PurchaseSupplierResolver.resolve(
+        name: _supplierCtrl.text,
+        gstin: _gstinCtrl.text,
+        parties: provider.allKnownPurchasePartiesForFirm(_firm),
+      );
       if (match == null) {
-        final elsewhere = provider.allKnownPurchaseParties.where((p) =>
-          CollectionProvider.normalizeFirmName(p.firm) != CollectionProvider.normalizeFirmName(_firm) &&
-          (PurchaseSupplierResolver.nameKey(p.name) == PurchaseSupplierResolver.nameKey(_supplierCtrl.text) ||
-           (_gstinCtrl.text.trim().isNotEmpty && PurchaseSupplierResolver.gstKey(p.gstin) == PurchaseSupplierResolver.gstKey(_gstinCtrl.text))));
+        final elsewhere = provider.allKnownPurchaseParties.where(
+          (p) =>
+              CollectionProvider.normalizeFirmName(p.firm) !=
+                  CollectionProvider.normalizeFirmName(_firm) &&
+              (PurchaseSupplierResolver.nameKey(p.name) ==
+                      PurchaseSupplierResolver.nameKey(_supplierCtrl.text) ||
+                  (_gstinCtrl.text.trim().isNotEmpty &&
+                      PurchaseSupplierResolver.gstKey(p.gstin) ==
+                          PurchaseSupplierResolver.gstKey(_gstinCtrl.text))),
+        );
         if (elsewhere.isNotEmpty) {
-          throw StateError('This supplier is registered in ${elsewhere.first.firm}, not $_firm. Check the bill’s buyer. If this supplier also sells to $_firm, use New supplier to create it in that firm first.');
+          throw StateError(
+            'This supplier is registered in ${elsewhere.first.firm}, not $_firm. Check the bill’s buyer. If this supplier also sells to $_firm, use New supplier to create it in that firm first.',
+          );
         }
       } else {
         _supplierCtrl.text = match.name;
         if (_gstinCtrl.text.trim().isEmpty) _gstinCtrl.text = match.gstin;
       }
     } on StateError catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
       return false;
     }
 
@@ -993,23 +1370,72 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       );
       return false;
     }
+    final total = included.fold<double>(0, (sum, row) => sum + row.lineTotal);
+    String? invalid;
+    final extra = double.tryParse(
+      _additionalDiscountCtrl.text.replaceAll(',', '').trim(),
+    );
+    if (extra == null || !extra.isFinite || extra < 0 || extra > total) {
+      invalid = 'Additional discount must be between ₹0 and the bill total.';
+    }
+    for (final row in included) {
+      final cs = int.tryParse(row.csCtrl.text.trim());
+      final ut = int.tryParse(row.utCtrl.text.trim());
+      final rate = double.tryParse(row.pRateCtrl.text.trim());
+      final disc = double.tryParse(row.discCtrl.text.trim());
+      if (cs == null ||
+          ut == null ||
+          cs < 0 ||
+          ut < 0 ||
+          row.totalUnits <= 0 ||
+          rate == null ||
+          !rate.isFinite ||
+          rate < 0 ||
+          disc == null ||
+          !disc.isFinite ||
+          disc < 0 ||
+          disc > 100) {
+        invalid =
+            'Check ${row.source.rawName}: enter a positive whole quantity, a valid rate and discount from 0 to 100%.';
+        break;
+      }
+    }
+    if (invalid != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(invalid)));
+      return false;
+    }
     return true;
+  }
+
+  ({
+    List<ErpBillLineItem> items,
+    Map<String, double> saleOverrides,
+    Map<String, double> mrpOverrides,
+    List<String> rateWarnings,
+  })
+  _collectProceedItemsAndOverrides() {
+    final items = <ErpBillLineItem>[];
+    final saleOverrides = <String, double>{};
+    final mrpOverrides = <String, double>{};
+    final rateWarnings = <String>[];
+    for (final r in _rows.where((r) => r.included)) {
+      final line = r.toLineItem();
+      if (line != null) items.add(line);
+    }
+    rateWarnings.addAll(PurchasePriceGuard.review(items));
+    return (
+      items: items,
+      saleOverrides: saleOverrides,
+      mrpOverrides: mrpOverrides,
+      rateWarnings: rateWarnings,
+    );
   }
 
   void _loadIntoManualVoucher() {
     if (!_validateBeforeProceeding()) return;
-    final items = <ErpBillLineItem>[];
-    final saleOverrides = <String, double>{};
-    final mrpOverrides = <String, double>{};
-    for (final r in _rows.where((r) => r.included)) {
-      final line = r.toLineItem();
-      if (line == null) continue;
-      items.add(line);
-      final sr = double.tryParse(r.saleRateCtrl.text.trim()) ?? 0.0;
-      final mv = double.tryParse(r.mrpCtrl.text.trim()) ?? 0.0;
-      if (sr > 0) saleOverrides[line.itemKey] = sr;
-      if (mv > 0) mrpOverrides[line.itemKey] = mv;
-    }
+    final collected = _collectProceedItemsAndOverrides();
     widget.onLoadIntoManual(
       firm: _firm,
       billNumber: _billNoCtrl.text.trim(),
@@ -1017,32 +1443,24 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       supplierName: _supplierCtrl.text.trim(),
       supplierGstin: _gstinCtrl.text.trim(),
       purchaseLedger: _purchaseLedger,
-      items: items,
-      saleRateOverrides: saleOverrides,
-      mrpOverrides: mrpOverrides,
+      additionalDiscount: _additionalDiscount,
+      items: collected.items,
+      saleRateOverrides: collected.saleOverrides,
+      mrpOverrides: collected.mrpOverrides,
     );
   }
 
   Future<void> _processAndSaveAiBill() async {
     if (_saving || !_validateBeforeProceeding()) return;
-    final included = _rows.where((r) => r.included).toList();
-    final items = <ErpBillLineItem>[];
-    final saleOverrides = <String, double>{};
-    final mrpOverrides = <String, double>{};
-    for (final r in included) {
-      final line = r.toLineItem();
-      if (line == null) continue;
-      items.add(line);
-      final sr = double.tryParse(r.saleRateCtrl.text.trim()) ?? 0.0;
-      final mv = double.tryParse(r.mrpCtrl.text.trim()) ?? 0.0;
-      if (sr > 0) saleOverrides[line.itemKey] = sr;
-      if (mv > 0) mrpOverrides[line.itemKey] = mv;
-    }
+    final collected = _collectProceedItemsAndOverrides();
+    final items = collected.items;
+    final saleOverrides = collected.saleOverrides;
+    final mrpOverrides = collected.mrpOverrides;
     if (items.isEmpty) return;
 
     final subtotal = items.fold<double>(0.0, (s, i) => s + i.taxableAmount);
     final gst = items.fold<double>(0.0, (s, i) => s + i.gstAmount);
-    final grand = (subtotal + gst).roundToDouble();
+    final grand = (subtotal + gst - _additionalDiscount).roundToDouble();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1051,7 +1469,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         content: Text(
           'Supplier: ${_supplierCtrl.text.trim().isEmpty ? "Supplier Purchase" : _supplierCtrl.text.trim()}\n'
           'Invoice #${_billNoCtrl.text.trim()} • Date: ${TallyIntegrationService.formatDisplayDate(_invoiceDate!)}\n'
-          '${items.length} verified item(s) • Total ${CurrencyFormatter.format(grand)}',
+          '${items.length} reviewed item(s) • Total ${CurrencyFormatter.format(grand)}'
+          '${collected.rateWarnings.isNotEmpty ? "\n\nPRICE WARNING — REVIEW BEFORE SAVING:\n${collected.rateWarnings.join('\n')}" : ""}'
+          '${_printedGrandTotal > 0 && (grand - _printedGrandTotal).abs() > .01 ? "\nCHECK TOTAL: scanned bill ₹${_printedGrandTotal.toStringAsFixed(2)}; difference ₹${(grand - _printedGrandTotal).abs().toStringAsFixed(2)}. Go back to review if this is unexpected." : ""}',
         ),
         actions: [
           TextButton(
@@ -1077,7 +1497,11 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       final auth = context.read<AuthProvider>();
       final exactSub = double.parse(subtotal.toStringAsFixed(2));
       final exactGst = double.parse(gst.toStringAsFixed(2));
-      final roundOff = double.parse((grand - (exactSub + exactGst)).toStringAsFixed(2));
+      final roundOff = double.parse(
+        (grand - (exactSub + exactGst - _additionalDiscount)).toStringAsFixed(
+          2,
+        ),
+      );
       final saved = await provider.savePurchaseBill(
         PurchaseBillModel(
           id: 'pb_ai_${const Uuid().v4()}',
@@ -1092,8 +1516,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
           subtotal: exactSub,
           totalGst: exactGst,
           roundOff: roundOff,
+          additionalDiscount: _additionalDiscount,
           grandTotal: grand,
           notes: 'Scanned via AI Bill Scan (${_pickedFileName ?? "bill"})',
+          priceWarnings: collected.rateWarnings,
           createdBy: auth.currentUser?.plainName ?? 'Office Staff',
           stockPosted: true,
         ),
@@ -1140,13 +1566,14 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     final readyRows = _rows.where((r) => !r.needsUserAction).toList();
     final includedRows = _rows.where((r) => r.included).toList();
 
-    final reviewSubtotal =
-        includedRows.fold<double>(0.0, (s, r) => s + r.taxableAmount);
-    final reviewGst =
-        includedRows.fold<double>(0.0, (s, r) => s + r.gstAmount);
-    final reviewGrand = reviewSubtotal + reviewGst;
+    final reviewSubtotal = includedRows.fold<double>(
+      0.0,
+      (s, r) => s + r.taxableAmount,
+    );
+    final reviewGst = includedRows.fold<double>(0.0, (s, r) => s + r.gstAmount);
+    final reviewGrand = reviewSubtotal + reviewGst - _additionalDiscount;
     final totalDiff = _printedGrandTotal > 0
-        ? (reviewGrand - _printedGrandTotal).abs()
+        ? (reviewGrand.roundToDouble() - _printedGrandTotal).abs()
         : 0.0;
 
     return Container(
@@ -1173,7 +1600,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               children: [
                 FilledButton.icon(
                   key: const ValueKey('purchase_ai_upload_btn'),
-                  onPressed: _scanning || _hardwareScanning || _saving ? null : () => _pickAndScanBill(),
+                  onPressed: _scanning || _hardwareScanning || _saving
+                      ? null
+                      : () => _pickAndScanBill(),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF1E3A8A),
                   ),
@@ -1192,15 +1621,21 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                     _scanning
                         ? 'Scanning AI ${(_scanProgress * 100).round().clamp(0, 100)}%...'
                         : (_rows.isEmpty
-                            ? 'Upload Bill Photos / PDFs'
-                            : 'Scan Another Bill'),
+                              ? 'Upload Bill Photos / PDFs'
+                              : 'Scan Another Bill'),
                   ),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('purchase_hardware_scan_btn'),
-                  onPressed: _scanning || _hardwareScanning || _saving ? null : _scanFromDevice,
+                  onPressed: _scanning || _hardwareScanning || _saving
+                      ? null
+                      : _scanFromDevice,
                   icon: const Icon(Icons.scanner_outlined, size: 17),
-                  label: Text(_hardwareScanning ? 'Waiting for scanner...' : 'Scan with scanner'),
+                  label: Text(
+                    _hardwareScanning
+                        ? 'Waiting for scanner...'
+                        : 'Scan with scanner',
+                  ),
                 ),
                 if (_scanning)
                   OutlinedButton.icon(
@@ -1297,15 +1732,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 if (_pickedFileName != null)
                   ActionChip(
                     key: const ValueKey('purchase_ai_files_chip'),
-                    onPressed:
-                        _selectedFiles.isNotEmpty ? _showAttachedPagesDialog : null,
+                    onPressed: _selectedFiles.isNotEmpty
+                        ? _showAttachedPagesDialog
+                        : null,
                     avatar: Icon(
                       _selectedFiles.length > 1
                           ? Icons.photo_library_outlined
                           : (_selectedFiles.isNotEmpty &&
-                                  _selectedFiles.first.mimeType.contains('pdf')
-                              ? Icons.picture_as_pdf_outlined
-                              : Icons.image_outlined),
+                                    _selectedFiles.first.mimeType.contains(
+                                      'pdf',
+                                    )
+                                ? Icons.picture_as_pdf_outlined
+                                : Icons.image_outlined),
                       size: 16,
                     ),
                     label: Text(
@@ -1318,8 +1756,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                   ),
                 if (_rows.isNotEmpty) ...[
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFDCFCE7),
                       borderRadius: BorderRadius.circular(14),
@@ -1334,8 +1774,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                     ),
                   ),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: actionRows.isEmpty
                           ? const Color(0xFFE0F2FE)
@@ -1376,9 +1818,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                           decoration: BoxDecoration(
                             color: const Color(0xFFEFF6FF),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: const Color(0xFFBFDBFE),
-                            ),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1408,9 +1848,12 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
           ),
 
           if (_buyerFirmWarning != null)
-            Container(key: const ValueKey('purchase_wrong_firm_warning'),
-              padding: const EdgeInsets.all(12), color: const Color(0xFFFFF3CD),
-              child: Text(_buyerFirmWarning!)),
+            Container(
+              key: const ValueKey('purchase_wrong_firm_warning'),
+              padding: const EdgeInsets.all(12),
+              color: const Color(0xFFFFF3CD),
+              child: Text(_buyerFirmWarning!),
+            ),
           if (_missingApiKey || _errorMessage != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1534,7 +1977,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                           const SizedBox(height: 6),
                           Text(
                             '1. Select 1 or multiple supplier bill photos (multi-page bills) or a PDF.\n'
-                            '2. Clear catalog SKUs auto-fill rates, Disc% & GST.\n'
+                            '2. Check bill quantities, discounts and GST; select or create missing products.\n'
                             '3. Items needing review give clean one-tap SKU suggestions.\n'
                             '4. Check all details once, then proceed to save & post stock.',
                             textAlign: TextAlign.center,
@@ -1631,8 +2074,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: const BoxDecoration(
                 color: Color(0xFFF8FAFC),
-                borderRadius:
-                    BorderRadius.vertical(bottom: Radius.circular(11)),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(11),
+                ),
                 border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
               ),
               child: Wrap(
@@ -1641,12 +2085,32 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  SizedBox(
+                    width: 205,
+                    child: TextField(
+                      key: const ValueKey('ai_additional_discount'),
+                      controller: _additionalDiscountCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Additional discount ₹',
+                        helperText: 'Less from total, after GST',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
                   Wrap(
                     spacing: 10,
                     runSpacing: 4,
                     children: [
                       Text(
-                        'Verified Total: ${CurrencyFormatter.format(reviewGrand.roundToDouble())}',
+                        'Taxable ₹${reviewSubtotal.toStringAsFixed(2)} + GST ₹${reviewGst.toStringAsFixed(2)} − discount ₹${_additionalDiscount.toStringAsFixed(2)}',
+                      ),
+                      Text(
+                        'Calculated total: ${CurrencyFormatter.format(reviewGrand.roundToDouble())}',
                         style: const TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w900,
@@ -1660,7 +2124,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: totalDiff <= 5
+                            color: totalDiff <= 0.01
                                 ? const Color(0xFFDCFCE7)
                                 : const Color(0xFFFEF3C7),
                             borderRadius: BorderRadius.circular(6),
@@ -1670,7 +2134,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: totalDiff <= 5
+                              color: totalDiff <= 0.01
                                   ? const Color(0xFF15803D)
                                   : const Color(0xFFB45309),
                             ),
@@ -1826,7 +2290,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               items: const [
                 DropdownMenuItem(
                   value: 'Purva Enterprises',
-                  child: Text('Purva Enterprises', style: TextStyle(fontSize: 12)),
+                  child: Text(
+                    'Purva Enterprises',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
                 DropdownMenuItem(
                   value: 'Manas Sales',
@@ -1867,9 +2334,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               allowEmpty: false,
               pickerInitialDate:
                   _invoiceDate ??
-                  context.read<CollectionProvider>().effectiveVoucherDateForFirm(
-                    _firm,
-                  ),
+                  context
+                      .read<CollectionProvider>()
+                      .effectiveVoucherDateForFirm(_firm),
               minDate: context.read<CollectionProvider>().minWorkingDateForFirm(
                 _firm,
               ),
@@ -1926,14 +2393,21 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             key: const ValueKey('purchase_ai_new_supplier'),
             icon: const Icon(Icons.person_add_alt_1, size: 16),
             label: const Text('New supplier'),
-            onPressed: _saving ? null : () async {
-              final result = await AddPartyDialog.show(context,
-                initialType: PartyCreationType.purchaseSupplier,
-                initialFirm: _firm, allowTypeSwitch: false);
-              if (!mounted || result?.supplier == null) return;
-              setState(() { _supplierCtrl.text = result!.supplier!.name;
-                _gstinCtrl.text = result.supplier!.gstin; });
-            },
+            onPressed: _saving
+                ? null
+                : () async {
+                    final result = await AddPartyDialog.show(
+                      context,
+                      initialType: PartyCreationType.purchaseSupplier,
+                      initialFirm: _firm,
+                      allowTypeSwitch: false,
+                    );
+                    if (!mounted || result?.supplier == null) return;
+                    setState(() {
+                      _supplierCtrl.text = result!.supplier!.name;
+                      _gstinCtrl.text = result.supplier!.gstin;
+                    });
+                  },
           ),
           SizedBox(
             width: 150,
@@ -2041,7 +2515,11 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                   ? const Color(0xFF0F766E)
                   : const Color(0xFFB45309),
             ),
-            tabPill(2, 'Verified (${readyRows.length})', const Color(0xFF15803D)),
+            tabPill(
+              2,
+              'Verified (${readyRows.length})',
+              const Color(0xFF15803D),
+            ),
           ],
         ),
         if (quickResolvable.isNotEmpty)
@@ -2071,7 +2549,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             icon: const Icon(Icons.done_all_rounded, size: 15),
             label: Text(
               'Accept ${quickResolvable.length} Top Suggestions',
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
       ],
@@ -2111,7 +2592,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               const SizedBox(width: 8),
               Text(
                 actionCount > 0
-                    ? '• Edit CS / UT / Rate / Disc% directly below'
+                    ? '• Click product to change it • Pencil: PCS / CV and bill amounts'
                     : '• Ready to Verify & Process Bill',
                 style: const TextStyle(
                   fontSize: 11,
@@ -2143,13 +2624,15 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 columns: const [
                   DataColumn(label: Text('Use')),
                   DataColumn(label: Text('Bill Item -> Matched SKU')),
-                  DataColumn(label: Text('CS')),
-                  DataColumn(label: Text('UT')),
-                  DataColumn(label: Text('Tot UT')),
+                  DataColumn(label: Text('CV')),
+                  DataColumn(label: Text('PCS')),
+                  DataColumn(label: Text('Total PCS')),
                   DataColumn(label: Text('Pur Rate ₹')),
                   DataColumn(label: Text('Disc %')),
-                  DataColumn(label: Text('MRP ₹')),
-                  DataColumn(label: Text('Sale Rate ₹')),
+                  DataColumn(label: Text('Disc ₹')),
+                  DataColumn(label: Text('Taxable ₹')),
+                  DataColumn(label: Text('System MRP 🔒')),
+                  DataColumn(label: Text('Sale Rate 🔒')),
                   DataColumn(label: Text('GST%')),
                   DataColumn(label: Text('Total')),
                   DataColumn(label: Text('Del')),
@@ -2204,6 +2687,13 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                                 ),
                               ),
                               IconButton(
+                                key: ValueKey('ai_row_edit_${row.source.id}'),
+                                tooltip: 'Edit quantity, unit and discount',
+                                icon: const Icon(Icons.edit_outlined, size: 17),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _editReviewRow(row),
+                              ),
+                              IconButton(
                                 tooltip: 'Change SKU',
                                 icon: const Icon(
                                   Icons.swap_horiz_rounded,
@@ -2215,9 +2705,22 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             ],
                           ),
                         ),
+                        onTap: () => _pickCatalogSkuForRow(row),
                       ),
-                      DataCell(_compactNumInput(row.csCtrl, 48)),
-                      DataCell(_compactNumInput(row.utCtrl, 48)),
+                      DataCell(
+                        _compactNumInput(
+                          row.csCtrl,
+                          48,
+                          onEdited: () => row.quantityEdited = true,
+                        ),
+                      ),
+                      DataCell(
+                        _compactNumInput(
+                          row.utCtrl,
+                          48,
+                          onEdited: () => row.quantityEdited = true,
+                        ),
+                      ),
                       DataCell(
                         Text(
                           '${row.totalUnits}',
@@ -2228,21 +2731,53 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                         ),
                       ),
                       DataCell(
-                        _compactNumInput(row.pRateCtrl, 64, decimal: true),
+                        _compactNumInput(
+                          row.pRateCtrl,
+                          80,
+                          decimal: true,
+                          onEdited: () => row.amountsEdited = true,
+                        ),
                       ),
                       DataCell(
-                        _compactNumInput(row.discCtrl, 52, decimal: true),
+                        _compactNumInput(
+                          row.discCtrl,
+                          80,
+                          decimal: true,
+                          onEdited: () => row.amountsEdited = true,
+                        ),
+                      ),
+                      DataCell(Text(row.discountAmount.toStringAsFixed(2))),
+                      DataCell(Text(row.taxableAmount.toStringAsFixed(2))),
+                      DataCell(
+                        _compactNumInput(
+                          row.mrpCtrl,
+                          60,
+                          decimal: true,
+                          fieldKey: ValueKey('ai_row_mrp_${row.source.id}'),
+                          readOnly: true,
+                        ),
                       ),
                       DataCell(
-                        _compactNumInput(row.mrpCtrl, 60, decimal: true),
-                      ),
-                      DataCell(
-                        _compactNumInput(row.saleRateCtrl, 64, decimal: true),
+                        _compactNumInput(
+                          row.saleRateCtrl,
+                          64,
+                          decimal: true,
+                          fieldKey: ValueKey(
+                            'ai_row_sale_rate_${row.source.id}',
+                          ),
+                          readOnly: true,
+                        ),
                       ),
                       DataCell(
                         DropdownButton<double>(
-                          value: const [0.0, 5.0, 12.0, 18.0, 28.0]
-                                  .contains(row.gstPercent)
+                          value:
+                              const [
+                                0.0,
+                                5.0,
+                                12.0,
+                                18.0,
+                                28.0,
+                              ].contains(row.gstPercent)
                               ? row.gstPercent
                               : 0.0,
                           isDense: true,
@@ -2258,8 +2793,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                                 ),
                               )
                               .toList(),
-                          onChanged: (g) =>
-                              setState(() => row.gstPercent = g ?? 0.0),
+                          onChanged: (g) => setState(() {
+                            row.gstPercent = g ?? 0.0;
+                            row.amountsEdited = true;
+                          }),
                         ),
                       ),
                       DataCell(
@@ -2304,20 +2841,20 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     final extraCands = s.candidates.skip(4).toList();
 
     Widget metaChip(String text, {bool bold = false}) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-              color: const Color(0xFF334155),
-            ),
-          ),
-        );
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+          color: const Color(0xFF334155),
+        ),
+      ),
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -2370,14 +2907,16 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                                     '${row.cases} CS + ${row.looseUnits} UT (${row.totalUnits} UT)',
                                   ),
                                   metaChip(
-                                    '₹${row.purchaseRate.toStringAsFixed(2)}/UT',
+                                    'Rate ₹${row.grossRate.toStringAsFixed(2)}/PCS',
                                   ),
                                   if (s.discountPercent > 0)
                                     metaChip(
                                       '-${s.discountPercent.toStringAsFixed(s.discountPercent == s.discountPercent.roundToDouble() ? 0 : 1)}%',
                                     ),
                                   if (s.mrp > 0)
-                                    metaChip('MRP ₹${s.mrp.toStringAsFixed(0)}'),
+                                    metaChip(
+                                      'MRP ₹${s.mrp.toStringAsFixed(0)}',
+                                    ),
                                   metaChip('GST ${row.gstPercent.toInt()}%'),
                                   metaChip(
                                     CurrencyFormatter.format(row.lineTotal),
@@ -2528,15 +3067,22 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   Widget _compactNumInput(
     TextEditingController ctrl,
     double width, {
+    Key? fieldKey,
     bool decimal = false,
+    VoidCallback? onEdited,
+    bool readOnly = false,
   }) {
     return SizedBox(
       width: width,
       height: 32,
       child: TextField(
+        key: fieldKey,
+        readOnly: readOnly,
         controller: ctrl,
         keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-        onChanged: (_) => setState(() {}),
+        onChanged: (_) => setState(() {
+          onEdited?.call();
+        }),
         textAlign: TextAlign.right,
         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         decoration: const InputDecoration(

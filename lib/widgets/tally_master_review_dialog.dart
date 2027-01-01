@@ -418,6 +418,13 @@ class _TallyMasterReviewDialogState extends State<TallyMasterReviewDialog> {
                         ? 'Review new masters, or select matching names already in this Tally company. Only missing masters will be created.'
                         : 'XML mode: import the downloaded masters file into this exact Tally company first, then import the matched sales XML. Exporting is not confirmation of creation.',
                   ),
+                  for (final entry in plan.accountingLedgers.entries)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        '${entry.key} • ${entry.value} — used for the additional purchase discount; created only if missing.',
+                      ),
+                    ),
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),

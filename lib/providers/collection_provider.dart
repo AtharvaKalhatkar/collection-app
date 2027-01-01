@@ -1,3 +1,4 @@
+import '../services/purchase_price_guard.dart';
 import '../services/vehicle_team_report_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -12947,14 +12948,9 @@ _Daily Collection Pro Cash Verification_
     }
 
     for (final it in bill.items) {
-      final double effectiveItemRate =
-          (it.discountPercent > 0 && it.discountPercent < 100 && it.rate > 0)
-          ? double.parse(
-              (it.rate * (1.0 - (it.discountPercent / 100.0))).toStringAsFixed(
-                2,
-              ),
-            )
-          : it.rate;
+      // Keep the supplier's purchase rate before discount. The voucher owns
+      // the separate discount and net cost; never compound it into this rate.
+      final double effectiveItemRate = it.rate;
       final key = lotKeyFor(it, effectiveItemRate);
       final prev = adjustments[key];
       final prevDelta = prev?.deltaUnits ?? 0.0;
@@ -12967,11 +12963,6 @@ _Daily Collection Pro Cash Verification_
                 ? existingRate
                 : effectiveItemRate)
           : existingRate;
-      final overrideKey =
-          adjustments.containsKey(it.itemKey) &&
-              saleRateOverridesByItemKey?[key] == null
-          ? it.itemKey
-          : key;
       adjustments[key] = (
         productId: it.productId,
         variantLabel: it.variantLabel,
@@ -12979,11 +12970,9 @@ _Daily Collection Pro Cash Verification_
         batchNo: it.batchNo ?? prev?.batchNo,
         deltaUnits: prevDelta + it.totalUnits.toDouble(),
         pRate: chosenPurchaseRate,
-        sRate: saleRateOverridesByItemKey?[overrideKey] ?? prev?.sRate,
-        mrp:
-            mrpOverridesByItemKey?[overrideKey] ??
-            (it.mrp > 0 ? it.mrp : prev?.mrp),
-        gst: it.gstPercent,
+        sRate: null,
+        mrp: null,
+        gst: null,
       );
     }
 
@@ -13003,6 +12992,7 @@ _Daily Collection Pro Cash Verification_
         mrp: adj.mrp,
         gstPercent: adj.gst,
         autoCreateBatchOnRateChange: false,
+        preserveSellingMasterPrices: true,
         batchSupplier: bill.supplierName,
         batchDate: bill.purchaseDate,
       );
@@ -13059,15 +13049,23 @@ _Daily Collection Pro Cash Verification_
     Map<String, double>? saleRateOverridesByItemKey,
     Map<String, double>? mrpOverridesByItemKey,
   }) => _businessWrite(() async {
+    if (!bill.additionalDiscount.isFinite || bill.additionalDiscount < 0 ||
+        bill.additionalDiscount > bill.subtotal + bill.totalGst) {
+      throw ArgumentError('Additional discount must be between zero and the bill total.');
+    }
+    if (bill.additionalDiscount > 0 &&
+        (bill.subtotal + bill.totalGst - bill.additionalDiscount + bill.roundOff - bill.grandTotal).abs() > 0.02) {
+      throw ArgumentError('Purchase total does not match the discount. Review the bill before saving.');
+    }
     bill = await _resolvePurchaseSupplier(bill);
     final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
     final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
-    final hasSaleRateOverrides =
-        saleRateOverridesByItemKey != null &&
-        saleRateOverridesByItemKey.isNotEmpty;
-    final preRateSnapshot = hasSaleRateOverrides
-        ? _snapshotProductRates()
-        : const <String, double>{};
+    // Historical callers may still pass rate overrides. Purchase entry never
+    // applies them: selling masters are edited only in Products.
+    bill = bill.copyWith(priceWarnings: {
+      ...?oldBill?.priceWarnings, ...bill.priceWarnings,
+      ...PurchasePriceGuard.review(bill.items),
+    }.toList());
 
     final invRes = await _applySinglePurchaseBillToInventory(
       bill,
@@ -13076,32 +13074,8 @@ _Daily Collection Pro Cash Verification_
       mrpOverridesByItemKey: mrpOverridesByItemKey,
     );
     final touchedProductIds = invRes.touchedIds;
-    if (hasSaleRateOverrides && touchedProductIds.isNotEmpty) {
-      final changedRateKeys = <String>{};
-      for (final pid in touchedProductIds) {
-        final updatedProd = OrderCatalogService.findProductById(pid);
-        if (updatedProd != null) {
-          changedRateKeys.addAll(
-            _collectChangedRateKeys(preRateSnapshot, updatedProd),
-          );
-        }
-      }
-      if (changedRateKeys.isNotEmpty) {
-        await _syncBookedOrderRatesForCatalogUpdates(
-          changedRateKeys: changedRateKeys,
-          notify: false,
-        );
-      }
-    }
     final resolvedItems = bill.items.map((it) {
-      final effRate =
-          (it.discountPercent > 0 && it.discountPercent < 100 && it.rate > 0)
-          ? double.parse(
-              (it.rate * (1.0 - (it.discountPercent / 100.0))).toStringAsFixed(
-                2,
-              ),
-            )
-          : it.rate;
+      final effRate = it.rate;
       final rateLotKey = (it.batchNo == null && effRate >= 1.0)
           ? '${it.itemKey}#r=${effRate.toStringAsFixed(2)}'
           : null;
@@ -13149,9 +13123,9 @@ _Daily Collection Pro Cash Verification_
 
     final touchedProductIds = <String>{};
     for (final prod in newCatalogProducts) {
-      if (OrderCatalogService.findProductById(prod.id) == null) {
-        OrderCatalogService.addCustomProduct(prod);
-      }
+      // An import can create a missing SKU, never replace an existing master.
+      if (OrderCatalogService.findProductById(prod.id) != null) continue;
+      OrderCatalogService.addCustomProduct(prod);
       await _upsertUpdatedProductOverride(prod);
       touchedProductIds.add(prod.id);
     }
@@ -13172,9 +13146,11 @@ _Daily Collection Pro Cash Verification_
         );
       }
       final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
-      final normalizedBill = oldBill != null
-          ? bill.copyWith(id: oldBill.id)
-          : bill;
+      final normalizedBill = bill.copyWith(
+        id: oldBill?.id ?? bill.id,
+        priceWarnings: {...?oldBill?.priceWarnings, ...bill.priceWarnings,
+          ...PurchasePriceGuard.review(bill.items)}.toList(),
+      );
 
       final Map<String, double> saleRateOverrides = {};
       if (defaultSaleMarkupPercent >= 0) {

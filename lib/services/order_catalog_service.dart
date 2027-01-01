@@ -68,10 +68,7 @@ class OrderCatalogService {
   // Keyed by legacyOrderStockKey(productId, variantLabel).
   static final Map<String, double> _legacyOrderStockByKey = {};
 
-  static String legacyOrderStockKey(
-    String productId, [
-    String? variantLabel,
-  ]) =>
+  static String legacyOrderStockKey(String productId, [String? variantLabel]) =>
       '${productId.trim()}::${(variantLabel ?? '').trim().toLowerCase()}';
 
   static String _normalizeLegacyStockKey(String rawKey) {
@@ -105,10 +102,7 @@ class OrderCatalogService {
   static Map<String, double> get legacyOrderStockMap =>
       Map.unmodifiable(_legacyOrderStockByKey);
 
-  static double getLegacyOrderStock(
-    String productId, {
-    String? variantLabel,
-  }) =>
+  static double getLegacyOrderStock(String productId, {String? variantLabel}) =>
       _legacyOrderStockByKey[legacyOrderStockKey(productId, variantLabel)] ??
       0.0;
 
@@ -375,12 +369,16 @@ class OrderCatalogService {
   /// Retain the entered case/loose split when billing a scoped offer. If the
   /// office reduces a total, allocate complete entered cases first, then loose.
   static ({int cases, int units, int totalUnits}) comboQuantityForOrderItem(
-    SalesOrderModel order, OrderItem item, int totalUnits,
+    SalesOrderModel order,
+    OrderItem item,
+    int totalUnits,
   ) {
     final total = totalUnits < 0 ? 0 : totalUnits;
     final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
     final scoped = hasQuantityScopedCombo(
-      firm: order.firm, productId: item.productId, variantLabel: item.variantLabel,
+      firm: order.firm,
+      productId: item.productId,
+      variantLabel: item.variantLabel,
     );
     final cases = scoped ? item.cases.clamp(0, total ~/ upc) : total ~/ upc;
     return (cases: cases, units: total - cases * upc, totalUnits: total);
@@ -481,9 +479,7 @@ class OrderCatalogService {
         final prod = g.childProduct;
         final resolved = prod?.resolveVariant(g.childVariant);
         final variantLabel = g.childVariant?.label ?? g.child.childVariantLabel;
-        final childName = prod != null
-            ? prod.name
-            : g.child.childProductName;
+        final childName = prod != null ? prod.name : g.child.childProductName;
         final childRate = g.child.isFree
             ? 0.0
             : (resolved != null
@@ -665,9 +661,7 @@ class OrderCatalogService {
   static CatalogProduct? findBuiltInProductById(String productId) {
     final cleanId = productId.trim();
     if (cleanId.isEmpty) return null;
-    final map = _builtInByIdCache ??= {
-      for (final p in catalog) p.id: p,
-    };
+    final map = _builtInByIdCache ??= {for (final p in catalog) p.id: p};
     return map[cleanId];
   }
 
@@ -1236,7 +1230,8 @@ class OrderCatalogService {
   /// compact units (`500 ml` -> `500ml`, `50 gm` -> `50g`).
   static List<String> tokenizeProductQuery(String rawQuery) {
     var s = _normalizeBrandTypos(
-        MarathiSearchHelper.toEnglishDisplay(rawQuery).trim());
+      MarathiSearchHelper.toEnglishDisplay(rawQuery).trim(),
+    );
     if (s.isEmpty) return const [];
     s = s
         .replaceAll('₹', ' ')
@@ -1932,7 +1927,10 @@ class OrderCatalogService {
   }
 
   static final RegExp _trailingBracketTagReg = RegExp(r'\s*\[[^\]]*\]\s*$');
-  static final RegExp _standaloneNewWordReg = RegExp(r'\bnew\b', caseSensitive: false);
+  static final RegExp _standaloneNewWordReg = RegExp(
+    r'\bnew\b',
+    caseSensitive: false,
+  );
   static final RegExp _nonAlnumSpaceReg = RegExp(r'[^a-z0-9]+');
   static final RegExp _mrpHintReg = RegExp(
     r'(?:₹|rs\.?|mrp)\s*([0-9]+(?:\.[0-9]+)?)',
@@ -1940,7 +1938,10 @@ class OrderCatalogService {
   );
 
   static String _normalizeMatchText(String raw) {
-    var cleaned = raw.trim().replaceAll(_trailingBracketTagReg, '').toLowerCase();
+    var cleaned = raw
+        .trim()
+        .replaceAll(_trailingBracketTagReg, '')
+        .toLowerCase();
     cleaned = cleaned.replaceAll(_standaloneNewWordReg, ' ');
     cleaned = cleaned.replaceAll(_nonAlnumSpaceReg, ' ').trim();
     return cleaned;
@@ -1981,7 +1982,10 @@ class OrderCatalogService {
     final matches = <ProductPackVariant>[];
     for (final v in product.variants) {
       if (_normalizeMatchText(v.label) != normTarget) continue;
-      if (targetMrp != null && targetMrp > 0 && v.mrp > 0 && (v.mrp - targetMrp).abs() > 0.5) {
+      if (targetMrp != null &&
+          targetMrp > 0 &&
+          v.mrp > 0 &&
+          (v.mrp - targetMrp).abs() > 0.5) {
         continue;
       }
       matches.add(v);
@@ -2033,7 +2037,9 @@ class OrderCatalogService {
     if (candidates == null || candidates.isEmpty) return null;
 
     final firmLower = firm?.trim().toLowerCase() ?? '';
-    final effectiveMrp = (mrp != null && mrp > 0) ? mrp : _extractMrpHint(rawName);
+    final effectiveMrp = (mrp != null && mrp > 0)
+        ? mrp
+        : _extractMrpHint(rawName);
 
     final filtered = candidates.where((p) {
       if (firmLower.isNotEmpty && p.firm.trim().toLowerCase() != firmLower) {
@@ -2090,7 +2096,8 @@ class OrderCatalogService {
     ProductPackVariant? v = findLiveVariant(
       prod,
       item.variantLabel,
-      fallbackToFirst: (item.variantLabel ?? '').trim().isEmpty && prod.variants.length == 1,
+      fallbackToFirst:
+          (item.variantLabel ?? '').trim().isEmpty && prod.variants.length == 1,
     );
     if (v == null && (item.variantLabel ?? '').trim().isEmpty) {
       final normItemName = _normalizeMatchText(item.productName);
@@ -2122,8 +2129,8 @@ class OrderCatalogService {
         if (qty <= 0) continue;
         final target = resolveOrderItemTarget(it, firm: ord.firm);
         final resolvedId = target.product?.id ?? it.productId;
-        final resolvedVariant = (target.product != null &&
-                target.product!.hasVariants)
+        final resolvedVariant =
+            (target.product != null && target.product!.hasVariants)
             ? (target.variant?.label ?? it.variantLabel)
             : it.variantLabel;
         final key = _reservationKey(resolvedId, resolvedVariant);
@@ -2267,7 +2274,9 @@ class OrderCatalogService {
     final variantResolved = p.hasVariants ? p.resolveVariant(matchedVar) : p;
     final batch =
         variantResolved.batchByNoOrId(batchNo, batchId: batchId) ??
-        variantResolved.activeBatchForSale(variantLabel: matchedVar?.label ?? variantLabel);
+        variantResolved.activeBatchForSale(
+          variantLabel: matchedVar?.label ?? variantLabel,
+        );
     final resolved = batch != null
         ? variantResolved.resolveBatch(batch)
         : variantResolved;
@@ -2299,6 +2308,7 @@ class OrderCatalogService {
     String? scheme,
     bool autoCreateBatchOnRateChange = false,
     bool preserveExistingBatchPrices = false,
+    bool preserveSellingMasterPrices = false,
     String? batchSupplier,
     DateTime? batchDate,
     String? batchNotes,
@@ -2314,6 +2324,37 @@ class OrderCatalogService {
 
     CatalogProduct updated = base;
     ProductBatch? touchedBatch;
+    void protectSellingPrices() {
+      if (preserveSellingMasterPrices) {
+        // Receiving a purchase must not promote a batch price into the selling
+        // master or overwrite sibling variants. Only stock and cost may change.
+        updated = updated.copyWith(
+          rate: base.rate,
+          mrp: base.mrp,
+          gstPercent: base.gstPercent,
+          variants: updated.variants.map((v) {
+            final old = base.variantByLabel(v.label);
+            return old == null
+                ? v
+                : v.copyWith(
+                    rate: old.rate,
+                    mrp: old.mrp,
+                    gstPercent: old.gstPercent,
+                  );
+          }).toList(),
+          batches: updated.batches.map((b) {
+            final old = base.batchByNoOrId(b.batchNo, batchId: b.id);
+            return old == null
+                ? b
+                : b.copyWith(
+                    saleRate: old.saleRate,
+                    mrp: old.mrp,
+                    gstPercent: old.gstPercent,
+                  );
+          }).toList(),
+        );
+      }
+    }
 
     final batchTrackingAllowed = !_batchTrackingDisabledFor(base);
     final hasExplicitBatchRef =
@@ -2852,6 +2893,7 @@ class OrderCatalogService {
                     : base.scheme),
           availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
         );
+        protectSellingPrices();
         addCustomProduct(updated);
         return (product: updated, batch: touchedBatch);
       }
@@ -3013,6 +3055,7 @@ class OrderCatalogService {
       );
     }
 
+    protectSellingPrices();
     addCustomProduct(updated);
     return (product: updated, batch: touchedBatch);
   }
@@ -3661,9 +3704,8 @@ class OrderCatalogService {
   static int _catalogHotGroupRank(OrderProductGroup group) {
     final first = group.primarySku;
     final comp = first.company.trim().toLowerCase();
-    final keyText =
-        '${group.title} ${group.skus.map((s) => s.name).join(' ')}'
-            .toLowerCase();
+    final keyText = '${group.title} ${group.skus.map((s) => s.name).join(' ')}'
+        .toLowerCase();
     final titleLower = group.title.trim().toLowerCase();
 
     if (comp == 'reckitt') {

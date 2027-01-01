@@ -3670,6 +3670,7 @@ class TallyGridNumField extends StatefulWidget {
   final FocusNode focusNode;
   final double width;
   final bool decimal;
+  final bool readOnly;
   final bool warnZero;
   final TextInputAction nextAction;
   final VoidCallback? onChanged;
@@ -3687,6 +3688,7 @@ class TallyGridNumField extends StatefulWidget {
     required this.focusNode,
     required this.width,
     this.decimal = false,
+    this.readOnly = false,
     this.warnZero = false,
     this.nextAction = TextInputAction.next,
     this.onChanged,
@@ -3806,6 +3808,7 @@ class _TallyGridNumFieldState extends State<TallyGridNumField> {
         },
         child: TextField(
           key: widget.fieldKey,
+          readOnly: widget.readOnly,
           controller: widget.controller,
           focusNode: widget.focusNode,
           textInputAction: widget.nextAction,
@@ -5735,7 +5738,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                         if (!widget.isSales) ...[
                           _allocNumBox(
                             key: const ValueKey('alloc_mrp_field'),
-                            label: 'MRP ₹',
+                            label: 'System MRP ₹',
+                            readOnly: true,
                             controller: _mrpCtrl,
                             focusNode: _mrpFocus,
                             width: 82,
@@ -5747,7 +5751,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                           ),
                           _allocNumBox(
                             key: const ValueKey('alloc_salerate_field'),
-                            label: 'Sale Rate ₹',
+                            label: 'Sale Rate 🔒',
+                            readOnly: true,
                             controller: _saleRateCtrl,
                             focusNode: _saleRateFocus,
                             width: 92,
@@ -5870,6 +5875,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     required FocusNode focusNode,
     required double width,
     bool decimal = false,
+    bool readOnly = false,
     required VoidCallback onAdvance,
     VoidCallback? onPrevious,
   }) {
@@ -5915,6 +5921,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
         },
         child: TextField(
           key: key,
+          readOnly: readOnly,
           controller: controller,
           focusNode: focusNode,
           keyboardType: TextInputType.numberWithOptions(decimal: decimal),

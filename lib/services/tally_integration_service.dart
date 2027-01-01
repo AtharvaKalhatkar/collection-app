@@ -853,6 +853,11 @@ class TallyIntegrationService {
         totalGst: bill.totalGst,
         isSales: false,
       );
+      if (bill.additionalDiscount > 0) {
+        writeRow(date: bill.purchaseDate, voucherType: 'Purchase',
+          voucherNumber: bill.billNumber, ledgerName: 'Discount Received',
+          amount: bill.additionalDiscount, drCr: 'Cr');
+      }
       writeRoundOffRow(
         date: bill.purchaseDate,
         voucherType: 'Purchase',
@@ -994,6 +999,7 @@ class TallyIntegrationService {
     required double roundOff,
     required double grandTotal,
     required String narration,
+    double additionalDiscount = 0,
     String? voucherGuid,
     Map<String, String> stockNameOverrides = const {},
   }) {
@@ -1020,8 +1026,9 @@ class TallyIntegrationService {
       0,
       (sum, entry) => sum + entry.paise,
     );
+    final discountPaise = isSales ? 0 : (additionalDiscount * 100).round();
     final int effectiveRoundOffPaise =
-        partyPaise - (itemsPaiseTotal + cgstPaise + sgstPaise);
+        partyPaise - (itemsPaiseTotal + cgstPaise + sgstPaise - discountPaise);
 
     String paiseStr(int signedPaise) => (signedPaise / 100.0).toStringAsFixed(2);
     String signedAcctPaise(int p) => paiseStr(isSales ? p : -p);
@@ -1095,6 +1102,10 @@ class TallyIntegrationService {
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
 
+    if (discountPaise > 0) {
+      buffer.writeln("          <LEDGERENTRIES.LIST><LEDGERNAME>Discount Received</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${paiseStr(discountPaise)}</AMOUNT></LEDGERENTRIES.LIST>");
+    }
+
     // 3. Round Off ledger (absorbs any 2-decimal multi-line rounding residual)
     if (effectiveRoundOffPaise != 0) {
       final signedRoundPaise = isSales
@@ -1131,11 +1142,11 @@ class TallyIntegrationService {
         '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
       );
       buffer.writeln(
-        '            <RATE>${item.rate.toStringAsFixed(2)}/${xmlEscape(item.unit)}</RATE>',
+        '            <RATE>${item.rate.toStringAsFixed(isSales ? 2 : 8)}/${xmlEscape(item.unit)}</RATE>',
       );
       if (item.discountPercent > 0) {
         buffer.writeln(
-          '            <DISCOUNT>${item.discountPercent.toStringAsFixed(2)}</DISCOUNT>',
+          '            <DISCOUNT>${item.discountPercent.toStringAsFixed(isSales ? 2 : 8)}</DISCOUNT>',
         );
       }
       buffer.writeln('            <AMOUNT>$taxableStr</AMOUNT>');
@@ -1533,6 +1544,7 @@ class TallyIntegrationService {
         roundOff: bill.roundOff,
         grandTotal: bill.grandTotal,
         narration: narrationParts.join(' | '),
+        additionalDiscount: bill.additionalDiscount,
         voucherGuid: purchaseVoucherGuid(bill),
         stockNameOverrides: stockNameOverrides,
       );
@@ -1711,6 +1723,7 @@ class TallyIntegrationService {
       required String voucherNo,
       required String partyName,
       required double roundOff,
+      String label = 'Round Off',
     }) {
       if (roundOff.abs() <= 0.005) return;
       sheet
@@ -1739,14 +1752,14 @@ class TallyIntegrationService {
             xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex),
           )
           .value = xl.TextCellValue(
-        'Round Off',
+        label,
       );
       sheet
           .cell(
             xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex),
           )
           .value = xl.TextCellValue(
-        'Round Off',
+        label,
       );
       sheet
           .cell(
@@ -1792,6 +1805,9 @@ class TallyIntegrationService {
           item: item,
         );
       }
+      writeRoundOffRow(date: bill.purchaseDate, voucherNo: bill.billNumber,
+        partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
+        roundOff: -bill.additionalDiscount, label: 'Additional Discount');
       writeRoundOffRow(
         date: bill.purchaseDate,
         voucherNo: bill.billNumber,

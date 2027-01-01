@@ -129,8 +129,9 @@ class TallyPartyPlan {
     this.purchaseBills = const [],
   });
 
-  String get displayTitle =>
-      bills.isNotEmpty ? bills.first.shopName : purchaseBills.first.supplierName;
+  String get displayTitle => bills.isNotEmpty
+      ? bills.first.shopName
+      : purchaseBills.first.supplierName;
   String get displaySubtitle => bills.isNotEmpty
       ? '${bills.first.billingType.label} • ${bills.map((b) => b.billNumber).join(', ')}'
       : '${purchaseBills.first.taxTypeLabel} • ${purchaseBills.map((b) => b.billNumber).join(', ')}';
@@ -151,20 +152,30 @@ class TallyMasterPlan {
   final TallyMasterSnapshot snapshot;
   final List<TallyPartyPlan> parties;
   final List<TallyItemPlan> items;
+  final Map<String, String> accountingLedgers;
   TallyMasterPlan(
     this.firm,
     this.company,
     this.snapshot,
     this.parties,
-    this.items,
-  );
+    this.items, {
+    this.accountingLedgers = const {},
+  });
   int get missingCount =>
       parties.where((p) => p.selected == null).length +
-      items.where((p) => p.selected == null).length;
+      items.where((p) => p.selected == null).length +
+      accountingLedgers.keys
+          .where(
+            (name) => !snapshot.ledgers.any(
+              (l) => l.name.toLowerCase() == name.toLowerCase(),
+            ),
+          )
+          .length;
   Map<String, String> get ledgerByBill => {
     for (final p in parties) ...{
       for (final b in p.bills) b.id: p.selected ?? p.draft.name.trim(),
-      for (final pb in p.purchaseBills) pb.id: p.selected ?? p.draft.name.trim(),
+      for (final pb in p.purchaseBills)
+        pb.id: p.selected ?? p.draft.name.trim(),
     },
   };
   Map<String, String> get stockNames => {
@@ -362,13 +373,7 @@ class TallyMasterSyncService {
       earliest: earliest,
       products: products,
     );
-    return TallyMasterPlan(
-      firm,
-      company,
-      snapshot,
-      parties,
-      items,
-    );
+    return TallyMasterPlan(firm, company, snapshot, parties, items);
   }
 
   Future<TallyMasterPlan> planPurchase({
@@ -434,6 +439,10 @@ class TallyMasterSyncService {
       snapshot,
       parties,
       items,
+      accountingLedgers: {
+        if (bills.any((b) => b.additionalDiscount > 0))
+          'Discount Received': 'Indirect Incomes',
+      },
     );
   }
 
@@ -568,6 +577,26 @@ class TallyMasterSyncService {
     final ledgerNames = current.ledgers.map((l) => _norm(l.name)).toSet();
     final itemNames = current.items.map((l) => _norm(l.name)).toSet();
     final planned = <String>{};
+    for (final entry in plan.accountingLedgers.entries) {
+      final existing = current.ledgers
+          .where((l) => _norm(l.name) == _norm(entry.key))
+          .firstOrNull;
+      if (existing != null) {
+        if (_norm(existing.group) != _norm(entry.value)) {
+          throw StateError(
+            '"${entry.key}" must be under ${entry.value} in Tally. Review this ledger before sending the purchase.',
+          );
+        }
+        continue;
+      }
+      result.add((
+        type: 'Ledger',
+        name: entry.key,
+        xml:
+            '<LEDGER NAME="${TallyIntegrationService.xmlEscape(entry.key)}" ACTION="Create">${_tag('NAME', entry.key)}${_tag('PARENT', entry.value)}<ISBILLWISEON>No</ISBILLWISEON></LEDGER>',
+      ));
+      planned.add('Ledger:${_norm(entry.key)}');
+    }
     for (final p in plan.parties.where((p) => p.selected == null)) {
       final name = p.draft.name.trim();
       if (ledgerNames.contains(_norm(name))) {
@@ -724,6 +753,17 @@ class TallyMasterSyncService {
         p.selected ??= p.draft.name.trim();
       }
       _validateSelections(plan, finalSnapshot);
+      for (final entry in plan.accountingLedgers.entries) {
+        if (!finalSnapshot.ledgers.any(
+          (l) =>
+              _norm(l.name) == _norm(entry.key) &&
+              _norm(l.group) == _norm(entry.value),
+        )) {
+          throw StateError(
+            'Could not verify ${entry.key} in Tally. No purchase bills sent.',
+          );
+        }
+      }
       await saveItemMappings(plan);
     } finally {
       _locks.remove(lock);

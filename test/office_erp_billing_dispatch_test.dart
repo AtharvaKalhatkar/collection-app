@@ -6704,7 +6704,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Disc %'), findsOneWidget);
         expect(
-          find.textContaining('NIP DISHWASH BAR 100X4 100G X 4 Rs.30 CL24'),
+          find.text('Nip Dishwash Bar 100x4'),
           findsWidgets,
         );
       },

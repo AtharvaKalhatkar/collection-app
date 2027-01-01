@@ -3083,6 +3083,11 @@ class SalesInvoicePdfService {
                     style: baseStyle,
                   ),
                 ],
+                if (bill.additionalDiscount > 0)
+                  pw.Text(
+                    'Less: Additional discount: $rupee${bill.additionalDiscount.toStringAsFixed(2)}',
+                    style: baseStyle,
+                  ),
                 if (bill.roundOff.abs() > 0.005)
                   pw.Text(
                     'Round Off: $rupee${bill.roundOff < 0 ? "(-)${bill.roundOff.abs().toStringAsFixed(2)}" : bill.roundOff.toStringAsFixed(2)}',
@@ -3323,7 +3328,12 @@ class SalesInvoicePdfService {
                       style: baseStyle,
                     ),
                   ],
-                  if (bill.roundOff.abs() > 0.005)
+                  if (bill.additionalDiscount > 0)
+                  pw.Text(
+                    'Less: Additional discount: $rupee${bill.additionalDiscount.toStringAsFixed(2)}',
+                    style: baseStyle,
+                  ),
+                if (bill.roundOff.abs() > 0.005)
                     pw.Text(
                       'Round Off: $rupee${bill.roundOff < 0 ? "(-)${bill.roundOff.abs().toStringAsFixed(2)}" : bill.roundOff.toStringAsFixed(2)}',
                       style: baseStyle,

@@ -19,7 +19,8 @@ import 'package:daily_collection_app/widgets/erp_purchase_bill_panel.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Future<({AuthProvider auth, CollectionProvider provider})> seedProviders() async {
+  Future<({AuthProvider auth, CollectionProvider provider})>
+  seedProviders() async {
     final office = UserModel.getInitialUsers().firstWhere(
       (u) => u.isOffice || u.isSuperAdmin,
     );
@@ -110,21 +111,27 @@ void main() {
             .map((p) => p.name)
             .toList();
 
-        expect(purvaNames, containsAll([
-          'Purva Only Distributor',
-          'Common Name Traders',
-          'Purva Creditor Ledger',
-        ]));
+        expect(
+          purvaNames,
+          containsAll([
+            'Purva Only Distributor',
+            'Common Name Traders',
+            'Purva Creditor Ledger',
+          ]),
+        );
         expect(purvaNames, isNot(contains('Manas Only Agency')));
         expect(purvaNames, isNot(contains('Manas Creditor Ledger')));
         expect(purvaNames, isNot(contains('Historical Manas Supplier')));
 
-        expect(manasNames, containsAll([
-          'Manas Only Agency',
-          'Common Name Traders',
-          'Manas Creditor Ledger',
-          'Historical Manas Supplier',
-        ]));
+        expect(
+          manasNames,
+          containsAll([
+            'Manas Only Agency',
+            'Common Name Traders',
+            'Manas Creditor Ledger',
+            'Historical Manas Supplier',
+          ]),
+        );
         expect(manasNames, isNot(contains('Purva Only Distributor')));
         expect(manasNames, isNot(contains('Purva Creditor Ledger')));
 
@@ -286,8 +293,9 @@ void main() {
         // Select Purva supplier cleanly
         await tester.tap(find.text('Wipro Purva Factory').last);
         await tester.pumpAndSettle();
-        final supplierCtrl =
-            tester.widget<TextField>(supplierFieldFinder).controller!;
+        final supplierCtrl = tester
+            .widget<TextField>(supplierFieldFinder)
+            .controller!;
         expect(supplierCtrl.text, equals('Wipro Purva Factory'));
 
         // Switch Billing Firm to Manas Sales
@@ -392,17 +400,19 @@ void main() {
                   defaultFirm: OrderCatalogService.manas,
                   firmNotifier: aiFirmNotifier,
                   onSavedToRegister: () {},
-                  onLoadIntoManual: ({
-                    required firm,
-                    required billNumber,
-                    invoiceDate,
-                    required supplierName,
-                    required supplierGstin,
-                    required purchaseLedger,
-                    required items,
-                    required saleRateOverrides,
-                    required mrpOverrides,
-                  }) {},
+                  onLoadIntoManual:
+                      ({
+                        required firm,
+                        required billNumber,
+                        invoiceDate,
+                        required supplierName,
+                        required supplierGstin,
+                        required purchaseLedger,
+                        required additionalDiscount,
+                        required items,
+                        required saleRateOverrides,
+                        required mrpOverrides,
+                      }) {},
                 ),
               ),
             ),
@@ -413,7 +423,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
         await tester.pumpAndSettle();
 
-        final aiSupplierFinder = find.widgetWithText(TextField, 'Supplier Party');
+        final aiSupplierFinder = find.widgetWithText(
+          TextField,
+          'Supplier Party',
+        );
         expect(aiSupplierFinder, findsOneWidget);
         await tester.tap(aiSupplierFinder);
         await tester.pumpAndSettle();
