@@ -473,7 +473,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     }).toList();
 
     // Driver's collections today
-    final todayCollections = provider.getFilteredCollections();
+    final todayCollections = provider.getDriverCollections();
+    final visibleCollections = provider.getDriverCollections(query: _searchQuery);
     final todayTotal = todayCollections.fold(
       0.0,
       (s, c) => s + c.collectedAmount,
@@ -888,7 +889,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       // Tab 2: Delivery Map (ONLY Driver Assigned Outlets)
                       (_) => _buildDeliveryMapTab(routeShops, deliveryBills, user),
                       // Tab 3: My Collections Today
-                      (_) => _buildCollectionsTab(todayCollections, todayTotal),
+                      (_) => _buildCollectionsTab(visibleCollections, todayTotal),
                     ],
                   ),
                 ),
@@ -901,7 +902,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         ),
         child: NavigationBar(
           selectedIndex: _currentTab,
-          onDestinationSelected: (idx) => setState(() => _currentTab = idx),
+          onDestinationSelected: (idx) => setState(() {
+            _currentTab = idx;
+            _searchQuery = '';
+            _searchCtrl.clear();
+          }),
           indicatorColor: const Color(0xFF0284C7).withValues(alpha: 0.12),
           destinations: [
             NavigationDestination(
@@ -2219,13 +2224,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 color: Colors.blueGrey.shade300,
               ),
               const SizedBox(height: 12),
-              const Text(
-                'No Collections Recorded Today',
+              Text(
+                _searchQuery.trim().isNotEmpty
+                    ? 'No matching collections'
+                    : 'No Collections Recorded Today',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               Text(
-                'Deliver pending bills and tap "Collect Payment" to record receipts.',
+                _searchQuery.trim().isNotEmpty
+                    ? 'Clear the search to see all your collections today.'
+                    : 'Tap Paid or Collect on a bill and save the payment to record a receipt.',
                 style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
               ),
               const SizedBox(height: 16),
@@ -2239,10 +2248,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       );
     }
 
-    final cash = collections
+    final allToday = provider.getDriverCollections();
+    final cash = allToday
         .where((c) => c.paymentMode == PaymentMode.cash)
         .fold(0.0, (s, c) => s + c.collectedAmount);
-    final upi = collections
+    final upi = allToday
         .where((c) => c.paymentMode == PaymentMode.upi)
         .fold(0.0, (s, c) => s + c.collectedAmount);
 

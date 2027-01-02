@@ -5260,6 +5260,33 @@ class CollectionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Driver receipts are owned by the collector, not the current route or ERP
+  /// dashboard filters. Explicitly dispatched stops may be outside usual routes.
+  List<CollectionModel> getDriverCollections({DateTime? forDate, String query = ''}) {
+    final driver = _currentUser;
+    if (driver == null || !driver.isDriver) return [];
+    final day = (forDate ?? DateTime.now()).toLocal();
+    final search = query.trim().toLowerCase();
+    return _collections.where((c) {
+      final date = c.collectedAt.toLocal();
+      if (date.year != day.year || date.month != day.month || date.day != day.day) return false;
+      final own = c.collectorId.isNotEmpty
+          ? c.collectorId == driver.id
+          : _isExactCollector(c.salesmanName, driver);
+      if (!own) return false;
+      return search.isEmpty || MarathiSearchHelper.matches(c.shopName, search) ||
+          c.billNumber.toLowerCase().contains(search) ||
+          MarathiSearchHelper.matches(c.routeName, search);
+    }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+  }
+
+  bool _isExactCollector(String recorded, UserModel user) {
+    final value = UserModel.cleanPlainName(recorded).trim().toLowerCase();
+    return value.isNotEmpty &&
+        (value == user.plainName.trim().toLowerCase() ||
+         value == user.phone.trim().toLowerCase());
+  }
+
   // --- Filtered Collections for selected date and active filters ---
   List<CollectionModel> getFilteredCollections({
     DateTime? forDate,
@@ -7131,6 +7158,12 @@ class CollectionProvider extends ChangeNotifier {
       final linked = _pendingBills.where((b) => b.shopId == finalCollection.shopId &&
         b.businessName == finalCollection.businessName && b.billNumber == finalCollection.billNumber).firstOrNull;
       if (linked != null) finalCollection = finalCollection.copyWith(billingType: linked.billingType);
+    }
+
+    // Keep receipt ownership even when this run has no vehicle assigned.
+    if (finalCollection.collectorId.isEmpty && _currentUser?.isDriver == true &&
+        _isExactCollector(finalCollection.salesmanName, _currentUser!)) {
+      finalCollection = finalCollection.copyWith(collectorId: _currentUser!.id);
     }
 
     if (finalCollection.vehicleNo.isEmpty && _currentUser?.isDriver == true) {
