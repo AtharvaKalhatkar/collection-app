@@ -536,7 +536,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           final curUt = int.tryParse(existing.utCtrl.text) ?? 0;
           existing.csCtrl.text = '${curCs + alloc.cases}';
           existing.utCtrl.text = '${curUt + alloc.units}';
-          existing.pRateCtrl.text = RatePrecision.format(alloc.rate);
+          existing.setPurchaseRate(alloc.rate);
           existing.discCtrl.text = alloc.discountPercent == 0
               ? '0'
               : alloc.discountPercent.toStringAsFixed(2);
@@ -658,6 +658,50 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _mode = _PurchaseMode.manual;
     });
     widget.firmNotifier?.value = pb.firm;
+  }
+
+  Future<void> _replacePurchaseProduct(_PurchaseDraftRow row) async {
+    final picked = await showDialog<({CatalogProduct product, ProductPackVariant? variant})>(
+      context: context,
+      builder: (_) => _CatalogSkuPickerDialog(
+        rawItemName: row.displayName,
+        preferredFirm: _firm,
+        strictFirm: true,
+      ),
+    );
+    if (!mounted || picked == null || !_lines.contains(row)) return;
+    if (picked.product.id == row.productId && picked.variant?.label == row.variantLabel) return;
+    final product = picked.product;
+    final variant = picked.variant;
+    final resolved = product.resolveVariant(variant);
+    final pack = resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 1;
+    final quantity = row.cases * pack + row.units;
+    final replacement = _PurchaseDraftRow(
+      productId: product.id,
+      productName: product.name,
+      variantLabel: variant?.label,
+      company: product.company,
+      category: product.category,
+      subcategory: product.subcategory,
+      packing: variant?.label ?? product.packing,
+      unit: resolved.defaultUnit,
+      unitsPerCase: pack,
+      cases: row.cases,
+      units: row.units,
+      mrp: resolved.mrp,
+      // Keep the bill's gross amount, discount and tax; never take the
+      // replacement product's catalogue purchase or sale rate as bill cost.
+      purchaseRate: quantity > 0 ? row.grossAmount / quantity : row.purchaseRate,
+      discountPercent: row.discountPercent,
+      saleRate: resolved.rate,
+      gstPercent: row.gstPercent,
+    );
+    replacement.setRatePerCase(row.ratePerCase);
+    setState(() => _lines[_lines.indexOf(row)] = replacement);
+    WidgetsBinding.instance.addPostFrameCallback((_) => row.dispose());
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Product changed. Bill quantity, discount and amount kept; purchase rate recalculated for the selected pack.'),
+    ));
   }
 
   void _cancelPurchaseEdit() {
@@ -2278,6 +2322,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                         variantLabel: row.variantLabel,
                                       );
                                   return DataRow(
+                                    key: ObjectKey(row),
                                     cells: [
                                       DataCell(
                                         Text(
@@ -2289,6 +2334,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                       ),
                                       DataCell(
                                         SizedBox(
+                                          key: ValueKey('purchase_product_$idx'),
                                           width: itemColWidth,
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
@@ -2351,6 +2397,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                             ],
                                           ),
                                         ),
+                                        showEditIcon: true,
+                                        onTap: _saving ? null : () => _replacePurchaseProduct(row),
                                       ),
                                       DataCell(
                                         Text(
@@ -2439,6 +2487,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                       ),
                                       DataCell(
                                         TallyGridNumField(
+                                          key: ValueKey('purchase_rate_$idx'),
                                           controller: row.pRateCtrl,
                                           width: 64,
                                           decimal: true,
@@ -2447,10 +2496,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                           onChanged: () => setState(() {}),
                                           onFocusGained: () =>
                                               _setSideContext('items'),
-                                          onAdvance: () => _focusAndSelect(
-                                            row.discFocus,
-                                            row.discCtrl,
-                                          ),
+                                          onAdvance: () => row.rateUnitFocus.requestFocus(),
                                           onPrevious: () => _focusAndSelect(
                                             row.utFocus,
                                             row.utCtrl,
@@ -2473,12 +2519,25 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                         ),
                                       ),
                                       DataCell(
-                                        Text(
-                                          row.unit.toUpperCase(),
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF475569),
+                                        SizedBox(
+                                          width: 92,
+                                          child: DropdownButton<bool>(
+                                            key: ValueKey('purchase_rate_basis_$idx'),
+                                            focusNode: row.rateUnitFocus,
+                                            value: row.ratePerCase,
+                                            isExpanded: true,
+                                            isDense: true,
+                                            underline: const SizedBox.shrink(),
+                                            style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                                            items: const [
+                                              DropdownMenuItem(value: false, child: Text('PCS')),
+                                              DropdownMenuItem(value: true, child: Text('Case / CV')),
+                                            ],
+                                            onChanged: _saving ? null : (value) {
+                                              if (value == null) return;
+                                              setState(() => row.setRatePerCase(value));
+                                              _focusAndSelect(row.discFocus, row.discCtrl);
+                                            },
                                           ),
                                         ),
                                       ),
@@ -4050,6 +4109,7 @@ class _SummaryPill extends StatelessWidget {
 }
 
 class _PurchaseDraftRow {
+  bool ratePerCase = false;
   final String productId;
   final String productName;
   final String? variantLabel;
@@ -4074,6 +4134,7 @@ class _PurchaseDraftRow {
   final FocusNode csFocus = FocusNode();
   final FocusNode utFocus = FocusNode();
   final FocusNode pRateFocus = FocusNode();
+  final FocusNode rateUnitFocus = FocusNode();
   final FocusNode discFocus = FocusNode();
   final FocusNode mrpFocus = FocusNode();
   final FocusNode saleRateFocus = FocusNode();
@@ -4133,7 +4194,18 @@ class _PurchaseDraftRow {
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
-  double get purchaseRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
+  double get purchaseRate => (double.tryParse(pRateCtrl.text.trim()) ?? 0.0) /
+      (ratePerCase && unitsPerCase > 0 ? unitsPerCase : 1);
+  void setPurchaseRate(double rate) {
+    pRateCtrl.text = _precise(rate * (ratePerCase && unitsPerCase > 0 ? unitsPerCase : 1));
+  }
+
+  void setRatePerCase(bool value) {
+    if (ratePerCase == value) return;
+    final perPiece = purchaseRate;
+    ratePerCase = value;
+    setPurchaseRate(perPiece);
+  }
   double get discountPercent =>
       (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
   double get effectiveNetPurchaseRate => discountPercent > 0
@@ -4176,6 +4248,7 @@ class _PurchaseDraftRow {
     csFocus.dispose();
     utFocus.dispose();
     pRateFocus.dispose();
+    rateUnitFocus.dispose();
     discFocus.dispose();
     mrpFocus.dispose();
     saleRateFocus.dispose();
@@ -4186,10 +4259,12 @@ class _PurchaseDraftRow {
 class _CatalogSkuPickerDialog extends StatefulWidget {
   final String rawItemName;
   final String preferredFirm;
+  final bool strictFirm;
 
   const _CatalogSkuPickerDialog({
     required this.rawItemName,
     required this.preferredFirm,
+    this.strictFirm = false,
   });
 
   @override
@@ -4207,7 +4282,7 @@ class _CatalogSkuPickerDialogState extends State<_CatalogSkuPickerDialog> {
     super.initState();
     _allOpts = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
-      strictFirm: false,
+      strictFirm: widget.strictFirm,
     );
   }
 
@@ -4225,7 +4300,7 @@ class _CatalogSkuPickerDialogState extends State<_CatalogSkuPickerDialog> {
             options: _allOpts,
             rawQuery: _query,
             preferredFirm: widget.preferredFirm,
-            strictFirm: false,
+            strictFirm: widget.strictFirm,
           ).take(35).toList();
 
     return Dialog(
