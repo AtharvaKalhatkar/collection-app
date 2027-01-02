@@ -4467,7 +4467,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   Widget _buildOrderTab() {
     final trimmedQuery = _searchQuery.trim();
     final bool isSearching = trimmedQuery.isNotEmpty;
-    final matchingProducts = OrderCatalogService.getProducts(query: _searchQuery);
+    final matchingProducts = OrderCatalogService.getProducts(query: _searchQuery, forBilling: true);
     final Map<String, List<CatalogProduct>> productsByCompanyNorm = {};
     final Map<String, String> companyDisplayNameByNorm = {};
     for (final p in matchingProducts) {

@@ -11706,6 +11706,80 @@ _Daily Collection Pro Cash Verification_
         !_locallyDeletedProductIds.contains(incomingProduct.id);
   }
 
+  /// Explicit purchase-screen master edit. AI/import/savePurchaseBill never
+  /// calls this operation. A replacement pack receives its own stock identity.
+  Future<CatalogProduct> savePurchaseProductDetails({
+    required String productId,
+    String? variantLabel,
+    required String name,
+    required double mrp,
+    required double saleRate,
+    required int unitsPerCase,
+    required String packing,
+    bool newVersion = false,
+    bool hideOldFromBilling = false,
+  }) => _businessWrite<CatalogProduct>(() async {
+    if (_currentUser?.isSuperAdmin != true && _currentUser?.isOffice != true) {
+      throw StateError('Only office or Super Admin can change product details.');
+    }
+    final source = OrderCatalogService.findProductById(productId);
+    if (source == null) throw StateError('Product not found. Reload the purchase.');
+    final variant = source.variants.where((v) => v.label == variantLabel).firstOrNull;
+    if (source.hasVariants && variant == null) throw StateError('Choose the product pack first.');
+    final resolved = source.resolveVariant(variant);
+    if (name.trim().isEmpty || !mrp.isFinite || mrp < 0 || !saleRate.isFinite || saleRate < 0 || unitsPerCase < 1) {
+      throw StateError('Enter a name, valid prices and pieces per case greater than zero.');
+    }
+    final stock = OrderCatalogService.getLiveStock(productId, variantLabel: variantLabel);
+    if (!newVersion && stock > 0 &&
+        ((resolved.mrp - mrp).abs() > 0.0001 || resolved.unitsPerCase != unitsPerCase)) {
+      throw StateError('Old stock is still available. Use New MRP / pack to keep it separate.');
+    }
+    CatalogProduct updated;
+    if (newVersion) {
+      updated = source.copyWith(
+        id: 'cust-${const Uuid().v4()}', name: name.trim(), customNameLock: true,
+        mrp: mrp, rate: saleRate, unitsPerCase: unitsPerCase, packing: packing.trim(),
+        purchaseRate: 0, stock: 0, availability: 'Out of Stock',
+        variants: const [], batches: const [], maintainInBatches: false,
+        inventoryMutation: const {}, hiddenFromBilling: false,
+        defaultUnit: resolved.defaultUnit, gstPercent: resolved.gstPercent,
+        hsnCode: resolved.hsnCode, code: '', pcsPerPatti: 0,
+        pattiPerOuter: 0, pcsPerOuter: 0, pcsPerJar: 0,
+      );
+    } else {
+      final variants = source.variants.map((v) => v.label == variantLabel
+          ? v.copyWith(mrp: mrp, rate: saleRate, unitsPerCase: unitsPerCase) : v).toList();
+      final primary = variants.isEmpty ? null : variants.first;
+      updated = source.copyWith(
+        name: name.trim(), customNameLock: true, packing: packing.trim(),
+        mrp: primary?.mrp ?? mrp, rate: primary?.rate ?? saleRate,
+        unitsPerCase: primary?.unitsPerCase ?? unitsPerCase, variants: variants,
+      );
+    }
+    // addCustomProduct normally merges SKU twins. This manual workflow must
+    // never merge/delete another product or its remaining stock.
+    final key = OrderCatalogService.skuKey(updated);
+    if (OrderCatalogService.allProducts.any((p) => p.id != updated.id && OrderCatalogService.skuKey(p) == key)) {
+      throw StateError('That product name and packing already exist. Select it, or give the new pack a distinct name (for example Rs.55).');
+    }
+    await addCustomProduct(updated);
+    if (newVersion && hideOldFromBilling) {
+      await addCustomProduct(source.copyWith(hiddenFromBilling: true));
+    }
+    return updated;
+  });
+
+  Future<void> setProductBillingVisibility(String productId, {required bool hidden}) =>
+      _businessWrite<void>(() async {
+        if (_currentUser?.isSuperAdmin != true && _currentUser?.isOffice != true) {
+          throw StateError('Only office or Super Admin can change billing visibility.');
+        }
+        final product = OrderCatalogService.findProductById(productId);
+        if (product == null) throw StateError('Product not found.');
+        await addCustomProduct(product.copyWith(hiddenFromBilling: hidden));
+      });
+
   Map<String, double> get companySchemePercents =>
       Map.unmodifiable(_companySchemePercents);
 
@@ -14052,6 +14126,11 @@ _Daily Collection Pro Cash Verification_
         .where((b) => b.id == draftBill.id)
         .firstOrNull;
     if (alreadySaved != null) return alreadySaved;
+    final hiddenItems = draftBill.items.where((i) =>
+        OrderCatalogService.findProductById(i.productId)?.hiddenFromBilling == true).toList();
+    if (hiddenItems.isNotEmpty) {
+      throw StateError('${hiddenItems.first.productName} is hidden from new billing. Show it again from Product options, or select the new pack.');
+    }
     if (draftBill.status == 'Reserved' && (draftBill.items.isNotEmpty || draftBill.grandTotal != 0)) {
       throw StateError('A blank invoice can only reserve a number. Remove all products first.');
     }

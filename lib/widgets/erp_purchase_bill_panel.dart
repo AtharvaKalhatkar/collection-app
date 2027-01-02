@@ -1,5 +1,6 @@
 import '../services/purchase_price_guard.dart';
 import 'purchase_price_alerts.dart';
+import 'purchase_product_options_dialog.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -671,8 +672,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     );
     if (!mounted || picked == null || !_lines.contains(row)) return;
     if (picked.product.id == row.productId && picked.variant?.label == row.variantLabel) return;
-    final product = picked.product;
-    final variant = picked.variant;
+    _usePurchaseProduct(row, picked.product, picked.variant);
+  }
+
+  void _usePurchaseProduct(_PurchaseDraftRow row, CatalogProduct product, ProductPackVariant? variant) {
     final resolved = product.resolveVariant(variant);
     final pack = resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 1;
     final quantity = row.cases * pack + row.units;
@@ -702,6 +705,34 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
       content: Text('Product changed. Bill quantity, discount and amount kept; purchase rate recalculated for the selected pack.'),
     ));
+  }
+
+  Future<void> _purchaseProductAction(_PurchaseDraftRow row, String action) async {
+    if (action == 'create') { await _openCreateStockDialog(); return; }
+    final product = OrderCatalogService.findProductById(row.productId);
+    if (product == null) return;
+    if (action == 'visibility') {
+      try {
+        await context.read<CollectionProvider>().setProductBillingVisibility(product.id, hidden: !product.hiddenFromBilling);
+        if (mounted) setState(() {});
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+      return;
+    }
+    final updated = await showDialog<CatalogProduct>(context: context, builder: (_) => PurchaseProductOptionsDialog(
+      product: product, variantLabel: row.variantLabel, newVersion: action == 'new_version',
+    ));
+    if (!mounted || updated == null || !_lines.contains(row)) return;
+    if (action == 'new_version') {
+      _usePurchaseProduct(row, updated, null);
+    } else {
+      // Refresh every occurrence in the draft while keeping its bill values.
+      for (final affected in _lines.where((r) => r.productId == product.id).toList()) {
+        final variant = updated.variants.where((v) => v.label == affected.variantLabel).firstOrNull;
+        _usePurchaseProduct(affected, updated, variant);
+      }
+    }
   }
 
   void _cancelPurchaseEdit() {
@@ -2343,7 +2374,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Text(
+                                              Row(children: [Expanded(child: Text(
                                                 row.displayName,
                                                 maxLines: 2,
                                                 softWrap: true,
@@ -2352,9 +2383,23 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                                   fontWeight: FontWeight.w700,
                                                   fontSize: 12,
                                                 ),
-                                              ),
+                                              )), PopupMenuButton<String>(
+                                                key: ValueKey('purchase_product_options_$idx'),
+                                                tooltip: 'Product options: name, MRP, sale rate, CL',
+                                                enabled: !_saving,
+                                                icon: const Icon(Icons.more_vert, size: 18),
+                                                padding: EdgeInsets.zero,
+                                                constraints: const BoxConstraints(minWidth: 260),
+                                                itemBuilder: (_) => [
+                                                  const PopupMenuItem(value: 'edit', child: Text('Edit name, MRP, sale rate & CL')),
+                                                  const PopupMenuItem(value: 'new_version', child: Text('New MRP / pack — keep old stock')),
+                                                  PopupMenuItem(value: 'visibility', child: Text(prod?.hiddenFromBilling == true ? 'Show in billing again' : 'Hide from new billing')),
+                                                  const PopupMenuItem(value: 'create', child: Text('Create new product')),
+                                                ],
+                                                onSelected: (action) => _purchaseProductAction(row, action),
+                                              )]),
                                               Text(
-                                                '${row.company} • ${row.unitsPerCase} UT/CS',
+                                                '${row.company} • ${row.unitsPerCase} UT/CS${prod?.hiddenFromBilling == true ? ' • Hidden from billing' : ''}',
                                                 style: const TextStyle(
                                                   fontSize: 10,
                                                   color: AppTheme.textSecondary,

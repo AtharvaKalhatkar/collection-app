@@ -52,6 +52,16 @@ class ShopModel {
 
   bool get hasGst => isGstRegistered && gstin.trim().isNotEmpty;
 
+  /// Compact locality/address for party selection; do not invent an address.
+  String get shortAddress {
+    final clean = address.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isEmpty) return routeName.trim();
+    if (clean.length <= 65) return clean;
+    final prefix = clean.substring(0, 62);
+    final cut = prefix.lastIndexOf(' ');
+    return '${cut > 35 ? prefix.substring(0, cut) : prefix}…';
+  }
+
   bool get hasStorePhoto =>
       storePhoto != null && storePhoto!.trim().isNotEmpty;
 

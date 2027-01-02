@@ -1176,6 +1176,7 @@ class _OrdersScreenState extends State<OrdersScreen>
     }
 
     final products = OrderCatalogService.getProducts(
+      forBilling: true,
       firm: _selectedFirm,
       company: _selectedCompany,
     );

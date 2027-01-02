@@ -96,7 +96,7 @@ void main() {
           routeId: route.id,
           routeName: route.name,
           mobileNumber: '1234567890',
-          address: 'Wasuli Phata',
+          address: 'Bangla Vasti, Wasuli Phata',
         ),
       );
 
@@ -130,6 +130,11 @@ void main() {
       final partyField = find.byKey(const ValueKey('sales_party_autocomplete'));
       expect(partyField, findsOneWidget);
       await tester.tap(partyField);
+      await tester.enterText(partyField, 'Bangla Vasti');
+      await tester.pumpAndSettle();
+      expect(find.text('ATA Kirana'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('Bangla Vasti, Wasuli Phata'), findsAtLeastNWidgets(1));
+
       await tester.enterText(partyField, 'ATA kirana');
       await tester.pumpAndSettle();
 

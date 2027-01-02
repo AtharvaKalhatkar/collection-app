@@ -345,6 +345,7 @@ class TallyStockItemOption {
   static List<TallyStockItemOption> buildOptions({
     String? preferredFirm,
     bool strictFirm = true,
+    bool forSales = false,
   }) {
     final catalogRevision = OrderCatalogService.catalogRevision;
     if (_optionsCacheRevision != catalogRevision) {
@@ -355,12 +356,14 @@ class TallyStockItemOption {
     final firmKey = preferredFirm?.trim().toLowerCase() ?? '';
     final normalizedFirm = (firmKey == 'all') ? '' : firmKey;
     final restrictToFirm = strictFirm && normalizedFirm.isNotEmpty;
-    final cacheKey = restrictToFirm
+    final scopeKey = restrictToFirm
         ? 'strict:$normalizedFirm'
         : 'all:$normalizedFirm';
+    final cacheKey = '$scopeKey:sales=$forSales';
     return _optionsCache.putIfAbsent(cacheKey, () {
       final out = <TallyStockItemOption>[];
       for (final product in OrderCatalogService.allProducts) {
+        if (forSales && product.hiddenFromBilling) continue;
         if (restrictToFirm &&
             product.firm.trim().toLowerCase() != normalizedFirm) {
           continue;
@@ -605,6 +608,7 @@ class _TallyStockItemAutocompleteBarState
     final all = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
       strictFirm: widget.strictFirm,
+      forSales: widget.isSales,
     );
     if (q.isEmpty) return all.take(25).toList();
     return TallyStockItemOption.filterAndSort(
@@ -4138,6 +4142,7 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
     final allOptions = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
       strictFirm: widget.strictFirm,
+      forSales: widget.isSales && widget.pickMode,
     );
     final filtered = TallyStockItemOption.filterAndSort(
       options: allOptions,

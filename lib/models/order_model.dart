@@ -478,6 +478,8 @@ class CatalogProduct {
   final int pcsPerOuter;
   final int pcsPerJar;
   final bool customNameLock;
+  /// Manual sales visibility only. Stock, purchases and historical bills remain.
+  final bool hiddenFromBilling;
 
   const CatalogProduct({
     this.inventoryMutation,
@@ -525,6 +527,7 @@ class CatalogProduct {
     this.pcsPerOuter = 0,
     this.pcsPerJar = 0,
     this.customNameLock = false,
+    this.hiddenFromBilling = false,
   });
 
   /// Registered by `OrderCatalogService` to detect when a built-in SKU's `name`
@@ -783,6 +786,7 @@ class CatalogProduct {
     int? pcsPerOuter,
     int? pcsPerJar,
     bool? customNameLock,
+    bool? hiddenFromBilling,
   }) => CatalogProduct(
     inventoryMutation: inventoryMutation ?? this.inventoryMutation,
     id: id ?? this.id,
@@ -835,6 +839,7 @@ class CatalogProduct {
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
     pcsPerJar: pcsPerJar ?? this.pcsPerJar,
     customNameLock: customNameLock ?? this.customNameLock,
+    hiddenFromBilling: hiddenFromBilling ?? this.hiddenFromBilling,
   );
 
   Map<String, dynamic> toJson() => {
@@ -888,9 +893,11 @@ class CatalogProduct {
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
     if (pcsPerJar > 0) 'pcsPerJar': pcsPerJar,
     if (customNameLock) 'customNameLock': customNameLock,
+    if (hiddenFromBilling) 'hiddenFromBilling': true,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
+    hiddenFromBilling: json['hiddenFromBilling'] == true,
     inventoryMutation: json['_inventoryMutation'] is Map
         ? Map<String, dynamic>.from(json['_inventoryMutation'] as Map)
         : null,

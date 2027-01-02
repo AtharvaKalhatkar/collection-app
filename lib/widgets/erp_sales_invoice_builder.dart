@@ -452,7 +452,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 label: provider.formatBillingDisplay(s.name),
                 value: s.id,
                 subtitle:
-                    '₹${provider.getTotalBalanceForShop(s.id).toStringAsFixed(0)} Dr',
+                    '${provider.formatBillingDisplay(s.shortAddress)} • ₹${provider.getTotalBalanceForShop(s.id).toStringAsFixed(0)} Dr',
               ),
           ],
           onSelected: (id) {
@@ -2510,7 +2510,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                               ),
                                             ),
                                             Text(
-                                              '${provider.formatBillingDisplay(s.routeName)}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                              '${provider.formatBillingDisplay(s.shortAddress)}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontSize: 10.5,
                                                 color: Color(0xFF64748B),
@@ -3736,7 +3738,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     for (final s in candidates) {
       final rank = query.rankFields([s.name, provider.englishNameOverrideFor(s.name),
           provider.ledgerAliasForShop(s), s.mobileNumber]) ??
-          (query.matchesFields([s.name, s.routeName, s.mobileNumber,
+          (query.matchesFields([s.name, s.routeName, s.address, s.mobileNumber,
               provider.englishNameOverrideFor(s.name), provider.ledgerAliasForShop(s)]) ? 3 : null);
       if (rank != null) {
         scored.add((shop: s, rank: rank,

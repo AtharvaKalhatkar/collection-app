@@ -1351,6 +1351,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
           (!_isSingleVariantFocus && (existing?.customNameLock ?? false));
 
       final newProduct = CatalogProduct(
+        hiddenFromBilling: existing?.hiddenFromBilling ?? false,
         id: existing?.id ?? _draftId,
         name: (_isSingleVariantFocus && existing != null) ? existing.name : name,
         category: category,

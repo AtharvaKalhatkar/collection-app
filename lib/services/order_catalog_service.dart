@@ -1662,6 +1662,7 @@ class OrderCatalogService {
   }
 
   static List<CatalogProduct> getProducts({
+    bool forBilling = false,
     String? firm,
     String? company,
     String? category,
@@ -1673,6 +1674,7 @@ class OrderCatalogService {
         : const <String>[];
     final cleanQ = query?.toLowerCase().trim() ?? '';
     final matched = _catalogSnapshot.where((p) {
+      if (forBilling && p.hiddenFromBilling) return false;
       if (firm != null &&
           firm.isNotEmpty &&
           firm != 'All' &&
