@@ -850,6 +850,7 @@ class CollectionProvider extends ChangeNotifier {
   bool _pendingRealtimeShopRouteSync = false;
   final Set<String> _pendingRealtimeScopes = {};
   Timer? _autoSyncTimer;
+  Timer? _dispatchExpiryTimer;
   DateTime? _lastSyncCompletedAt;
   DateTime? _lastUsersSyncAt;
   bool _isSyncing = false;
@@ -2971,6 +2972,7 @@ class CollectionProvider extends ChangeNotifier {
 
     await _reconcilePendingBillsFromCollections(pushToCloud: false);
     await _normalizeMixedFirmOrders(pushDirtyToCloud: false);
+    await expireDueDispatchesIfNeeded(notify: false);
 
     // Instant UI load from local cache / prefetch
     _isLoading = false;
@@ -2997,6 +2999,7 @@ class CollectionProvider extends ChangeNotifier {
           : null,
     );
     _startAutoSyncTimer();
+    _scheduleNext9PmDispatchExpiry();
   }
 
   bool _isDummyShopIdName(String shopId, String shopName) {
@@ -4888,6 +4891,9 @@ class CollectionProvider extends ChangeNotifier {
             await _storage.saveDeliveryDispatches(_deliveryDispatches);
             hasDataChanged = true;
           }
+        }
+        if (await expireDueDispatchesIfNeeded(notify: false) > 0) {
+          hasDataChanged = true;
         }
       }
 
@@ -8998,6 +9004,8 @@ class CollectionProvider extends ChangeNotifier {
     final interrupted = _syncReadInterrupted;
     if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
     _autoSyncTimer?.cancel();
+    _dispatchExpiryTimer?.cancel();
+    _dispatchExpiryTimer = null;
     _realtimeDebounceTimer?.cancel();
     _realtimeChannel?.unsubscribe();
     _realtimeChannel = null;
@@ -15968,6 +15976,10 @@ _Daily Collection Pro Cash Verification_
       for (final sb in _salesBills) sb.pendingBillId: sb.id,
     };
 
+    final dispatchExpiresAt = DeliveryDispatchModel.computeEffective9PmExpiry(
+      assignedAt: assignedAt,
+      dispatchDate: dDate,
+    );
     final batch = <DeliveryDispatchModel>[];
     for (final bill in bills) {
       final dispatch = DeliveryDispatchModel(
@@ -15989,6 +16001,7 @@ _Daily Collection Pro Cash Verification_
         status: 'assigned',
         assignedBy: assignedBy,
         assignedAt: assignedAt,
+        expiresAt: dispatchExpiresAt,
         note: note?.trim(),
       );
       _locallyDeletedDispatchIds.remove(dispatch.pendingBillId);
@@ -16136,15 +16149,82 @@ _Daily Collection Pro Cash Verification_
     return null;
   }
 
-  /// Driver ONLY sees PendingBills explicitly ticked and dispatched to them.
+  void _scheduleNext9PmDispatchExpiry() {
+    _dispatchExpiryTimer?.cancel();
+    if (_supabase.isTestMode || _disposed) return;
+    final now = DateTime.now();
+    final next9Pm = DeliveryDispatchModel.computeNext9PmExpiry(
+      now,
+    ).add(const Duration(seconds: 2));
+    _dispatchExpiryTimer = Timer(next9Pm.difference(now), () async {
+      await expireDueDispatchesIfNeeded();
+      _scheduleNext9PmDispatchExpiry();
+    });
+  }
+
+  /// Automatically clears un-acted driver dispatches (`status == 'assigned'`)
+  /// past 9:00 PM (`21:00`) by moving them to `pending_redelivery` so they
+  /// leave Driver Login at night and return cleanly to ERP Dispatch.
+  Future<int> expireDueDispatchesIfNeeded({
+    DateTime? now,
+    bool notify = true,
+  }) async {
+    final ref = now ?? DateTime.now();
+    final expiredBatch = <DeliveryDispatchModel>[];
+    for (int i = 0; i < _deliveryDispatches.length; i++) {
+      final d = _deliveryDispatches[i];
+      if (!d.isActiveForDriver) continue;
+      if (now == null && d.expiresAt == null && _supabase.isTestMode) {
+        continue;
+      }
+      if (d.isExpiredAt(ref)) {
+        final next = d.copyWith(
+          status: 'pending_redelivery',
+          clearExpiresAt: true,
+          note: (d.note != null && d.note!.trim().isNotEmpty)
+              ? d.note
+              : 'Auto-returned after 9:00 PM',
+        );
+        _deliveryDispatches[i] = next;
+        _dirtyDispatchIds.add(next.pendingBillId);
+        expiredBatch.add(next);
+      }
+    }
+    if (expiredBatch.isEmpty) return 0;
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    if (notify) notifyListeners();
+    if (await _syncWrite(() => _supabase.saveDeliveryDispatchesBulk(expiredBatch))) {
+      await _clearDirty(
+        _dirtyDispatchIds,
+        _keyDirtyDispatches,
+        expiredBatch.map((d) => d.pendingBillId),
+      );
+    }
+    return expiredBatch.length;
+  }
+
+  bool _isDispatchExpiredForDriver(DeliveryDispatchModel d, [DateTime? now]) {
+    if (!d.isActiveForDriver) return false;
+    if (now == null && d.expiresAt == null && _supabase.isTestMode) {
+      return false;
+    }
+    return d.isExpiredAt(now);
+  }
+
+  /// Driver ONLY sees PendingBills explicitly ticked and dispatched to them
+  /// whose 9:00 PM night cutoff has not passed.
   List<PendingBillModel> getDispatchedBillsForDriver(
     UserModel driver, {
     bool includeCompleted = false,
+    DateTime? now,
   }) {
     final matchingDispatches = {
       for (final d in _deliveryDispatches)
-        if (d.includesDriver(driver.id) && !isDispatchReported(d) &&
-            (includeCompleted || d.isActiveForDriver))
+        if (d.includesDriver(driver.id) &&
+            !isDispatchReported(d) &&
+            (includeCompleted ||
+                (d.isActiveForDriver && !_isDispatchExpiredForDriver(d, now))))
           d.pendingBillId: d,
     };
     if (matchingDispatches.isEmpty) return const [];
@@ -16164,10 +16244,12 @@ _Daily Collection Pro Cash Verification_
   List<ShopModel> getDispatchedShopsForDriver(
     UserModel driver, {
     bool includeCompleted = false,
+    DateTime? now,
   }) {
     final bills = getDispatchedBillsForDriver(
       driver,
       includeCompleted: includeCompleted,
+      now: now,
     );
     if (bills.isEmpty) return const [];
     final allShopMap = {for (final s in _shops) s.id: s};

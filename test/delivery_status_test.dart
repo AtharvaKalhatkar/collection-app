@@ -6,6 +6,7 @@ import 'package:daily_collection_app/models/payment_mode.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
+import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/erp_delivery_status_panel.dart';
 import 'package:daily_collection_app/widgets/delivery_report_alerts.dart';
@@ -528,6 +529,107 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       auth.dispose();
+    },
+  );
+
+  test(
+    'driver dispatched Delivery Bills clear automatically after 9:00 PM and return to ERP dispatch',
+    () async {
+      await setup();
+      // Legacy dispatch from yesterday morning (no explicit expiresAt field).
+      final wallNow = DateTime.now();
+      final futureDay = DateTime(wallNow.year, wallNow.month, wallNow.day + 2);
+      final futureMorning = DateTime(
+        futureDay.year,
+        futureDay.month,
+        futureDay.day,
+        10,
+        0,
+      );
+      final yesterdayDispatch = p.getDispatchForBill('B')!.copyWith(
+        assignedAt: DateTime(2027, 1, 1, 10, 0),
+        dispatchDate: DateTime(2027, 1, 1),
+        clearExpiresAt: true,
+      );
+      final morningDispatch = DeliveryDispatchModel(
+        pendingBillId: 'A',
+        salesBillId: 'sA',
+        billNumber: 'B-A',
+        businessName: 'Purva Enterprises',
+        shopId: 'shop1',
+        shopName: 'Shop',
+        routeId: 'r1',
+        routeName: 'Route',
+        billDate: futureDay,
+        dispatchDate: futureDay,
+        driverId: driver.id,
+        driverName: driver.plainName,
+        vehicleNo: 'MH 14 1',
+        assignedAt: futureMorning,
+        expiresAt: DeliveryDispatchModel.computeEffective9PmExpiry(
+          assignedAt: futureMorning,
+          dispatchDate: futureDay,
+        ),
+      );
+      await StorageService().saveDeliveryDispatches([
+        morningDispatch,
+        yesterdayDispatch,
+      ]);
+      final reloaded = CollectionProvider(autoInitialize: false);
+      await reloaded.initialize();
+      addTearDown(reloaded.dispose);
+      reloaded.setCurrentUser(driver);
+
+      // Before 9:00 PM on the active dispatch day: morning dispatch stays visible, yesterday's legacy dispatch is expired.
+      final before9Pm = DateTime(
+        futureDay.year,
+        futureDay.month,
+        futureDay.day,
+        20,
+        45,
+      );
+      expect(
+        reloaded
+            .getDispatchedBillsForDriver(driver, now: before9Pm)
+            .map((b) => b.id)
+            .toList(),
+        ['A'],
+      );
+      expect(
+        reloaded.getDispatchedShopsForDriver(driver, now: before9Pm).length,
+        1,
+      );
+
+      // After 9:00 PM: both leave Driver Login and auto-return to pending_redelivery.
+      final after9Pm = DateTime(
+        futureDay.year,
+        futureDay.month,
+        futureDay.day,
+        21,
+        5,
+      );
+      expect(
+        reloaded.getDispatchedBillsForDriver(driver, now: after9Pm),
+        isEmpty,
+      );
+      expect(
+        reloaded.getDispatchedShopsForDriver(driver, now: after9Pm),
+        isEmpty,
+      );
+
+      final returnedCount = await reloaded.expireDueDispatchesIfNeeded(
+        now: after9Pm,
+      );
+      expect(returnedCount, 2);
+      expect(reloaded.getDispatchForBill('A')!.status, 'pending_redelivery');
+      expect(reloaded.getDispatchForBill('B')!.status, 'pending_redelivery');
+
+      // Assigning at/after 9:00 PM stays active until 9:00 PM the next night.
+      final lateExpiry = DeliveryDispatchModel.computeEffective9PmExpiry(
+        assignedAt: DateTime(2027, 1, 2, 21, 30),
+        dispatchDate: DateTime(2027, 1, 2),
+      );
+      expect(lateExpiry, DateTime(2027, 1, 3, 21, 0, 0));
     },
   );
 }

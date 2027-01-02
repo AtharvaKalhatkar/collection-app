@@ -1239,6 +1239,48 @@ class DeliveryDispatchModel {
   final DateTime? officeConfirmedAt;
   final String officeConfirmedBy;
   final DateTime? reportSubmittedAt;
+  final DateTime? expiresAt;
+
+  /// Computes the next 9:00 PM (21:00) cutoff for driver delivery bills.
+  /// Assignments made before 9:00 PM expire tonight at 9:00 PM; assignments
+  /// made at or after 9:00 PM stay active until 9:00 PM next day.
+  static DateTime computeNext9PmExpiry([DateTime? now]) {
+    final ref = (now ?? DateTime.now()).toLocal();
+    final tonight9Pm = DateTime(ref.year, ref.month, ref.day, 21, 0, 0);
+    if (ref.isBefore(tonight9Pm)) return tonight9Pm;
+    return tonight9Pm.add(const Duration(days: 1));
+  }
+
+  /// Computes the effective 9:00 PM expiration timestamp for a dispatch
+  /// assigned at [assignedAt] for [dispatchDate].
+  static DateTime computeEffective9PmExpiry({
+    required DateTime assignedAt,
+    required DateTime dispatchDate,
+  }) {
+    final localAssigned = assignedAt.toLocal();
+    final localDispatch = dispatchDate.toLocal();
+    final assignedDay = DateTime(
+      localAssigned.year,
+      localAssigned.month,
+      localAssigned.day,
+    );
+    final dispatchDay = DateTime(
+      localDispatch.year,
+      localDispatch.month,
+      localDispatch.day,
+    );
+    final anchor = dispatchDay.isAfter(assignedDay)
+        ? DateTime(
+            dispatchDay.year,
+            dispatchDay.month,
+            dispatchDay.day,
+            20,
+            59,
+            59,
+          )
+        : localAssigned;
+    return computeNext9PmExpiry(anchor);
+  }
 
   const DeliveryDispatchModel({
     required this.pendingBillId,
@@ -1265,6 +1307,7 @@ class DeliveryDispatchModel {
     this.officeConfirmedAt,
     this.officeConfirmedBy = '',
     this.reportSubmittedAt,
+    this.expiresAt,
   });
 
   String get id => pendingBillId;
@@ -1274,6 +1317,16 @@ class DeliveryDispatchModel {
       secondDriverName.isEmpty ? driverName : '$driverName + $secondDriverName';
 
   bool get isActiveForDriver => status == 'assigned' && reportSubmittedAt == null;
+  DateTime get effectiveExpiresAt =>
+      expiresAt?.toLocal() ??
+      computeEffective9PmExpiry(
+        assignedAt: assignedAt,
+        dispatchDate: dispatchDate,
+      );
+  bool isExpiredAt([DateTime? now]) {
+    if (!isActiveForDriver) return false;
+    return !(now ?? DateTime.now()).toLocal().isBefore(effectiveExpiresAt);
+  }
   bool get isOfficeConfirmed => officeConfirmedAt != null;
   bool get isDelivered =>
       status == 'delivered' ||
@@ -1311,6 +1364,8 @@ class DeliveryDispatchModel {
     DateTime? officeConfirmedAt,
     String? officeConfirmedBy,
     DateTime? reportSubmittedAt,
+    DateTime? expiresAt,
+    bool clearExpiresAt = false,
   }) => DeliveryDispatchModel(
     pendingBillId: pendingBillId ?? this.pendingBillId,
     salesBillId: salesBillId ?? this.salesBillId,
@@ -1335,6 +1390,7 @@ class DeliveryDispatchModel {
     officeConfirmedAt: officeConfirmedAt ?? this.officeConfirmedAt,
     officeConfirmedBy: officeConfirmedBy ?? this.officeConfirmedBy,
     reportSubmittedAt: reportSubmittedAt ?? this.reportSubmittedAt,
+    expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
     deliveryIssue: clearDeliveryIssue
         ? null
         : (deliveryIssue ?? this.deliveryIssue),
@@ -1363,6 +1419,7 @@ class DeliveryDispatchModel {
     'assignedBy': assignedBy,
     'assignedAt': assignedAt.toIso8601String(),
     if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+    if (expiresAt != null) 'expiresAt': expiresAt!.toIso8601String(),
     if (note != null && note!.isNotEmpty) 'note': note,
     if (deliveryIssue != null) 'deliveryIssue': deliveryIssue!.toJson(),
   };
@@ -1397,6 +1454,7 @@ class DeliveryDispatchModel {
             DateTime.tryParse(json['assignedAt'] as String? ?? '') ??
             DateTime.now(),
         completedAt: DateTime.tryParse(json['completedAt'] as String? ?? ''),
+        expiresAt: DateTime.tryParse(json['expiresAt'] as String? ?? ''),
         note: json['note'] as String?,
         deliveryIssue: json['deliveryIssue'] is Map
             ? DeliveryIssueModel.fromJson(
