@@ -253,6 +253,9 @@ void main() {
       p.setCurrentUser(
         admin,
       ); // Imported historic report, with no new snapshot metadata.
+      // A report from a clock slightly ahead also reproduces a same-tick
+      // reassignment reliably on all platforms, including Windows.
+      final reportTime = DateTime.now().add(const Duration(minutes: 1));
       await p.saveCashHandover(
         CashHandoverModel(
           id: 'legacy',
@@ -262,6 +265,7 @@ void main() {
           totalCounted: 0,
           totalExpected: 0,
           variance: 0,
+          createdAt: reportTime,
         ),
       );
       expect(p.getDispatchedBillsForDriver(driver), isEmpty);
@@ -276,6 +280,7 @@ void main() {
         dispatchDate: day,
       );
       expect(p.getDispatchedBillsForDriver(driver).map((b) => b.id), ['B']);
+      expect(p.getDispatchForBill('B')!.assignedAt.isAfter(reportTime), isTrue);
     },
   );
   test(

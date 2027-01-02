@@ -15396,6 +15396,20 @@ _Daily Collection Pro Cash Verification_
     if (secondDriver != null && vehicleNo.trim().isEmpty) throw StateError('Select a vehicle for this two-person team.');
     final now = DateTime.now();
     final dDate = dispatchDate ?? now;
+    // Windows can return the same clock tick for a report and reassignment.
+    // Keep the new run newer than reports already known for these drivers,
+    // so a previous report cannot immediately hide the new assignment.
+    var assignedAt = now;
+    for (final report in _cashHandovers) {
+      if (!VehicleTeamReportService.sameDay(report.date, dDate)) continue;
+      final matchesDriver = report.collectorId.isNotEmpty
+          ? report.collectorId == driver.id || report.collectorId == secondDriver?.id
+          : _matchesStaff(report.salesmanName, driver.plainName) ||
+              (secondDriver != null && _matchesStaff(report.salesmanName, secondDriver.plainName));
+      if (matchesDriver && !report.createdAt.isBefore(assignedAt)) {
+        assignedAt = report.createdAt.add(const Duration(milliseconds: 1));
+      }
+    }
     final salesBillByPendingId = {
       for (final sb in _salesBills) sb.pendingBillId: sb.id,
     };
@@ -15420,7 +15434,7 @@ _Daily Collection Pro Cash Verification_
         vehicleNo: vehicleNo.trim(),
         status: 'assigned',
         assignedBy: assignedBy,
-        assignedAt: now,
+        assignedAt: assignedAt,
         note: note?.trim(),
       );
       _locallyDeletedDispatchIds.remove(dispatch.pendingBillId);
