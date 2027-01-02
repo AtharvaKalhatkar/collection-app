@@ -679,6 +679,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     final resolved = product.resolveVariant(variant);
     final pack = resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 1;
     final quantity = row.cases * pack + row.units;
+    final recalculatedPurchaseRate =
+        quantity > 0 ? row.grossAmount / quantity : row.purchaseRate;
     final replacement = _PurchaseDraftRow(
       productId: product.id,
       productName: product.name,
@@ -694,12 +696,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       mrp: resolved.mrp,
       // Keep the bill's gross amount, discount and tax; never take the
       // replacement product's catalogue purchase or sale rate as bill cost.
-      purchaseRate: quantity > 0 ? row.grossAmount / quantity : row.purchaseRate,
+      purchaseRate: recalculatedPurchaseRate,
       discountPercent: row.discountPercent,
       saleRate: resolved.rate,
       gstPercent: row.gstPercent,
     );
-    replacement.setRatePerCase(row.ratePerCase);
+    replacement.ratePerCase = row.ratePerCase;
+    replacement.setPurchaseRate(recalculatedPurchaseRate);
     setState(() => _lines[_lines.indexOf(row)] = replacement);
     WidgetsBinding.instance.addPostFrameCallback((_) => row.dispose());
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -2331,7 +2334,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                     final sameVar =
                                         (b.variantLabel ?? '') ==
                                         (row.variantLabel ?? '');
-                                    final netP = row.purchaseRate;
+                                    final netP = row.effectiveNetPurchaseRate;
                                     final sameP =
                                         netP <= 0 ||
                                         (b.purchaseRate - netP).abs() <= 0.005;

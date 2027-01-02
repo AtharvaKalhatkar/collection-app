@@ -1,5 +1,6 @@
 import 'package:daily_collection_app/data/tally_company_wise_names_data.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
+import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -208,7 +209,95 @@ void main() {
       entry.findElements('STOCKITEMNAME').single.innerText,
       item.tallyBillDisplayName,
     );
-    expect(entry.findElements('AMOUNT').single.innerText, '0.00');
+    expect(
+      entry.findElements('AMOUNT').single.innerText,
+      '0.00',
+    );
     expect(item.tallyBillDisplayNameWithBatch, endsWith('(FREE)'));
   });
+
+  test(
+    'built-in families reduced to one live variant still print exact pack names on bills',
+    () {
+      final baseHandWash = OrderCatalogService.findProductById(
+        'purva_wipro_hand_wash_santoor_hand_wash',
+      )!;
+      final baseGiffy = OrderCatalogService.findProductById(
+        'purva_wipro_cleaners_fabric_care_giffy_dishwash_gel',
+      )!;
+      const flatSplitSoftouch = CatalogProduct(
+        id: 'cust-1797665029593',
+        name: 'SOFTOUCH PINK FABCON 200+200ML RS.105 CL20',
+        category: 'Home Care',
+        company: 'Wipro',
+        firm: 'Purva Enterprises',
+        packing: '₹105 • Pink FABCON 200+200 ml',
+        mrp: 105,
+        rate: 82.39,
+        unitsPerCase: 20,
+      );
+      OrderCatalogService.setCustomProducts([
+        baseHandWash.copyWith(
+          variants: [baseHandWash.variants.first],
+        ),
+        baseGiffy.copyWith(
+          variants: [
+            baseGiffy.variants.last,
+          ],
+        ),
+        flatSplitSoftouch,
+      ]);
+
+      final cases = <(String, String, String?, String)>[
+        (
+          baseHandWash.id,
+          'Santoor Hand Wash (₹105 • CLASSIC 200 ml+200 ml)',
+          '₹105 • CLASSIC 200 ml+200 ml',
+          'H.WASH CLASSIC 200ml+200ml Rs.105 CL24',
+        ),
+        (
+          baseHandWash.id,
+          'Santoor Hand Wash (₹105 • MILD 200 ml+200 ml)',
+          '₹105 • MILD 200 ml+200 ml',
+          'H.WASH MILD 200ml+200ml Rs.105 CL24',
+        ),
+        (
+          baseHandWash.id,
+          'Santoor Hand Wash (₹80 • CLASSIC 180+180 ml)',
+          '₹80 • CLASSIC 180+180 ml',
+          'H.WASH CLASSIC 180+180ml Rs.80 CL24',
+        ),
+        (
+          baseHandWash.id,
+          'Santoor Hand Wash',
+          '₹105 • CLASSIC 200 ml+200 ml',
+          'H.WASH CLASSIC 200ml+200ml Rs.105 CL24',
+        ),
+        (
+          baseGiffy.id,
+          'Giffy Dishwash Gel (₹15 • YELLOW New)',
+          '₹15 • YELLOW New',
+          'GIFFY D.WASH YELLOW RS.15 CL36 New',
+        ),
+        (
+          flatSplitSoftouch.id,
+          flatSplitSoftouch.name,
+          null,
+          flatSplitSoftouch.name,
+        ),
+      ];
+
+      for (final (pid, name, variantLabel, expected) in cases) {
+        final item = ErpBillLineItem(
+          productId: pid,
+          productName: name,
+          variantLabel: variantLabel,
+          packing: variantLabel ?? flatSplitSoftouch.packing,
+          units: 1,
+          rate: 80.89,
+        );
+        expect(item.tallyBillDisplayName, expected, reason: '$name / $variantLabel');
+      }
+    },
+  );
 }

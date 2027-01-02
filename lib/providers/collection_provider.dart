@@ -2897,8 +2897,8 @@ class CollectionProvider extends ChangeNotifier {
       await _storage.saveRoutes(_routes);
     }
 
-    // Fast check: if local storage has no routes or shops yet (e.g. fresh launch or new device),
-    // pre-fetch routes and shops from Supabase before unlocking UI (bounded timeout so offline opens fast).
+    // Fast check: if local storage has no routes/shops/ERP settings yet (e.g. fresh
+    // launch or desktop update), pre-fetch from Supabase before unlocking UI.
     var prefetchedRoutesAndShops = false;
     try {
       await _supabase.init().timeout(
@@ -2909,6 +2909,26 @@ class CollectionProvider extends ChangeNotifier {
         const Duration(seconds: 3),
         onTimeout: () {},
       );
+      if (_supabase.isInitialized && !_dirtyErpSettingsFlag) {
+        final esRes = await _supabase.fetchErpSettingsWithStatus().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => const CloudFetchResult(success: false, items: []),
+        );
+        if (esRes.success && esRes.items.isNotEmpty) {
+          var merged = esRes.items.first.mergePreservingNonEmpty(_erpSettings);
+          for (final firmName in const ['Purva Enterprises', 'Manas Sales']) {
+            final localLock = _erpSettings.minWorkingDateForFirm(firmName);
+            if (localLock != null) {
+              merged = merged.withMinWorkingDate(firmName, localLock);
+            }
+          }
+          if (jsonEncode(merged.toJson()) != jsonEncode(_erpSettings.toJson())) {
+            _erpSettings = merged;
+            _applyErpLetterheads();
+            await _storage.saveErpSettings(_erpSettings);
+          }
+        }
+      }
       if (_supabase.isInitialized && (_routes.isEmpty || _shops.isEmpty)) {
         final routesRes = await _supabase.fetchRoutesWithStatus().timeout(
           const Duration(seconds: 6),
@@ -4426,6 +4446,23 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyErpSettingsFlag) {
+        // Before pushing local changes (e.g., series counter or date lock from
+        // an updated desktop install), backfill any blank letterhead/GSTIN from
+        // cloud so a fresh client never overwrites Purva/Manas GSTIN remotely.
+        final cloudRes = await _syncRead(
+          () => _supabase.fetchErpSettingsWithStatus(),
+        );
+        if (cloudRes.success && cloudRes.items.isNotEmpty) {
+          final mergedBeforePush = _erpSettings.mergePreservingNonEmpty(
+            cloudRes.items.first,
+          );
+          if (jsonEncode(mergedBeforePush.toJson()) !=
+              jsonEncode(_erpSettings.toJson())) {
+            _erpSettings = mergedBeforePush;
+            _applyErpLetterheads();
+            await _storage.saveErpSettings(_erpSettings);
+          }
+        }
         if (await _syncWrite(() => _supabase.saveErpSettings(_erpSettings))) {
           _dirtyErpSettingsFlag = false;
           await _storage.saveBoolFlag(_keyDirtyErpSettingsFlag, false);
@@ -4435,7 +4472,7 @@ class CollectionProvider extends ChangeNotifier {
           () => _supabase.fetchErpSettingsWithStatus(),
         );
         if (esRes.success && esRes.items.isNotEmpty) {
-          var merged = esRes.items.first;
+          var merged = esRes.items.first.mergePreservingNonEmpty(_erpSettings);
           // Never regress a firm's forward date lock across devices.
           for (final firmName in const ['Purva Enterprises', 'Manas Sales']) {
             final localLock = _erpSettings.minWorkingDateForFirm(firmName);
@@ -5674,7 +5711,7 @@ class CollectionProvider extends ChangeNotifier {
     final billTotal = summary.billTotal;
     final totalCollected = visibleCollections.fold<double>(
       0,
-      (sum, collection) => sum + collection.collectedAmount,
+      (sum, collection) => sum + collection.billAppliedCashAmount,
     );
     final lastPaymentDate = visibleCollections
         .map((collection) => collection.collectedAt)
@@ -5690,6 +5727,8 @@ class CollectionProvider extends ChangeNotifier {
       businessName: summary.businessName,
       billTotal: billTotal,
       totalCollected: totalCollected,
+      discountAmount: summary.discountAmount,
+      advanceAmount: summary.advanceAmount,
       collections: visibleCollections,
       lastPaymentDate: lastPaymentDate,
     );
@@ -5727,6 +5766,15 @@ class CollectionProvider extends ChangeNotifier {
       billingType: billingType ?? BillingType.withGst,
     );
     var cached = _billSummaryMapCache![key];
+    if (cached == null && billingType == null) {
+      final altKey = _billKey(
+        shopId,
+        businessName ?? '',
+        billNumber,
+        billingType: BillingType.withoutGst,
+      );
+      cached = _billSummaryMapCache![altKey];
+    }
     if (cached == null && shopId.isNotEmpty) {
       final matchedKey = _matchingSummaryKey(
         _billSummaryMapCache!,
@@ -5735,7 +5783,18 @@ class CollectionProvider extends ChangeNotifier {
         billNumber,
         billingType: billingType ?? BillingType.withGst,
       );
-      if (matchedKey != null) cached = _billSummaryMapCache![matchedKey];
+      if (matchedKey != null) {
+        cached = _billSummaryMapCache![matchedKey];
+      } else if (billingType == null) {
+        final altMatchedKey = _matchingSummaryKey(
+          _billSummaryMapCache!,
+          shopId,
+          businessName ?? '',
+          billNumber,
+          billingType: BillingType.withoutGst,
+        );
+        if (altMatchedKey != null) cached = _billSummaryMapCache![altMatchedKey];
+      }
     }
     if (cached == null && shopId.isNotEmpty && firm.isEmpty) {
       // Same number issued by two firms: prefer the bill that has money
@@ -5955,6 +6014,7 @@ class CollectionProvider extends ChangeNotifier {
 
     final list = <CollectionModel>[];
     for (final c in _collections.forBusiness(business)) {
+      if (c.isBounced) continue;
       if (mode != null && c.paymentMode != mode) continue;
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
@@ -6057,6 +6117,125 @@ class CollectionProvider extends ChangeNotifier {
     );
   }
 
+  /// Aggregates physical denomination notes + coins across all submitted staff
+  /// handovers (plus unsubmitted receipt notes for staff who haven't submitted
+  /// a handover or vehicle report with note counts yet) for a single date.
+  ({
+    int count500,
+    int count200,
+    int count100,
+    int count50,
+    int count20,
+    int count10,
+    double coinsAmount,
+    int handoverCount,
+    int receiptStaffCount,
+    double totalFromNotes,
+  })
+  getCombinedStaffHandoverNotesSummary({
+    required DateTime forDate,
+    required String business,
+  }) {
+    final isAllBusiness = business.trim().isEmpty || business.trim() == 'All';
+    final dateStr = DateFormat('yyyy-MM-dd').format(forDate);
+    final handoversOnDate = _cashHandovers.where((h) {
+      if (DateFormat('yyyy-MM-dd').format(h.date) != dateStr) return false;
+      if (!isAllBusiness && h.businessName != business) return false;
+      return true;
+    }).toList();
+
+    final hasNamedHandover = handoversOnDate.any(
+      (h) =>
+          UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() !=
+          'all staff',
+    );
+    final includedHandovers = handoversOnDate.where((h) {
+      final clean = UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase();
+      if (hasNamedHandover && clean == 'all staff') return false;
+      return true;
+    }).toList();
+
+    int c500 = 0, c200 = 0, c100 = 0, c50 = 0, c20 = 0, c10 = 0;
+    double coins = 0.0;
+    int handoverCount = 0;
+    final staffWithHandoverNotes = <String>{};
+
+    for (final h in includedHandovers) {
+      final hasNotes =
+          h.count500 > 0 ||
+          h.count200 > 0 ||
+          h.count100 > 0 ||
+          h.count50 > 0 ||
+          h.count20 > 0 ||
+          h.count10 > 0 ||
+          h.coinsAmount > 0;
+      if (!hasNotes) continue;
+      handoverCount++;
+      c500 += h.count500;
+      c200 += h.count200;
+      c100 += h.count100;
+      c50 += h.count50;
+      c20 += h.count20;
+      c10 += h.count10;
+      coins += h.coinsAmount;
+      final normStaff = UserModel.cleanPlainName(
+        h.salesmanName,
+      ).trim().toLowerCase();
+      if (normStaff.isNotEmpty) staffWithHandoverNotes.add(normStaff);
+    }
+
+    int receiptStaffCount = 0;
+    final seenReceiptStaff = <String>{};
+    for (final c in getStaffCollectionsForReport(
+      forDate: forDate,
+      business: business,
+      mode: PaymentMode.cash,
+    )) {
+      final normStaff = UserModel.cleanPlainName(
+        c.salesmanName,
+      ).trim().toLowerCase();
+      if (normStaff.isEmpty || staffWithHandoverNotes.contains(normStaff)) {
+        continue;
+      }
+      if (!seenReceiptStaff.add(normStaff)) continue;
+      final rSummary = getCollectedCashDenominationsSummary(
+        forDate: forDate,
+        business: business,
+        forStaffName: c.salesmanName,
+      );
+      if (rSummary.receiptCountWithNotes == 0) continue;
+      receiptStaffCount++;
+      c500 += rSummary.count500;
+      c200 += rSummary.count200;
+      c100 += rSummary.count100;
+      c50 += rSummary.count50;
+      c20 += rSummary.count20;
+      c10 += rSummary.count10;
+      coins += rSummary.coinsAmount;
+    }
+
+    final totalFromNotes =
+        c500 * 500.0 +
+        c200 * 200.0 +
+        c100 * 100.0 +
+        c50 * 50.0 +
+        c20 * 20.0 +
+        c10 * 10.0 +
+        coins;
+    return (
+      count500: c500,
+      count200: c200,
+      count100: c100,
+      count50: c50,
+      count20: c20,
+      count10: c10,
+      coinsAmount: coins,
+      handoverCount: handoverCount,
+      receiptStaffCount: receiptStaffCount,
+      totalFromNotes: totalFromNotes,
+    );
+  }
+
   ({
     double totalCollected,
     double cashCollected,
@@ -6083,6 +6262,7 @@ class CollectionProvider extends ChangeNotifier {
     int cashReceipts = 0;
 
     for (final c in _collections.forBusiness(business)) {
+      if (c.isBounced) continue;
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
           c.collectedAt.day != forDate.day) {
@@ -6141,6 +6321,7 @@ class CollectionProvider extends ChangeNotifier {
     double collectedCash = 0.0;
     int receiptCount = 0;
     for (final c in _collections.forBusiness(business)) {
+      if (c.isBounced) continue;
       if (c.paymentMode != PaymentMode.cash) continue;
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
@@ -6164,6 +6345,15 @@ class CollectionProvider extends ChangeNotifier {
     }
 
     double handedOverCash = 0.0;
+    final hasNamedOnDate = _cashHandovers.any(
+      (h) =>
+          h.date.year == forDate.year &&
+          h.date.month == forDate.month &&
+          h.date.day == forDate.day &&
+          (isAllBusiness || h.businessName == business) &&
+          UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() !=
+              'all staff',
+    );
     for (final h in _cashHandovers) {
       if (excludeHandoverId != null && h.id == excludeHandoverId) continue;
       if (h.date.year != forDate.year ||
@@ -6171,13 +6361,15 @@ class CollectionProvider extends ChangeNotifier {
           h.date.day != forDate.day) {
         continue;
       }
-      if (!isAllBusiness &&
-          h.businessName != business &&
-          h.businessName != 'All') {
+      if (!isAllBusiness && h.businessName != business) {
         continue;
       }
       if (!isAllStaff) {
         if (!_matchesStaff(h.salesmanName, cleanStaff)) continue;
+      } else if (hasNamedOnDate &&
+          UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() ==
+              'all staff') {
+        continue;
       }
       handedOverCash += h.totalCounted;
     }
@@ -7365,8 +7557,8 @@ class CollectionProvider extends ChangeNotifier {
                 0.0)
           : (sumByBill[_billKey('', pb.businessName, cleanBill)] ?? 0.0);
       final nextCollected = collSum > pb.collectedAmount
-          ? (pb.totalAmount > 0
-                ? collSum.clamp(0.0, pb.totalAmount).toDouble()
+          ? (pb.receivableAmount > 0
+                ? collSum.clamp(0.0, pb.receivableAmount).toDouble()
                 : collSum)
           : pb.collectedAmount;
       final effectiveDue = pb.receivableAmount > nextCollected
@@ -7552,8 +7744,8 @@ class CollectionProvider extends ChangeNotifier {
           (cleanShop.isEmpty
               ? pb.shopId.trim().isEmpty
               : pb.shopId.trim().toLowerCase() == cleanShop)) {
-        final newCollected = pb.totalAmount > 0
-            ? remainingSum.clamp(0.0, pb.totalAmount).toDouble()
+        final newCollected = pb.receivableAmount > 0
+            ? remainingSum.clamp(0.0, pb.receivableAmount).toDouble()
             : remainingSum;
         final isPaid = pb.totalAmount > 0
             ? (pb.receivableAmount - newCollected) <= 0.50
@@ -9245,6 +9437,167 @@ class CollectionProvider extends ChangeNotifier {
     return receipt;
   });
 
+  /// Records a split multi-mode payment (e.g. Cash + UPI + Bank + Cheque)
+  /// across one or more bills in a single atomic transaction.
+  Future<List<CollectionModel>> recordMultiModePaymentForBills({
+    required Map<String, double> allocations,
+    required List<
+      ({
+        PaymentMode mode,
+        double amount,
+        String? bankName,
+        String? referenceNumber,
+        String? chequeNumber,
+        DateTime? chequeDate,
+        String? chequePhotoBase64,
+        Map<int, int>? cashDenominations,
+        Map<int, int>? cashReturnedDenominations,
+      })
+    >
+    legs,
+    required DateTime collectionDate,
+    required String baseReceiptId,
+    String? receivingFirm,
+    double advanceCredited = 0.0,
+    Map<String, double> billDiscounts = const {},
+    String? remarks,
+  }) => _businessWrite(() async {
+    final activeLegs = legs.where((l) => l.amount > 0.005).toList();
+    if (activeLegs.isEmpty) {
+      throw ArgumentError('Enter at least one positive payment amount.');
+    }
+    if (activeLegs.length == 1) {
+      final only = activeLegs.first;
+      final single = await recordPaymentForBills(
+        allocations: allocations,
+        amount: only.amount,
+        paymentMode: only.mode,
+        collectionDate: collectionDate,
+        receiptId: baseReceiptId,
+        receivingFirm: receivingFirm,
+        advanceCredited: advanceCredited,
+        billDiscounts: billDiscounts,
+        chequeNumber: only.chequeNumber,
+        bankName: only.bankName,
+        referenceNumber: only.referenceNumber,
+        chequeDate: only.chequeDate,
+        chequePhotoBase64: only.chequePhotoBase64,
+        remarks: remarks,
+        cashDenominations: only.cashDenominations,
+        cashReturnedDenominations: only.cashReturnedDenominations,
+      );
+      return [single];
+    }
+
+    int nonNegativePaise(double v) {
+      if (!v.isFinite ||
+          v < 0 ||
+          (v * 100 - (v * 100).round()).abs() > 0.0001) {
+        throw ArgumentError('Enter valid amounts with at most two decimals.');
+      }
+      return (v * 100).round();
+    }
+
+    final remainingBillPaise = <String, int>{
+      for (final e in allocations.entries)
+        if (nonNegativePaise(e.value) > 0) e.key: nonNegativePaise(e.value),
+    };
+    final remainingDiscPaise = <String, int>{
+      for (final e in billDiscounts.entries)
+        if (nonNegativePaise(e.value) > 0) e.key: nonNegativePaise(e.value),
+    };
+    var remainingAdvancePaise = nonNegativePaise(advanceCredited);
+    final totalBillPaise = remainingBillPaise.values.fold<int>(
+      0,
+      (s, v) => s + v,
+    );
+    final totalLegsPaise = activeLegs.fold<int>(
+      0,
+      (s, l) => s + nonNegativePaise(l.amount),
+    );
+    if (totalBillPaise <= 0 ||
+        totalBillPaise + remainingAdvancePaise != totalLegsPaise) {
+      throw ArgumentError(
+        'Combined payment modes must equal the bill allocations plus advance.',
+      );
+    }
+
+    // Reserve at least 1 paisa of bills for trailing legs when advance > 0
+    // exceeds the last leg's share so every leg holds a valid bill allocation.
+    final legBillBudgets = List<int>.filled(activeLegs.length, 0);
+    if (remainingAdvancePaise == 0) {
+      for (var i = 0; i < activeLegs.length; i++) {
+        legBillBudgets[i] = nonNegativePaise(activeLegs[i].amount);
+      }
+    } else {
+      var assignedBills = 0;
+      for (var i = 0; i < activeLegs.length - 1; i++) {
+        final legTotal = nonNegativePaise(activeLegs[i].amount);
+        final proportional = (legTotal * totalBillPaise) ~/ totalLegsPaise;
+        final clamped = proportional.clamp(
+          1,
+          totalBillPaise - assignedBills - (activeLegs.length - 1 - i),
+        );
+        legBillBudgets[i] = clamped;
+        assignedBills += clamped;
+      }
+      legBillBudgets[activeLegs.length - 1] = totalBillPaise - assignedBills;
+    }
+
+    final billKeys = remainingBillPaise.keys.toList();
+    var billIdx = 0;
+    final receipts = <CollectionModel>[];
+
+    for (var i = 0; i < activeLegs.length; i++) {
+      final leg = activeLegs[i];
+      final legTotalPaise = nonNegativePaise(leg.amount);
+      var billBudget = legBillBudgets[i];
+      final legAdvancePaise = legTotalPaise - billBudget;
+      if (legAdvancePaise < 0) {
+        throw ArgumentError('Invalid split payment allocation.');
+      }
+      final legAlloc = <String, double>{};
+      final legDisc = <String, double>{};
+
+      while (billBudget > 0 && billIdx < billKeys.length) {
+        final billId = billKeys[billIdx];
+        final rem = remainingBillPaise[billId] ?? 0;
+        if (rem <= 0) {
+          billIdx++;
+          continue;
+        }
+        final take = rem <= billBudget ? rem : billBudget;
+        legAlloc[billId] = take / 100;
+        remainingBillPaise[billId] = rem - take;
+        billBudget -= take;
+        final disc = remainingDiscPaise.remove(billId) ?? 0;
+        if (disc > 0) legDisc[billId] = disc / 100;
+        if (remainingBillPaise[billId] == 0) billIdx++;
+      }
+
+      final r = await recordPaymentForBills(
+        allocations: legAlloc,
+        amount: legTotalPaise / 100,
+        paymentMode: leg.mode,
+        collectionDate: collectionDate,
+        receiptId: '${baseReceiptId}_${leg.mode.name}',
+        receivingFirm: receivingFirm,
+        advanceCredited: legAdvancePaise / 100,
+        billDiscounts: legDisc,
+        chequeNumber: leg.chequeNumber,
+        bankName: leg.bankName,
+        referenceNumber: leg.referenceNumber,
+        chequeDate: leg.chequeDate,
+        chequePhotoBase64: leg.chequePhotoBase64,
+        remarks: remarks,
+        cashDenominations: leg.cashDenominations,
+        cashReturnedDenominations: leg.cashReturnedDenominations,
+      );
+      receipts.add(r);
+    }
+    return receipts;
+  });
+
   Future<void> _reverseBillAllocations(CollectionModel receipt) async {
     for (final allocation in receipt.billAllocations) {
       final bill = getPendingBillById(allocation.pendingBillId);
@@ -10560,7 +10913,19 @@ _Daily Collection Pro Cash Verification_
       v.isTeamSettlement && VehicleTeamReportService.sameDay(v.date, date) &&
       VehicleTeamReportService.vehicleKey(v.vehicleNo) == VehicleTeamReportService.vehicleKey(vehicle)).firstOrNull;
 
-  Future<void> submitVehicleReport({required DateTime date, required String vehicle, required double countedCash}) => _businessWrite(() async {
+  Future<void> submitVehicleReport({
+    required DateTime date,
+    required String vehicle,
+    required double countedCash,
+    int count500 = 0,
+    int count200 = 0,
+    int count100 = 0,
+    int count50 = 0,
+    int count20 = 0,
+    int count10 = 0,
+    double coinsAmount = 0.0,
+    String? remarks,
+  }) => _businessWrite(() async {
     final user = _currentUser;
     if (user == null || !user.isDriver) throw StateError('Sign in with the assigned driver login.');
     if (!countedCash.isFinite || countedCash < 0) throw StateError('Enter a valid cash amount, zero or more.');
@@ -10578,10 +10943,26 @@ _Daily Collection Pro Cash Verification_
     final expected = VehicleTeamReportService.totalPaise(cash) / 100;
     final key = VehicleTeamReportService.vehicleKey(vehicle);
     final id = 'team_${DateFormat('yyyyMMdd').format(date)}_${Uri.encodeComponent(key)}_${Uri.encodeComponent(user.id)}';
-    await saveCashHandover(CashHandoverModel(id: id, date: date, businessName: 'All',
-      salesmanName: user.plainName, collectorId: user.id, vehicleNo: vehicle.trim(),
-      receiptCashPaise: cash, totalExpected: expected, totalCounted: (countedCash * 100).round() / 100,
-      variance: ((countedCash * 100).round() - VehicleTeamReportService.totalPaise(cash)) / 100));
+    await saveCashHandover(CashHandoverModel(
+      id: id,
+      date: date,
+      businessName: 'All',
+      salesmanName: user.plainName,
+      collectorId: user.id,
+      vehicleNo: vehicle.trim(),
+      receiptCashPaise: cash,
+      count500: count500,
+      count200: count200,
+      count100: count100,
+      count50: count50,
+      count20: count20,
+      count10: count10,
+      coinsAmount: coinsAmount,
+      totalExpected: expected,
+      totalCounted: (countedCash * 100).round() / 100,
+      variance: ((countedCash * 100).round() - VehicleTeamReportService.totalPaise(cash)) / 100,
+      remarks: remarks,
+    ));
   });
 
   Future<void> confirmVehicleCash({required DateTime date, required String vehicle,
@@ -11779,6 +12160,27 @@ _Daily Collection Pro Cash Verification_
         defaultUnit: resolved.defaultUnit, gstPercent: resolved.gstPercent,
         hsnCode: resolved.hsnCode, code: '', pcsPerPatti: 0,
         pattiPerOuter: 0, pcsPerOuter: 0, pcsPerJar: 0,
+        orderGroup: (source.orderGroup?.trim().isNotEmpty ?? false)
+            ? source.orderGroup
+            : (source.hasVariants ? source.name : null),
+      );
+    } else if (source.hasMultiVariants && variant != null) {
+      // Updating one pack of a multi-variant parent must NEVER lock customNameLock
+      // on sibling variants or collapse them to one name.
+      updated = source.copyWith(
+        id: 'cust-${const Uuid().v4()}', name: name.trim(), customNameLock: true,
+        mrp: mrp, rate: saleRate, unitsPerCase: unitsPerCase, packing: packing.trim(),
+        purchaseRate: variant.purchaseRate, stock: variant.stock,
+        availability: variant.stock > 0 ? 'In Stock' : 'Out of Stock',
+        variants: const [], batches: const [], maintainInBatches: false,
+        inventoryMutation: const {}, hiddenFromBilling: false,
+        defaultUnit: resolved.defaultUnit, gstPercent: resolved.gstPercent,
+        hsnCode: resolved.hsnCode,
+        pcsPerPatti: variant.pcsPerPatti, pattiPerOuter: variant.pattiPerOuter,
+        pcsPerOuter: variant.pcsPerOuter, pcsPerJar: variant.pcsPerJar,
+        orderGroup: (source.orderGroup?.trim().isNotEmpty ?? false)
+            ? source.orderGroup
+            : source.name,
       );
     } else {
       final variants = source.variants.map((v) => v.label == variantLabel
@@ -11796,9 +12198,17 @@ _Daily Collection Pro Cash Verification_
     if (OrderCatalogService.allProducts.any((p) => p.id != updated.id && OrderCatalogService.skuKey(p) == key)) {
       throw StateError('That product name and packing already exist. Select it, or give the new pack a distinct name (for example Rs.55).');
     }
-    await addCustomProduct(updated);
-    if (newVersion && hideOldFromBilling) {
-      await addCustomProduct(source.copyWith(hiddenFromBilling: true));
+    if (!newVersion && source.hasMultiVariants && variant != null) {
+      await detachVariantAsStandalone(
+        parent: source,
+        oldVariant: variant,
+        standaloneProduct: updated,
+      );
+    } else {
+      await addCustomProduct(updated);
+      if (newVersion && hideOldFromBilling && !source.hasMultiVariants) {
+        await addCustomProduct(source.copyWith(hiddenFromBilling: true));
+      }
     }
     return updated;
   });
@@ -12125,7 +12535,7 @@ _Daily Collection Pro Cash Verification_
     required CatalogProduct parent,
     required ProductPackVariant oldVariant,
     required CatalogProduct standaloneProduct,
-  }) async {
+  }) => _businessWrite(() async {
     final latestParent =
         OrderCatalogService.findProductById(parent.id) ?? parent;
     final targetLabel = oldVariant.label.trim().toLowerCase();
@@ -12156,11 +12566,9 @@ _Daily Collection Pro Cash Verification_
       variants: remaining,
       stock: sumStock,
       packing: primaryVar.label,
-      rate: primaryVar.rate > 0 ? primaryVar.rate : latestParent.rate,
-      purchaseRate: primaryVar.purchaseRate > 0
-          ? primaryVar.purchaseRate
-          : latestParent.purchaseRate,
-      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : latestParent.mrp,
+      rate: primaryVar.rate,
+      purchaseRate: primaryVar.purchaseRate,
+      mrp: primaryVar.mrp,
       gstPercent: primaryVar.gstPercent > 0
           ? primaryVar.gstPercent
           : latestParent.gstPercent,
@@ -12186,7 +12594,7 @@ _Daily Collection Pro Cash Verification_
       oldVariant.label,
     ]);
     await _bulkUpdateCatalogProducts([standaloneProduct, updatedParent]);
-  }
+  });
 
   Future<void> _saveTaxonomySets() async {
     OrderCatalogService.setTaxonomyOverrides(
@@ -13145,7 +13553,7 @@ _Daily Collection Pro Cash Verification_
         batchNo: it.batchNo ?? prev?.batchNo,
         deltaUnits: prevDelta + it.totalUnits.toDouble(),
         pRate: chosenPurchaseRate,
-        sRate: null,
+        sRate: saleRateOverridesByItemKey?[it.itemKey],
         mrp: null,
         gst: null,
       );
@@ -13155,7 +13563,18 @@ _Daily Collection Pro Cash Verification_
     final resolvedBatches = <String, ProductBatch>{};
     for (final entry in adjustments.entries) {
       final adj = entry.value;
-      if (OrderCatalogService.findProductById(adj.productId) == null) continue;
+      final existingProd = OrderCatalogService.findProductById(adj.productId);
+      if (existingProd == null) continue;
+      final existingVariant = existingProd.variants.isNotEmpty
+          ? existingProd.variantByLabel(adj.variantLabel)
+          : null;
+      final currentSale =
+          existingProd.resolveVariant(existingVariant).rate;
+      // Only seed sale rate for brand-new/unpriced SKUs (currentSale <= 0).
+      final initialSaleRate =
+          (currentSale <= 0 && adj.sRate != null && adj.sRate! > 0)
+          ? adj.sRate
+          : null;
       final res = OrderCatalogService.applyStockAndRatesDetailed(
         productId: adj.productId,
         variantLabel: adj.variantLabel,
@@ -13163,11 +13582,11 @@ _Daily Collection Pro Cash Verification_
         batchNo: adj.batchNo,
         stockDeltaUnits: adj.deltaUnits,
         purchaseRate: adj.pRate,
-        saleRate: adj.sRate,
+        saleRate: initialSaleRate,
         mrp: adj.mrp,
         gstPercent: adj.gst,
         autoCreateBatchOnRateChange: false,
-        preserveSellingMasterPrices: true,
+        preserveSellingMasterPrices: initialSaleRate == null,
         batchSupplier: bill.supplierName,
         batchDate: bill.purchaseDate,
       );
@@ -14090,6 +14509,29 @@ _Daily Collection Pro Cash Verification_
   /// Earliest selectable voucher date for [firm] once a forward date has been locked.
   DateTime? minWorkingDateForFirm(String firm) =>
       _erpSettings.minWorkingDateForFirm(firm);
+
+  /// Strict minimum date for creating a NEW sales bill in [firm]:
+  /// blocks billing on any previous date (before today, before the latest
+  /// active sales bill date in that firm, or before any forward lock).
+  DateTime effectiveMinSalesBillDateForFirm(String firm, {DateTime? now}) {
+    final normFirm = normalizeFirmName(firm);
+    var minDate = ErpSettings.dateOnly(now ?? DateTime.now());
+    final locked = minWorkingDateForFirm(firm);
+    if (locked != null && locked.isAfter(minDate)) {
+      minDate = locked;
+    }
+    for (final b in _salesBills) {
+      if (b.status.trim().toLowerCase() == 'cancelled') continue;
+      if (normFirm.isNotEmpty && normalizeFirmName(b.firm) != normFirm) {
+        continue;
+      }
+      final bd = ErpSettings.dateOnly(b.billDate);
+      if (bd.isAfter(minDate)) {
+        minDate = bd;
+      }
+    }
+    return minDate;
+  }
 
   /// Default voucher date for [firm]: the firm's forward locked date if ahead
   /// of [now], otherwise today.
@@ -15870,6 +16312,30 @@ _Daily Collection Pro Cash Verification_
         )
         .toList()
       ..sort((a, b) => b.invoiceDate.compareTo(a.invoiceDate));
+  }
+
+  /// Open collectible bills scoped to the active user (drivers see both their
+  /// active dispatched bills across any route and their delivered route dues).
+  List<PendingBillModel> collectibleOpenBillsForUser([UserModel? actor]) {
+    final user = actor ?? _currentUser;
+    if (user != null && user.isDriver) {
+      final seen = <String>{};
+      final combined = <PendingBillModel>[];
+      for (final b in getDispatchedBillsForDriver(user)) {
+        if (!b.isPaid && b.balanceDue > 0.50 && seen.add(b.id)) {
+          combined.add(b);
+        }
+      }
+      for (final b in getRoutePendingBillsForDriver(user)) {
+        if (!b.isPaid && b.balanceDue > 0.50 && seen.add(b.id)) {
+          combined.add(b);
+        }
+      }
+      return combined;
+    }
+    return allPendingBills
+        .where((b) => !b.isPaid && b.balanceDue > 0.50)
+        .toList();
   }
 
   /// Driver marks delivery PENDING RE-DELIVERY (not delivered today -> returns to

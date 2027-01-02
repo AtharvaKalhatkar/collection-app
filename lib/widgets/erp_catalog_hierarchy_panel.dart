@@ -58,8 +58,7 @@ class _DraggedCatalogItem {
     this.groupNormKey,
   });
 
-  String get displayTitle =>
-      variant != null ? product.tallyDisplayName(variant) : product.name;
+  String get displayTitle => product.tallyDisplayName(variant);
 
   String? get effectiveGroupTitle =>
       OrderCatalogService.effectiveOrderGroupTitle(product);

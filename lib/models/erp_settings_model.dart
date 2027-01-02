@@ -361,8 +361,12 @@ class FirmBillProfile {
     final id = json['id']?.toString() ?? 'purva';
     final base = FirmDetailsHelper.baseFor(id);
     final fallback = base == null ? null : FirmBillProfile.fromBase(id, base);
-    String read(String key) =>
-        json[key]?.toString() ?? fallback?.toJson()[key]?.toString() ?? '';
+    String read(String key) {
+      final raw = json[key]?.toString() ?? '';
+      return raw.trim().isNotEmpty
+          ? raw
+          : (fallback?.toJson()[key]?.toString() ?? '');
+    }
     final fssaiRaw = json['fssaiNumbers'];
     var resolvedMobile = read('mobile').trim();
     if (RegExp(r'^(\+91[\s-]?)?93098[\s-]?62465$').hasMatch(resolvedMobile)) {
@@ -646,6 +650,49 @@ class ErpSettings {
         key: formatIsoDate(effective),
       },
     );
+  }
+
+  /// Combines this settings instance with [other], preserving non-empty
+  /// GSTIN, FSSAI, address, contact, and bank fields from [other] whenever
+  /// this instance is missing them (preventing desktop updates/resets from
+  /// wiping cloud company details).
+  ErpSettings mergePreservingNonEmpty(ErpSettings other) {
+    String pickStr(String preferred, String backup) =>
+        preferred.trim().isNotEmpty ? preferred : backup;
+    final nextProfiles = <String, FirmBillProfile>{};
+    final allIds = <String>{
+      ...other.firmProfiles.keys,
+      ...firmProfiles.keys,
+    };
+    for (final id in allIds) {
+      final a = firmProfiles[id];
+      final b = other.firmProfiles[id];
+      if (a == null && b != null) {
+        nextProfiles[id] = b;
+      } else if (a != null && b == null) {
+        nextProfiles[id] = a;
+      } else if (a != null && b != null) {
+        nextProfiles[id] = FirmBillProfile(
+          id: id,
+          invoiceTitle: pickStr(a.invoiceTitle, b.invoiceTitle),
+          address: pickStr(a.address, b.address),
+          gstin: pickStr(a.gstin, b.gstin),
+          fssaiNumbers:
+              a.fssaiNumbers.isNotEmpty ? a.fssaiNumbers : b.fssaiNumbers,
+          email: pickStr(a.email, b.email),
+          mobile: pickStr(a.mobile, b.mobile),
+          stateName: pickStr(a.stateName, b.stateName),
+          stateCode: pickStr(a.stateCode, b.stateCode),
+          bankName: pickStr(a.bankName, b.bankName),
+          branch: pickStr(a.branch, b.branch),
+          accountNumber: pickStr(a.accountNumber, b.accountNumber),
+          accountType: pickStr(a.accountType, b.accountType),
+          ifscCode: pickStr(a.ifscCode, b.ifscCode),
+          upiId: pickStr(a.upiId, b.upiId),
+        );
+      }
+    }
+    return copyWith(firmProfiles: nextProfiles);
   }
 
   ErpSettings copyWith({

@@ -168,12 +168,10 @@ self.addEventListener('fetch', (event) => {
       const cached = await cachedResponse(cacheName, event.request);
       if (cached) return cached;
       const networkResponse = await fetchWithCdnFallback(event.request, relPath);
-      const response = url.pathname.includes('/canvaskit/')
-        ? withProgress(event, networkResponse, 'display engine') : networkResponse;
-      if (response && response.ok) {
-        cacheInBackground(event, cacheName, event.request, response);
+      if (networkResponse && networkResponse.ok) {
+        cacheInBackground(event, cacheName, event.request, networkResponse);
       }
-      return response;
+      return networkResponse;
     })());
     return;
   }
@@ -186,7 +184,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const cached = await cachedResponse(CACHE_NAME, event.request);
       if (cached) return cached;
-      const response = withProgress(event, await fetchWithCdnFallback(event.request, relPath), 'app update');
+      const response = await fetchWithCdnFallback(event.request, relPath);
       if (response && response.ok) {
         cacheInBackground(event, CACHE_NAME, event.request, response);
       }

@@ -143,6 +143,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   String? _selectedNoOrderReason;
   bool _isSubmitting = false;
 
+  String? _cachedGroupsSignature;
+  List<String> _cachedOrderedCompanyNames = const [];
+  Map<String, List<OrderProductGroup>> _cachedGroupsByCompany = const {};
+  Map<String, String?> _cachedCompanyFirms = const {};
+
   static String _formatNumInput(double val) {
     if (val <= 0) return '';
     final rounded2 = (val * 100).round() / 100.0;
@@ -439,8 +444,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }
 
   String _bookingName(CatalogProduct product, ProductPackVariant? variant) =>
-      product.hasMultiVariants
-      ? product.tallyDisplayName(variant)
+      product.hasVariants
+      ? product.tallyDisplayName(variant ?? product.variants.first)
       : product.name;
 
   static String _formatCartQtyCompact(OrderItem item) {
@@ -512,7 +517,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               final av = sku.hasVariants ? _activeVariantFor(sku) : null;
               return (
                 value: sku.id,
-                label: sku.name,
+                label: _bookingName(sku, av),
                 resolvedProduct: sku.resolveVariant(av),
                 variantLabel: av?.label,
                 cartItem: _cart[OrderItem.cartKeyFor(sku.id, av?.label)],
@@ -534,7 +539,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             final av = sku.hasVariants ? _activeVariantFor(sku) : null;
             return (
               value: sku.id,
-              label: sku.name,
+              label: _bookingName(sku, av),
               resolvedProduct: sku.resolveVariant(av),
               variantLabel: av?.label,
               cartItem: _cart[OrderItem.cartKeyFor(sku.id, av?.label)],
@@ -546,9 +551,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           .map(
             (v) => (
               value: v.label,
-              label: baseProduct.hasMultiVariants
-                  ? baseProduct.tallyDisplayName(v)
-                  : baseProduct.name,
+              label: _bookingName(baseProduct, v),
               resolvedProduct: baseProduct.resolveVariant(v),
               variantLabel: v.label,
               cartItem: _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)],
@@ -1510,9 +1513,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final activeVariant = variant ?? _activeVariantFor(product);
       final effective = product.resolveVariant(activeVariant);
       final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
-      final itemName = activeVariant != null && product.hasMultiVariants
-          ? '${product.name} (${activeVariant.label})'
-          : product.name;
+      final itemName = _bookingName(product, activeVariant);
 
       final isGhee = _isGowardhanGheeProduct(
         effective,
@@ -2973,6 +2974,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       ),
                     ),
                     if (showListNow) ...[
+                      const SizedBox(height: 6),
+                      const Divider(height: 1),
                       Flexible(
                         child: _buildModalCompletePackList(
                           context: dlgCtx,
@@ -4467,47 +4470,75 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   Widget _buildOrderTab() {
     final trimmedQuery = _searchQuery.trim();
     final bool isSearching = trimmedQuery.isNotEmpty;
-    final matchingProducts = OrderCatalogService.getProducts(query: _searchQuery, forBilling: true);
-    final Map<String, List<CatalogProduct>> productsByCompanyNorm = {};
-    final Map<String, String> companyDisplayNameByNorm = {};
-    for (final p in matchingProducts) {
-      final comp = p.company.trim();
-      if (comp.isEmpty) continue;
-      final norm = comp.toLowerCase();
-      productsByCompanyNorm.putIfAbsent(norm, () => <CatalogProduct>[]).add(p);
-      companyDisplayNameByNorm.putIfAbsent(norm, () => comp);
-    }
-
-    final List<String> orderedCompanyNames = [];
-    final Set<String> seenCompanyNorms = {};
-    for (final company in OrderCatalogService.getCompanies()) {
-      final trimmed = company.trim();
-      final norm = trimmed.toLowerCase();
-      if (trimmed.isEmpty || !seenCompanyNorms.add(norm)) continue;
-      orderedCompanyNames.add(trimmed);
-    }
-    for (final entry in companyDisplayNameByNorm.entries) {
-      if (seenCompanyNorms.add(entry.key)) {
-        orderedCompanyNames.add(entry.value);
-      }
-    }
-
     final provider = context.watch<CollectionProvider>();
     final orderHeat = provider.liveProductOrderHeat;
+    final catalogSig =
+        '$trimmedQuery|${provider.salesOrders.length}|${provider.customProducts.length}|${provider.forceSaleRules.length}|${provider.productSchemeRules.length}';
+    if (_cachedGroupsSignature != catalogSig) {
+      final matchingProducts = OrderCatalogService.getProducts(
+        query: _searchQuery,
+        forBilling: true,
+      );
+      final Map<String, List<CatalogProduct>> productsByCompanyNorm = {};
+      final Map<String, String> companyDisplayNameByNorm = {};
+      for (final p in matchingProducts) {
+        final comp = p.company.trim();
+        if (comp.isEmpty) continue;
+        final norm = comp.toLowerCase();
+        productsByCompanyNorm
+            .putIfAbsent(norm, () => <CatalogProduct>[])
+            .add(p);
+        companyDisplayNameByNorm.putIfAbsent(norm, () => comp);
+      }
+
+      final List<String> orderedCompanyNames = [];
+      final Set<String> seenCompanyNorms = {};
+      for (final company in OrderCatalogService.getCompanies()) {
+        final trimmed = company.trim();
+        final norm = trimmed.toLowerCase();
+        if (trimmed.isEmpty || !seenCompanyNorms.add(norm)) continue;
+        orderedCompanyNames.add(trimmed);
+      }
+      for (final entry in companyDisplayNameByNorm.entries) {
+        if (seenCompanyNorms.add(entry.key)) {
+          orderedCompanyNames.add(entry.value);
+        }
+      }
+
+      final groupsByComp = <String, List<OrderProductGroup>>{};
+      final firmByComp = <String, String?>{};
+      for (final company in orderedCompanyNames) {
+        final compNorm = company.trim().toLowerCase();
+        final compProducts =
+            productsByCompanyNorm[compNorm] ?? const <CatalogProduct>[];
+        final compGroups = OrderCatalogService.groupProductsForOrderBooking(
+          compProducts,
+          orderCountsByProductId: orderHeat.orderCounts,
+          unitsSoldByProductId: orderHeat.unitsSold,
+        );
+        if (compGroups.isEmpty) continue;
+        groupsByComp[compNorm] = compGroups;
+        firmByComp[compNorm] = compProducts.isNotEmpty
+            ? compProducts.first.firm
+            : null;
+      }
+
+      _cachedGroupsSignature = catalogSig;
+      _cachedOrderedCompanyNames = orderedCompanyNames
+          .where((c) => groupsByComp.containsKey(c.trim().toLowerCase()))
+          .toList(growable: false);
+      _cachedGroupsByCompany = groupsByComp;
+      _cachedCompanyFirms = firmByComp;
+    }
+
     final double screenWidth = MediaQuery.sizeOf(context).width;
     final bool isCompactScreen = screenWidth < 700;
     final bool useTwoColumnPairs = isCompactScreen || screenWidth >= 1024;
     final List<_OrderCatalogRowEntry> entries = [];
 
-    for (final company in orderedCompanyNames) {
+    for (final company in _cachedOrderedCompanyNames) {
       final compNorm = company.trim().toLowerCase();
-      final compProducts =
-          productsByCompanyNorm[compNorm] ?? const <CatalogProduct>[];
-      final compGroups = OrderCatalogService.groupProductsForOrderBooking(
-        compProducts,
-        orderCountsByProductId: orderHeat.orderCounts,
-        unitsSoldByProductId: orderHeat.unitsSold,
-      );
+      final compGroups = _cachedGroupsByCompany[compNorm] ?? const [];
       if (compGroups.isEmpty) continue;
 
       final Set<String> skuIds = {
@@ -4525,13 +4556,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
       final bool isExpanded =
           isSearching || _expandedCompanies.contains(compNorm);
-      final String? companyFirm = compProducts.isNotEmpty
-          ? compProducts.first.firm
-          : null;
       entries.add(
         _CompanyHeaderRowEntry(
           company: company,
-          firm: companyFirm,
+          firm: _cachedCompanyFirms[compNorm],
           groups: compGroups,
           isExpanded: isExpanded,
           orderedQty: orderedQty,
@@ -4747,27 +4775,25 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         if (isCompactScreen) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 6),
-                            child: IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                    child: _buildCompactGroupCard(
-                                      entry.companyGroups,
-                                      entry.leftIndex,
-                                    ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: _buildCompactGroupCard(
+                                    entry.companyGroups,
+                                    entry.leftIndex,
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: entry.rightIndex != null
-                                        ? _buildCompactGroupCard(
-                                            entry.companyGroups,
-                                            entry.rightIndex!,
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: entry.rightIndex != null
+                                      ? _buildCompactGroupCard(
+                                          entry.companyGroups,
+                                          entry.rightIndex!,
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
                             ),
                           );
                         }

@@ -424,17 +424,22 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _stockController.text = v.stock == v.stock.roundToDouble()
         ? '${v.stock.toInt()}'
         : v.stock.toStringAsFixed(2);
+    final isolateParentPrices = parent.hasMultiVariants;
     _purchaseRateController.text = v.purchaseRate > 0
         ? v.purchaseRate.toStringAsFixed(2)
-        : (parent.purchaseRate > 0
+        : (!isolateParentPrices && parent.purchaseRate > 0
               ? parent.purchaseRate.toStringAsFixed(2)
               : '');
     _saleRateController.text = v.rate > 0
         ? v.rate.toStringAsFixed(2)
-        : (parent.rate > 0 ? parent.rate.toStringAsFixed(2) : '');
+        : (!isolateParentPrices && parent.rate > 0
+              ? parent.rate.toStringAsFixed(2)
+              : '');
     _mrpController.text = v.mrp > 0
         ? v.mrp.toStringAsFixed(2)
-        : (parent.mrp > 0 ? parent.mrp.toStringAsFixed(2) : '');
+        : (!isolateParentPrices && parent.mrp > 0
+              ? parent.mrp.toStringAsFixed(2)
+              : '');
     _gstPercent = v.gstPercent > 0 ? v.gstPercent : parent.gstPercent;
     _hsnController.text = v.hsnCode.isNotEmpty ? v.hsnCode : parent.hsnCode;
     _initialVariantGst = _gstPercent;
@@ -805,6 +810,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   void _refreshAutoImage({bool force = false}) {
     if (_manualPhotoOverride && !force) return;
+    if (_isSingleVariantFocus && !force) return;
     final name = _productNameController.text.trim();
     if (name.isEmpty) {
       if (_photoBase64 == null &&
@@ -1218,7 +1224,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
           hsnEdited != _initialVariantHsn;
 
       final List<ProductPackVariant> resolvedVariants = _variants.isNotEmpty
-          ? (_isSingleVariantFocus
+          ? (_isSingleVariantFocus || _variants.length > 1
                 ? List<ProductPackVariant>.from(_variants)
                 : _variants
                       .map(
@@ -1239,12 +1245,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
         final committedVariant = resolvedVariants[_selectedVariantIndex];
         final expectedFocusedName =
             _focusedOriginalName ?? existing.tallyDisplayName(originalVariant);
+        String normalizeAutoPhoto(String? u) {
+          final raw = u?.trim() ?? '';
+          return raw.startsWith('auto:') ? '' : raw;
+        }
         final productLevelChanged =
             name != expectedFocusedName ||
             company != existing.company ||
             category != existing.category ||
             subcategory != existing.subcategory ||
-            (photoUrl ?? '') != (existing.photoUrl ?? '') ||
+            normalizeAutoPhoto(photoUrl) !=
+                normalizeAutoPhoto(existing.photoUrl) ||
             (_photoBase64 ?? '') != (existing.photoBase64 ?? '') ||
             _alternateUnit != existing.alternateUnit ||
             aliasText != (existing.code ?? '');
@@ -1439,7 +1450,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
         typeOfSupply: _typeOfSupply,
         reportingUom: _reportingUomController.text.trim(),
         rateOfDuty: _rateOfDutyController.text.trim(),
-        maintainInBatches: false,
+        maintainInBatches: existing?.maintainInBatches ?? false,
+        batches: existing?.batches ?? const <ProductBatch>[],
+        inventoryMutation: existing?.inventoryMutation ?? const {},
+        sortOrder: existing?.sortOrder,
         orderGroup: existing?.orderGroup,
         customNameLock: lockCustomName,
       );

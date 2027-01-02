@@ -597,10 +597,12 @@ class OrderCatalogService {
     int unitsPerCase = 0,
   }) {
     final product = findProductById(productId);
+    final builtIn = findBuiltInProductById(productId);
     // Older orders saved "Family name (pack label)" as their product name.
     // That suffix is not a user rename: retain the SKU/variant lookup so bills
     // use its exact Tally name. Real custom names still remain untouched.
     var lookupName = productName;
+    var strippedVariantSuffix = false;
     for (final label in [variantLabel ?? '', packing]) {
       if (label.trim().isEmpty) continue;
       final suffix = ' (${label.trim()})';
@@ -611,6 +613,7 @@ class OrderCatalogService {
       );
       if (_builtInNameById[productId] == baseName.trim().toLowerCase()) {
         lookupName = baseName;
+        strippedVariantSuffix = true;
         break;
       }
     }
@@ -618,17 +621,25 @@ class OrderCatalogService {
         isBuiltInProductRenamed(productId, lookupName) ||
         (product?.customNameLock == true && product?.name == lookupName);
     final multiVariant = product?.hasMultiVariants ?? false;
-    // New flat-SKU order lines store the catalog name verbatim. A surviving
-    // internal pack label still identifies stock, but must not replace that
-    // name with the bundled family's old default SKU.
+    final hasAnyVariant = product?.hasVariants ?? false;
+    final effectiveVariantLabel =
+        (variantLabel != null && variantLabel.trim().isNotEmpty)
+        ? variantLabel
+        : (product?.variants.length == 1
+              ? product!.variants.first.label
+              : variantLabel);
+    // Split/custom flat SKUs (not un-renamed built-in families) keep their
+    // exact catalog name instead of falling back to another SKU's name.
     final isFlatCatalogSnapshot =
         product != null &&
-        !multiVariant &&
+        builtIn == null &&
+        !hasAnyVariant &&
+        !strippedVariantSuffix &&
         lookupName.trim() == product.name.trim();
     return formatOfficialTallyStockItemName(
       productId: productId,
       productName: lookupName,
-      variantLabel: variantLabel,
+      variantLabel: effectiveVariantLabel,
       packing: packing,
       mrp: mrp,
       unitsPerCase: unitsPerCase,
@@ -2902,10 +2913,11 @@ class OrderCatalogService {
     }
 
     if (base.hasVariants) {
-      final targetLabel =
-          (variantLabel != null && variantLabel.trim().isNotEmpty)
-          ? variantLabel.trim().toLowerCase()
-          : base.variants.first.label.trim().toLowerCase();
+      final targetLabel = normCanonicalVar.isNotEmpty
+          ? normCanonicalVar
+          : ((variantLabel == null || variantLabel.trim().isEmpty)
+                ? base.variants.first.label.trim().toLowerCase()
+                : variantLabel.trim().toLowerCase());
       bool matched = false;
       final nextVariants = base.variants.map((v) {
         if (v.label.trim().toLowerCase() != targetLabel) return v;
@@ -2939,7 +2951,9 @@ class OrderCatalogService {
         );
       }).toList();
 
-      if (!matched && nextVariants.isNotEmpty) {
+      if (!matched &&
+          (variantLabel == null || variantLabel.trim().isEmpty) &&
+          nextVariants.isNotEmpty) {
         final v = nextVariants.first;
         final nextStock = absoluteStockUnits != null
             ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)

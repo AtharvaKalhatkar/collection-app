@@ -697,7 +697,7 @@ class _TallyLedgerMatchDialogState extends State<TallyLedgerMatchDialog> {
           );
         } else {
           await TallyIntegrationService.exportSalesBillsToTallyXml(
-            bills: _orderedBills,
+            bills: sendingBills,
             companyName: _target,
             partyNameOverridesByBillId: _byBill,
             stockNameOverrides: _stockNames,

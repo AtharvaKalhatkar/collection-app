@@ -13,6 +13,7 @@ import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
+import '../utils/rate_precision.dart';
 import '../models/route_model.dart';
 import 'order_catalog_service.dart';
 import 'purchase_item_mapping_store.dart';
@@ -228,8 +229,16 @@ class TallyIntegrationService {
     buffer.writeln('  <BODY>');
     buffer.writeln('    <DATA>');
 
+    final singleFirm =
+        companyName == 'Purva Enterprises' || companyName == 'Manas Sales';
     for (final col in collections) {
       if (col.isBounced || col.collectedAmount <= 0) continue;
+      if (singleFirm &&
+          col.businessName.trim().isNotEmpty &&
+          col.businessName != companyName) {
+        continue;
+      }
+      if (!_voucherInDates(col.collectedAt, fromDate, toDate)) continue;
       final tallyDate = formatTallyDate(col.collectedAt);
       final voucherNo = xmlEscape(
         col.id.length > 16 ? col.id.substring(0, 16) : col.id,
@@ -684,7 +693,7 @@ class TallyIntegrationService {
         drCr,
         itemName,
         billedQty,
-        itemRate == null ? null : round2(itemRate),
+        itemRate == null ? null : double.parse(itemRate.toStringAsFixed(4)),
         itemRatePer,
         itemAmount == null ? null : round2(itemAmount),
         'Create',
@@ -768,9 +777,7 @@ class TallyIntegrationService {
       for (final item in items) {
         // Single SALES/PURCHASE ledger in Tally; tax via CGST/SGST rows.
         final ledger = isSales ? 'SALES' : 'PURCHASE';
-        final itemName = item.isSchemeFree
-            ? item.tallyBillDisplayNameWithBatch
-            : item.tallyBillDisplayName;
+        final itemName = item.tallyBillDisplayName;
         // Keep Qty x Rate == Item Amount even when a line discount exists
         // (the template has no discount column).
         final effectiveRate = (item.discountPercent > 0 && item.totalUnits > 0)
@@ -793,6 +800,8 @@ class TallyIntegrationService {
     }
 
     for (final bill in salesBills) {
+      final st = bill.status.trim().toLowerCase();
+      if (st == 'cancelled' || st == 'reserved') continue;
       final rawPartyOverride =
           partyNameOverridesByBillId[bill.id]?.trim() ?? '';
       final resolvedPartyLedger = rawPartyOverride.isNotEmpty
@@ -1142,11 +1151,11 @@ class TallyIntegrationService {
         '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
       );
       buffer.writeln(
-        '            <RATE>${item.rate.toStringAsFixed(isSales ? 2 : 8)}/${xmlEscape(item.unit)}</RATE>',
+        '            <RATE>${RatePrecision.format(item.rate)}/${xmlEscape(item.unit)}</RATE>',
       );
       if (item.discountPercent > 0) {
         buffer.writeln(
-          '            <DISCOUNT>${item.discountPercent.toStringAsFixed(isSales ? 2 : 8)}</DISCOUNT>',
+          '            <DISCOUNT>${RatePrecision.format(item.discountPercent)}</DISCOUNT>',
         );
       }
       buffer.writeln('            <AMOUNT>$taxableStr</AMOUNT>');
@@ -1193,7 +1202,8 @@ class TallyIntegrationService {
     buffer.writeln('      <REQUESTDATA>');
 
     for (final bill in bills) {
-      if (bill.status.toLowerCase() == 'reserved') continue;
+      final st = bill.status.toLowerCase();
+      if (st == 'reserved' || st == 'cancelled') continue;
       final narrationParts = <String>[
         'Firm: ${bill.firm}',
         'Route: ${MarathiSearchHelper.toProperEnglishName(bill.routeName)}',
@@ -1772,6 +1782,8 @@ class TallyIntegrationService {
     }
 
     for (final bill in salesBills) {
+      final st = bill.status.trim().toLowerCase();
+      if (st == 'cancelled' || st == 'reserved') continue;
       for (final item in bill.items) {
         writeLineRow(
           date: bill.billDate,

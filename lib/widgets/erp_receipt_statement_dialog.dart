@@ -941,6 +941,8 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                 final summary = provider.getBillSummary(
                                   c.shopId,
                                   c.billNumber,
+                                  businessName: c.businessName,
+                                  billingType: c.billingType,
                                 );
                                 final due = c.hasBillAllocations
                                     ? provider.calculateTotalBalanceDue([c])

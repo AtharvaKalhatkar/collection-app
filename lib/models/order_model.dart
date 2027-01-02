@@ -557,17 +557,22 @@ class CatalogProduct {
   }
 
   String tallyDisplayName([ProductPackVariant? variant]) {
+    final effectiveVariant =
+        variant ?? (variants.length == 1 ? variants.first : null);
     final renamed =
         customNameLock || (builtInRenamedChecker?.call(id, name) ?? false);
     if (!hasMultiVariants && renamed) {
       return formatOfficialTallyStockItemName(
         productId: id,
         productName: name,
-        variantLabel: variant?.label,
+        variantLabel: effectiveVariant?.label,
         packing: packing,
-        mrp: (variant != null && variant.mrp > 0) ? variant.mrp : mrp,
-        unitsPerCase: (variant != null && variant.unitsPerCase > 0)
-            ? variant.unitsPerCase
+        mrp: (effectiveVariant != null && effectiveVariant.mrp > 0)
+            ? effectiveVariant.mrp
+            : mrp,
+        unitsPerCase:
+            (effectiveVariant != null && effectiveVariant.unitsPerCase > 0)
+            ? effectiveVariant.unitsPerCase
             : unitsPerCase,
         allowOfficialLookup: false,
         preserveExactName: true,
@@ -576,14 +581,17 @@ class CatalogProduct {
     return formatOfficialTallyStockItemName(
       productId: id,
       productName: name,
-      variantLabel: variant?.label,
+      variantLabel: effectiveVariant?.label,
       packing: packing,
-      mrp: (variant != null && variant.mrp > 0) ? variant.mrp : mrp,
-      unitsPerCase: (variant != null && variant.unitsPerCase > 0)
-          ? variant.unitsPerCase
+      mrp: (effectiveVariant != null && effectiveVariant.mrp > 0)
+          ? effectiveVariant.mrp
+          : mrp,
+      unitsPerCase:
+          (effectiveVariant != null && effectiveVariant.unitsPerCase > 0)
+          ? effectiveVariant.unitsPerCase
           : unitsPerCase,
       allowOfficialLookup: !renamed,
-      preserveExactName: renamed && variant == null,
+      preserveExactName: renamed && effectiveVariant == null,
     );
   }
 
@@ -705,11 +713,15 @@ class CatalogProduct {
       defaultUnit: variant.defaultUnit.isNotEmpty
           ? variant.defaultUnit
           : defaultUnit,
-      rate: variant.rate > 0 ? variant.rate : rate,
-      purchaseRate: variant.purchaseRate > 0
+      rate: isolateMultiVariant
+          ? variant.rate
+          : (variant.rate > 0 ? variant.rate : rate),
+      purchaseRate: isolateMultiVariant
           ? variant.purchaseRate
-          : purchaseRate,
-      mrp: variant.mrp > 0 ? variant.mrp : mrp,
+          : (variant.purchaseRate > 0 ? variant.purchaseRate : purchaseRate),
+      mrp: isolateMultiVariant
+          ? variant.mrp
+          : (variant.mrp > 0 ? variant.mrp : mrp),
       gstPercent: !gstApplicable
           ? 0.0
           : (variant.gstPercent > 0 ? variant.gstPercent : gstPercent),

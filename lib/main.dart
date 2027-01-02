@@ -118,9 +118,16 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
             child: ValueListenableBuilder<double>(
               valueListenable: ErpDisplayScaleService().scaleNotifier,
               builder: (context, uiScale, _) {
-                final screen = DesktopKeyboardWorkspace(
-                  child: child ?? const SizedBox.shrink(),
-                );
+                final isTouchWeb =
+                    kIsWeb &&
+                    (defaultTargetPlatform == TargetPlatform.iOS ||
+                        defaultTargetPlatform == TargetPlatform.android) &&
+                    windowMediaQuery.size.width < 900;
+                final screen = isTouchWeb
+                    ? (child ?? const SizedBox.shrink())
+                    : DesktopKeyboardWorkspace(
+                        child: child ?? const SizedBox.shrink(),
+                      );
                 if ((uiScale - 1.0).abs() <= 0.005) {
                   return MediaQuery(
                     data: windowMediaQuery.copyWith(textScaler: clampedScaler),

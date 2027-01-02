@@ -906,6 +906,8 @@ void main() {
         150,
         scrollable: listScrollable.first,
       );
+      await tester.ensureVisible(cadburyHeader);
+      await tester.pumpAndSettle();
       await tester.tap(cadburyHeader);
       await tester.pumpAndSettle();
 

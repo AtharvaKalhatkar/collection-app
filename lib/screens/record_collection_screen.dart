@@ -506,15 +506,16 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
       businessName: _selectedBusiness,
     );
     final priorCollected = existingBill?.totalCollected ?? 0.0;
+    final priorAdjustments = existingBill != null
+        ? existingBill.discountAmount + existingBill.advanceAmount
+        : 0.0;
     // The invoice's own total is the authority; a larger amount typed into an
     // earlier collection must not raise the cap on this one.
     final effectiveBillTotal = existingBill != null
         ? existingBill.billTotal
         : billAmt;
     final remainingBeforeThis = existingBill != null
-        ? (effectiveBillTotal - priorCollected)
-              .clamp(0.0, effectiveBillTotal)
-              .toDouble()
+        ? existingBill.balanceDue
         : effectiveBillTotal;
 
     if (existingBill != null && collAmt > (remainingBeforeThis + 0.01)) {
@@ -558,8 +559,9 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
 
     try {
       final newTotalCollected = priorCollected + collAmt;
-      final remainingAfter = (effectiveBillTotal - newTotalCollected) > 0
-          ? (effectiveBillTotal - newTotalCollected)
+      final remainingAfter =
+          (effectiveBillTotal - priorAdjustments - newTotalCollected) > 0
+          ? (effectiveBillTotal - priorAdjustments - newTotalCollected)
           : 0.0;
       final collectionRemarks = <String>[
         if (_remarksController.text.trim().isNotEmpty)
@@ -569,6 +571,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
       ].join(' | ');
 
       final collection = CollectionModel(
+        billingType: existingBill?.billingType ?? BillingType.withGst,
         id: _uuid.v4(),
         businessName: _selectedBusiness,
         shopId: shop.id,
@@ -1063,16 +1066,15 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                         )
                       else
                         DropdownButtonFormField<String>(
-                          key: ValueKey(
-                            shops.any((s) => s.id == _selectedShopId)
-                                ? _selectedShopId
-                                : 'none',
+                          key: const ValueKey(
+                            'record_collection_shop_dropdown',
                           ),
                           initialValue:
                               shops.any((s) => s.id == _selectedShopId)
                               ? _selectedShopId
                               : null,
                           isExpanded: true,
+                          menuMaxHeight: 360,
                           decoration: const InputDecoration(
                             prefixIcon: Icon(
                               Icons.storefront_outlined,

@@ -309,13 +309,10 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
         );
       }
     } else {
-      final pendingSalesBillIds = _provider.pendingBills
-          .where((pending) => !pending.isPaid && pending.balanceDue > 0.50)
-          .map((pending) => pending.id)
-          .toSet();
       for (final b in _provider.salesBills) {
         if (b.firm != _firm) continue;
-        if (!pendingSalesBillIds.contains(b.pendingBillId)) continue;
+        final st = b.status.trim().toLowerCase();
+        if (st == 'cancelled' || st == 'reserved') continue;
         final sameParty = (_partyId != null && _partyId!.isNotEmpty)
             ? b.shopId == _partyId
             : b.shopName == _partyName;
@@ -457,7 +454,9 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
       cases: 0,
       units: 1,
       mrp: resolved.mrp,
-      rate: resolved.rate,
+      rate: _isDebit && resolved.purchaseRate > 0
+          ? resolved.purchaseRate
+          : resolved.rate,
       gstPercent: resolved.gstPercent,
       hsnCode: resolved.hsnCode,
     );
@@ -605,6 +604,7 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
           ledger: _ledger,
           noteDate: _noteDate,
           firm: _firm,
+          billingType: _refSalesBill?.billingType ?? BillingType.withGst,
         );
       }
       if (!mounted) return;

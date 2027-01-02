@@ -111,13 +111,39 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     _loadExistingHandoverIfAny();
   }
 
-  String? get _effectiveStaffFilter =>
-      _selectedStaffName.trim().isEmpty ? null : _selectedStaffName.trim();
+  bool get _isAllStaffSelected =>
+      _selectedStaffName.trim().toLowerCase() == 'all' ||
+      _selectedStaffName.trim().toLowerCase() == 'all staff';
 
-  String get _effectiveStaffDisplay =>
-      _selectedStaffName.trim().isEmpty ? 'Staff' : _selectedStaffName.trim();
+  String? get _effectiveStaffFilter =>
+      (_selectedStaffName.trim().isEmpty || _isAllStaffSelected)
+      ? null
+      : _selectedStaffName.trim();
+
+  String get _effectiveStaffDisplay => _isAllStaffSelected
+      ? 'All Staff'
+      : (_selectedStaffName.trim().isEmpty ? 'Staff' : _selectedStaffName.trim());
 
   void _applyReceiptDenominationSummary(CollectionProvider provider) {
+    if (_isAllStaffSelected) {
+      final combined = provider.getCombinedStaffHandoverNotesSummary(
+        forDate: _selectedDate,
+        business: _selectedBusiness,
+      );
+      _noteControllers[500]?.text = combined.count500.toString();
+      _noteControllers[200]?.text = combined.count200.toString();
+      _noteControllers[100]?.text = combined.count100.toString();
+      _noteControllers[50]?.text = combined.count50.toString();
+      _noteControllers[20]?.text = combined.count20.toString();
+      _noteControllers[10]?.text = combined.count10.toString();
+      _coinsController.text =
+          combined.coinsAmount == combined.coinsAmount.roundToDouble()
+          ? combined.coinsAmount.toInt().toString()
+          : combined.coinsAmount.toStringAsFixed(2);
+      _prefilledFromReceipts =
+          combined.handoverCount > 0 || combined.receiptStaffCount > 0;
+      return;
+    }
     final summary = provider.getCollectedCashDenominationsSummary(
       forDate: _selectedDate,
       business: _selectedBusiness,
@@ -219,8 +245,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         excludeHandoverId: _existingHandoverId,
       );
 
-  double _getExpectedCash(CollectionProvider provider) =>
-      _getCashSummary(provider).netCashInHand;
+  double _getExpectedCash(CollectionProvider provider) {
+    final s = _getCashSummary(provider);
+    return _isAllStaffSelected ? s.collectedCash : s.netCashInHand;
+  }
 
   void _clearAllCounts() {
     setState(() {
@@ -274,6 +302,78 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   Future<void> _saveHandover() async {
     final provider = context.read<CollectionProvider>();
     final handover = _buildModel(provider);
+
+    AuthProvider? auth;
+    try {
+      auth = context.read<AuthProvider>();
+    } catch (_) {
+      auth = null;
+    }
+    if (auth?.currentUser?.isDriver == true) {
+      final notesParts = <String>[
+        if (handover.count500 > 0) '₹500×${handover.count500}',
+        if (handover.count200 > 0) '₹200×${handover.count200}',
+        if (handover.count100 > 0) '₹100×${handover.count100}',
+        if (handover.count50 > 0) '₹50×${handover.count50}',
+        if (handover.count20 > 0) '₹20×${handover.count20}',
+        if (handover.count10 > 0) '₹10×${handover.count10}',
+        if (handover.coinsAmount > 0.005)
+          'Coins ${CurrencyFormatter.format(handover.coinsAmount)}',
+      ];
+      final confirm1 = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const ValueKey('cash_handover_confirm_1'),
+          title: const Text('Confirm 1 of 2: Verify Cash & Notes'),
+          content: Text(
+            [
+              'System cash: ${CurrencyFormatter.format(handover.totalExpected)}',
+              'Counted notes cash: ${CurrencyFormatter.format(handover.totalCounted)}',
+              'Notes: ${notesParts.isEmpty ? "No notes entered" : notesParts.join(" • ")}',
+              '',
+              handover.variance.abs() <= 0.01
+                  ? 'MATCHED: Counted notes match system cash.'
+                  : 'DIFFERENCE: ${handover.variance >= 0 ? "+" : ""}${CurrencyFormatter.format(handover.variance)} vs system cash.',
+            ].join('\n'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Edit Notes'),
+            ),
+            FilledButton(
+              key: const ValueKey('cash_handover_confirm_1_next'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Continue (1/2)'),
+            ),
+          ],
+        ),
+      );
+      if (confirm1 != true || !mounted) return;
+
+      final confirm2 = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const ValueKey('cash_handover_confirm_2'),
+          title: const Text('Confirm 2 of 2: Final Submit'),
+          content: Text(
+            'Submit ${CurrencyFormatter.format(handover.totalCounted)} report for ${DateFormat('dd MMM yyyy').format(_selectedDate)}?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('cash_handover_confirm_2_submit'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Yes, Submit Report'),
+            ),
+          ],
+        ),
+      );
+      if (confirm2 != true || !mounted) return;
+    }
 
     setState(() => _isSaving = true);
     try {
@@ -671,14 +771,17 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
       business: _selectedBusiness,
       staffUsers: staffUsers,
     );
-    final dropdownStaffValue =
-        staffBreakdown.any((s) => s.staffName == _selectedStaffName)
-        ? _selectedStaffName
-        : (staffBreakdown.isNotEmpty ? staffBreakdown.first.staffName : null);
+    final dropdownStaffValue = _isAllStaffSelected
+        ? 'All'
+        : (staffBreakdown.any((s) => s.staffName == _selectedStaffName)
+              ? _selectedStaffName
+              : (staffBreakdown.isNotEmpty
+                    ? staffBreakdown.first.staffName
+                    : 'All'));
 
     if (canSelectAnyStaff &&
-        dropdownStaffValue != null &&
-        dropdownStaffValue != _selectedStaffName) {
+        dropdownStaffValue != _selectedStaffName &&
+        !(dropdownStaffValue == 'All' && _isAllStaffSelected)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() => _selectedStaffName = dropdownStaffValue);
@@ -697,8 +800,18 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
       business: _selectedBusiness,
       forStaffName: _effectiveStaffFilter,
     );
-    final expectedCash = cashSummary.netCashInHand;
-    final totalCounted = _calculateTotalCounted();
+    final combinedNotesSummary = _isAllStaffSelected
+        ? provider.getCombinedStaffHandoverNotesSummary(
+            forDate: _selectedDate,
+            business: _selectedBusiness,
+          )
+        : null;
+    final expectedCash = _isAllStaffSelected
+        ? cashSummary.collectedCash
+        : cashSummary.netCashInHand;
+    final totalCounted = _isAllStaffSelected && combinedNotesSummary != null
+        ? combinedNotesSummary.totalFromNotes
+        : _calculateTotalCounted();
     final variance = totalCounted - expectedCash;
     final isMatch = variance.abs() <= 0.01;
     final isShortage = variance < -0.01;
@@ -706,6 +819,21 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     final isSubmitMode = widget.isSubmitReportFlow || !canSelectAnyStaff;
     final canEditCounts = isSubmitMode;
     final loadedReport = _loadedHandover;
+    final allStaffTotalCash = staffBreakdown.fold<double>(
+      0.0,
+      (sum, e) => sum + e.cashCollected,
+    );
+    final submittedStaffCount = staffBreakdown
+        .where(
+          (e) =>
+              provider.getLatestReportForStaff(
+                _selectedDate,
+                staffName: e.staffName,
+                business: _selectedBusiness,
+              ) !=
+              null,
+        )
+        .length;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -840,6 +968,13 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             color: Color(0xFF0F172A),
                           ),
                           items: [
+                            DropdownMenuItem<String>(
+                              value: 'All',
+                              child: Text(
+                                'All Staff • ${CurrencyFormatter.format(allStaffTotalCash)}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                             for (final entry in staffBreakdown)
                               DropdownMenuItem<String>(
                                 value: entry.staffName,
@@ -864,6 +999,31 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                key: const ValueKey('cash_counter_chip_All'),
+                                avatar: submittedStaffCount > 0 &&
+                                        submittedStaffCount ==
+                                            staffBreakdown.length
+                                    ? const Icon(
+                                        Icons.check_circle,
+                                        size: 14,
+                                        color: Color(0xFF059669),
+                                      )
+                                    : null,
+                                label: Text(
+                                  'All Staff • ${CurrencyFormatter.format(allStaffTotalCash)}',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                selected: dropdownStaffValue == 'All',
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) {
+                                  setState(() => _selectedStaffName = 'All');
+                                  _loadExistingHandoverIfAny();
+                                },
+                              ),
+                            ),
                             for (final entry in staffBreakdown)
                               Builder(
                                 builder: (_) {
@@ -949,24 +1109,32 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: loadedReport != null
+                          color: (_isAllStaffSelected
+                                  ? submittedStaffCount > 0
+                                  : loadedReport != null)
                               ? const Color(0xFFECFDF5)
                               : const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: loadedReport != null
+                            color: (_isAllStaffSelected
+                                    ? submittedStaffCount > 0
+                                    : loadedReport != null)
                                 ? const Color(0xFF6EE7B7)
                                 : const Color(0xFFFCD34D),
                           ),
                         ),
                         child: Text(
-                          loadedReport != null
-                              ? 'SUBMITTED ${DateFormat('hh:mm a').format(loadedReport.createdAt)}'
-                              : 'NOT SUBMITTED',
+                          _isAllStaffSelected
+                              ? '$submittedStaffCount/${staffBreakdown.length} SUBMITTED'
+                              : (loadedReport != null
+                                    ? 'SUBMITTED ${DateFormat('hh:mm a').format(loadedReport.createdAt)}'
+                                    : 'NOT SUBMITTED'),
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
-                            color: loadedReport != null
+                            color: (_isAllStaffSelected
+                                    ? submittedStaffCount > 0
+                                    : loadedReport != null)
                                 ? const Color(0xFF047857)
                                 : const Color(0xFF92400E),
                           ),
@@ -1182,9 +1350,11 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                   children: [
                                     Flexible(
                                       child: Text(
-                                        cashSummary.handedOverCash > 0.01
-                                            ? 'System (-${CurrencyFormatter.format(cashSummary.handedOverCash)})'
-                                            : 'System Cash',
+                                        _isAllStaffSelected
+                                            ? 'All System Cash (Submitted ${CurrencyFormatter.format(cashSummary.handedOverCash)})'
+                                            : (cashSummary.handedOverCash > 0.01
+                                                  ? 'System (-${CurrencyFormatter.format(cashSummary.handedOverCash)})'
+                                                  : 'System Cash'),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
@@ -1301,19 +1471,52 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
               child: Column(
                 children: [
-                  _buildNoteRow(500, const Color(0xFF065F46), editable: canEditCounts),
+                  _buildNoteRow(
+                    500,
+                    const Color(0xFF065F46),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count500,
+                  ),
                   const Divider(height: 1),
-                  _buildNoteRow(200, const Color(0xFFC2410C), editable: canEditCounts),
+                  _buildNoteRow(
+                    200,
+                    const Color(0xFFC2410C),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count200,
+                  ),
                   const Divider(height: 1),
-                  _buildNoteRow(100, const Color(0xFF4338CA), editable: canEditCounts),
+                  _buildNoteRow(
+                    100,
+                    const Color(0xFF4338CA),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count100,
+                  ),
                   const Divider(height: 1),
-                  _buildNoteRow(50, const Color(0xFF0284C7), editable: canEditCounts),
+                  _buildNoteRow(
+                    50,
+                    const Color(0xFF0284C7),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count50,
+                  ),
                   const Divider(height: 1),
-                  _buildNoteRow(20, const Color(0xFF0D9488), editable: canEditCounts),
+                  _buildNoteRow(
+                    20,
+                    const Color(0xFF0D9488),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count20,
+                  ),
                   const Divider(height: 1),
-                  _buildNoteRow(10, const Color(0xFF78350F), editable: canEditCounts),
+                  _buildNoteRow(
+                    10,
+                    const Color(0xFF78350F),
+                    editable: canEditCounts,
+                    overrideCount: combinedNotesSummary?.count10,
+                  ),
                   const Divider(height: 1),
-                  _buildCoinsRow(editable: canEditCounts),
+                  _buildCoinsRow(
+                    editable: canEditCounts,
+                    overrideCoins: combinedNotesSummary?.coinsAmount,
+                  ),
                 ],
               ),
             ),
@@ -1401,8 +1604,15 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     );
   }
 
-  Widget _buildNoteRow(int note, Color badgeColor, {bool editable = true}) {
-    final count = _getNoteCount(note);
+  Widget _buildNoteRow(
+    int note,
+    Color badgeColor, {
+    bool editable = true,
+    int? overrideCount,
+  }) {
+    final count = (!editable && overrideCount != null)
+        ? overrideCount
+        : _getNoteCount(note);
     final subtotal = note * count;
 
     return Padding(
@@ -1444,25 +1654,47 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               SizedBox(
                 width: 48,
                 height: 36,
-                child: TextField(
-                  key: ValueKey('cash_note_input_$note'),
-                  controller: _noteControllers[note],
-                  readOnly: !editable,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    contentPadding: EdgeInsets.zero,
-                    filled: !editable,
-                    fillColor: !editable ? const Color(0xFFF8FAFC) : null,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                      borderSide: BorderSide(color: Colors.grey.shade300),
-                    ),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
+                child: !editable && overrideCount != null
+                    ? Container(
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.grey.shade300),
+                        ),
+                        child: Text(
+                          '$overrideCount',
+                          key: ValueKey('cash_note_input_$note'),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                      )
+                    : TextField(
+                        key: ValueKey('cash_note_input_$note'),
+                        controller: _noteControllers[note],
+                        readOnly: !editable,
+                        keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: InputDecoration(
+                          contentPadding: EdgeInsets.zero,
+                          filled: !editable,
+                          fillColor: !editable ? const Color(0xFFF8FAFC) : null,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: BorderSide(color: Colors.grey.shade300),
+                          ),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
               ),
               if (editable) ...[
                 const SizedBox(width: 4),
@@ -1498,8 +1730,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     );
   }
 
-  Widget _buildCoinsRow({bool editable = true}) {
-    final coins = _getCoinsAmount();
+  Widget _buildCoinsRow({bool editable = true, double? overrideCoins}) {
+    final coins = (!editable && overrideCoins != null)
+        ? overrideCoins
+        : _getCoinsAmount();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1527,26 +1761,51 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
           SizedBox(
             width: 100,
             height: 36,
-            child: TextField(
-              key: const ValueKey('cash_coins_input'),
-              controller: _coinsController,
-              readOnly: !editable,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-              decoration: InputDecoration(
-                prefixText: '₹ ',
-                prefixStyle: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
-                filled: !editable,
-                fillColor: !editable ? const Color(0xFFF8FAFC) : null,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6),
-                  borderSide: BorderSide(color: Colors.grey.shade300),
-                ),
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
+            child: !editable && overrideCoins != null
+                ? Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Text(
+                      CurrencyFormatter.format(overrideCoins),
+                      key: const ValueKey('cash_coins_input'),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  )
+                : TextField(
+                    key: const ValueKey('cash_coins_input'),
+                    controller: _coinsController,
+                    readOnly: !editable,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                    decoration: InputDecoration(
+                      prefixText: '₹ ',
+                      prefixStyle: TextStyle(
+                        color: Colors.blueGrey.shade600,
+                        fontSize: 13,
+                      ),
+                      filled: !editable,
+                      fillColor: !editable ? const Color(0xFFF8FAFC) : null,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
           ),
           const SizedBox(width: 8),
           Expanded(

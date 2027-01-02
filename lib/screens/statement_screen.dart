@@ -843,6 +843,8 @@ class _StatementScreenState extends State<StatementScreen> {
                       final bSum = provider.getBillSummary(
                         c.shopId,
                         c.billNumber,
+                        businessName: c.businessName,
+                        billingType: c.billingType,
                       );
                       final due = bSum != null
                           ? bSum.balanceDue
@@ -2447,6 +2449,8 @@ class _StatementScreenState extends State<StatementScreen> {
                   final billSummary = provider.getBillSummary(
                     item.shopId,
                     item.billNumber,
+                    businessName: item.businessName,
+                    billingType: item.billingType,
                   );
                   final currentDue = item.hasBillAllocations
                       ? provider.calculateTotalBalanceDue([item])

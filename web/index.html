@@ -30,15 +30,16 @@
   <style>
     html, body, flt-glass-pane, flutter-view {
       width: 100%;
+      height: 100dvh;
       height: 100%;
       margin: 0;
       padding: 0;
       overflow: hidden;
       background: #0F172A;
       -webkit-text-size-adjust: 100%;
-      touch-action: none !important;
-      -ms-touch-action: none !important;
-      overscroll-behavior: none !important;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      overscroll-behavior: none;
     }
 
     /* PWA Install Banner Styling */
@@ -246,9 +247,9 @@
       });
     })();
 
-    // Prevent iOS Safari native pinch-zoom from hijacking 2-finger map gestures
+    // Keep Safari touch scrolling & taps fluid without non-passive document blockers.
     ['gesturestart', 'gesturechange', 'gestureend'].forEach(function(evt) {
-      document.addEventListener(evt, function(e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener(evt, function() {}, { passive: true });
     });
 
     // Register PWA Service Worker & handle updates WITHOUT wiping persistent CanvasKit cache
@@ -257,9 +258,9 @@
       var reloadingForUpdate = false;
       function triggerAppReload() {
         if (reloadingForUpdate) return;
-        // Never kill an active first-boot download before Flutter paints frame 1;
-        // the new version will cleanly take over on next open or when ready.
-        if (!window.__flutterFirstFramePainted) return;
+        // Never disrupt an active interactive Web session after initial paint;
+        // activate only if first paint hasn't finished yet.
+        if (window.__flutterFirstFramePainted) return;
         reloadingForUpdate = true;
         window.location.reload();
       }

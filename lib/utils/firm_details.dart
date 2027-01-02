@@ -79,7 +79,10 @@ class FirmDetailsHelper {
     companies: ['Wipro', 'Fena', 'Emami', 'Funfoods'],
     primaryColor: AppTheme.purvaPrimary,
     lightColor: AppTheme.purvaLight,
-    address: 'CHAKAN, TAL - KHED, DIST - PUNE',
+    address: 'KALEWASTI,GAT NO 297,KHARPUDI- SHIROLI ROAD, KHARPUDI KH, PUNE,MAHARASHTRA, 410505',
+    fssaiNumbers: ['11518038000103'],
+    gstin: '27BDSPJ2229L1Z3',
+    email: 'purvaenterpriese@gmail.com',
   );
 
   static const manasCc = FirmBankInfo(

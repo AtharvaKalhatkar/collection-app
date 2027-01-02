@@ -2225,12 +2225,18 @@ class _OrdersScreenState extends State<OrdersScreen>
                             ),
                             items: isGroupedManas
                                 ? group.skus.map((sku) {
+                                    final av = sku.hasVariants
+                                        ? sku.variants.first
+                                        : null;
                                     final vCart =
-                                        _cart[OrderItem.cartKeyFor(sku.id, null)];
+                                        _cart[OrderItem.cartKeyFor(
+                                          sku.id,
+                                          av?.label,
+                                        )];
                                     return DropdownMenuItem<String>(
                                       value: sku.id,
                                       child: Text(
-                                        '${sku.tallyDisplayName()}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                        '${sku.tallyDisplayName(av)}${vCart != null ? " (${vCart.quantity})" : ""}',
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     );
@@ -2246,7 +2252,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     return DropdownMenuItem<String>(
                                       value: v.label,
                                       child: Text(
-                                        '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                        '${baseProduct.tallyDisplayName(v)}${vCart != null ? " (${vCart.quantity})" : ""}',
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     );

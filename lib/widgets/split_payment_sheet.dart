@@ -693,6 +693,14 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Select one or tap multiple modes to split (Cash + UPI / Bank / Cheque)',
+                  style: TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 11,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,

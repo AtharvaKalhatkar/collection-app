@@ -44,6 +44,10 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
   final _bank = TextEditingController();
   final _reference = TextEditingController();
   final _note = TextEditingController();
+  final _splitCashCtrl = TextEditingController();
+  final _splitUpiCtrl = TextEditingController();
+  final _splitBankCtrl = TextEditingController();
+  final _splitChequeCtrl = TextEditingController();
   final _allocations = <String, TextEditingController>{};
   final _billDiscounts = <String, TextEditingController>{};
   late final Map<int, TextEditingController> _cashCounts;
@@ -55,6 +59,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
   final _partial = <String>{};
   final _excessDummyDisCtrl = TextEditingController();
   bool _excessAsAdvance = true;
+  bool _useSplitModes = false;
   String? _chequePhoto;
   bool _readingCheque = false;
   String? _shopId;
@@ -98,6 +103,10 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
       _bank,
       _reference,
       _note,
+      _splitCashCtrl,
+      _splitUpiCtrl,
+      _splitBankCtrl,
+      _splitChequeCtrl,
       ..._allocations.values,
       ..._billDiscounts.values,
       ..._cashCounts.values,
@@ -147,13 +156,17 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
     _cheque.clear();
     _bank.clear();
     _reference.clear();
+    _splitCashCtrl.clear();
+    _splitUpiCtrl.clear();
+    _splitBankCtrl.clear();
+    _splitChequeCtrl.clear();
     _amount.clear();
     _clearCashCounts();
     _error = null;
   }
 
   List<PendingBillModel> _bills(CollectionProvider provider) =>
-      provider.allPendingBills
+      provider.collectibleOpenBillsForUser()
           .where(
             (b) =>
                 (_firm == 'All' || b.businessName == _firm) &&
@@ -187,23 +200,61 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
     setState(() => _error = null);
   }
 
+  double get _splitCashAmt =>
+      _useSplitModes ? _value(_splitCashCtrl) : (_mode == PaymentMode.cash ? _value(_amount) : 0.0);
+  double get _splitUpiAmt =>
+      _useSplitModes ? _value(_splitUpiCtrl) : (_mode == PaymentMode.upi ? _value(_amount) : 0.0);
+  double get _splitBankAmt =>
+      _useSplitModes ? _value(_splitBankCtrl) : (_mode == PaymentMode.netBanking ? _value(_amount) : 0.0);
+  double get _splitChequeAmt =>
+      _useSplitModes ? _value(_splitChequeCtrl) : (_mode == PaymentMode.cheque ? _value(_amount) : 0.0);
+  bool get _hasCashPart => _splitCashAmt > 0.005;
+  bool get _hasOnlineOrBankPart => _splitUpiAmt > 0.005 || _splitBankAmt > 0.005;
+  bool get _hasChequePart => _splitChequeAmt > 0.005;
+  bool get _hasNonCashPart => _hasOnlineOrBankPart || _hasChequePart;
+
+  void _syncSplitAmount(List<PendingBillModel> bills) {
+    final sum = _value(_splitCashCtrl) +
+        _value(_splitUpiCtrl) +
+        _value(_splitBankCtrl) +
+        _value(_splitChequeCtrl);
+    _amount.text = sum > 0 ? sum.toStringAsFixed(2) : '';
+    _autoAllocate(bills);
+  }
+
   void _updateTotal() {
-    _amount.text = _allocated.toStringAsFixed(2);
-    _clearCashCounts();
+    if (!_useSplitModes) {
+      _amount.text = _allocated.toStringAsFixed(2);
+      _clearCashCounts();
+    }
     _error = null;
   }
 
   List<String> _banks() {
     // The bank that received the money can belong to either firm, regardless
     // of which firm's invoices are being settled.
+    if (!_useSplitModes) {
+      return {
+        for (final firm in ['Purva Enterprises', 'Manas Sales'])
+          ...paymentBanksForFirm(firm, _mode),
+      }.toList();
+    }
+    final activeModes = <PaymentMode>[
+      if (_splitUpiAmt > 0.005) PaymentMode.upi,
+      if (_splitBankAmt > 0.005) PaymentMode.netBanking,
+      if (_splitChequeAmt > 0.005) PaymentMode.cheque,
+    ];
+    if (activeModes.isEmpty) {
+      activeModes.add(PaymentMode.netBanking);
+    }
     return {
       for (final firm in ['Purva Enterprises', 'Manas Sales'])
-        ...paymentBanksForFirm(firm, _mode),
+        for (final mode in activeModes) ...paymentBanksForFirm(firm, mode),
     }.toList();
   }
 
   String? _receivingFirm(CollectionProvider provider) =>
-      _mode == PaymentMode.cash
+      !_hasNonCashPart
       ? null
       : firmForPaymentBank(_bankSelection(provider) ?? 'Union Bank');
 
@@ -219,7 +270,15 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
         : _firm == 'Manas Sales'
         ? _firm
         : 'Purva Enterprises';
-    return paymentBanksForFirm(defaultFirm, _mode).firstOrNull;
+    final fallbackMode = _useSplitModes
+        ? (_splitUpiAmt > 0.005
+              ? PaymentMode.upi
+              : (_splitBankAmt > 0.005
+                    ? PaymentMode.netBanking
+                    : PaymentMode.cheque))
+        : _mode;
+    return paymentBanksForFirm(defaultFirm, fallbackMode).firstOrNull ??
+        banks.firstOrNull;
   }
 
   String? _moneyError(String? text) {
@@ -338,8 +397,10 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
     }
     return _section('Accounting preview', Icons.menu_book_outlined, [
       Text(
-        _mode == PaymentMode.cash
+        !_hasNonCashPart
             ? 'Combined cash: ${CurrencyFormatter.format(_value(_amount))}'
+            : _useSplitModes
+            ? 'Cash ${CurrencyFormatter.format(_splitCashAmt)} + ${receiving ?? "Bank"} ${CurrencyFormatter.format(_value(_amount) - _splitCashAmt)}'
             : '$receiving receives ${CurrencyFormatter.format(_value(_amount))}',
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
@@ -401,8 +462,15 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
       );
       return;
     }
-    if (_mode == PaymentMode.cheque && _chequeDate == null) {
+    if (_hasChequePart && _chequeDate == null) {
       setState(() => _error = 'Select the cheque date.');
+      return;
+    }
+    if (_useSplitModes &&
+        !_hasCashPart &&
+        !_hasOnlineOrBankPart &&
+        !_hasChequePart) {
+      setState(() => _error = 'Enter at least one payment mode amount.');
       return;
     }
     setState(() {
@@ -410,52 +478,143 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
       _error = null;
     });
     try {
+      final provider = context.read<CollectionProvider>();
       final discountsByBill = <String, double>{
         for (final id in _allocations.keys)
           if (_discountValue(id) > 0.001) id: _discountValue(id),
       };
-      final receipt = await context
-          .read<CollectionProvider>()
-          .recordPaymentForBills(
-            receivingFirm: _receivingFirm(context.read<CollectionProvider>()),
-            allocations: {
-              for (final e in _allocations.entries) e.key: _value(e.value),
-            },
-            amount: _value(_amount),
-            advanceCredited: advanceCredited,
-            billDiscounts: discountsByBill,
-            paymentMode: _mode,
-            collectionDate: _date,
-            receiptId: _receiptId,
-            chequeNumber: _cheque.text,
-            bankName: _bankSelection(context.read<CollectionProvider>()),
-            chequePhotoBase64: _mode == PaymentMode.cheque
-                ? _chequePhoto
-                : null,
-            referenceNumber: _reference.text,
-            chequeDate: _chequeDate,
-            remarks: [
-              if (_note.text.trim().isNotEmpty) _note.text.trim(),
-              if (_mode == PaymentMode.cheque && _bank.text.trim().isNotEmpty)
-                'Cheque issuing bank: ${_bank.text.trim()}',
-            ].join(' | '),
-            cashDenominations: _mode == PaymentMode.cash
-                ? extractCashDenominationCounts(_cashCounts)
-                : null,
-            cashReturnedDenominations: _mode == PaymentMode.cash
-                ? extractCashDenominationCounts(_cashReturnCounts)
-                : null,
-          );
+      final bank = _bankSelection(provider);
+      final cashCountsMap = _hasCashPart
+          ? extractCashDenominationCounts(_cashCounts)
+          : const <int, int>{};
+      final cashReturnMap = _hasCashPart
+          ? extractCashDenominationCounts(_cashReturnCounts)
+          : const <int, int>{};
+      final remarksText = [
+        if (_note.text.trim().isNotEmpty) _note.text.trim(),
+        if (_hasChequePart && _bank.text.trim().isNotEmpty)
+          'Cheque issuing bank: ${_bank.text.trim()}',
+      ].join(' | ');
+
+      late final CollectionModel primaryReceipt;
+      late final int receiptCount;
+      if (_useSplitModes) {
+        final legs = <
+          ({
+            PaymentMode mode,
+            double amount,
+            String? bankName,
+            String? referenceNumber,
+            String? chequeNumber,
+            DateTime? chequeDate,
+            String? chequePhotoBase64,
+            Map<int, int>? cashDenominations,
+            Map<int, int>? cashReturnedDenominations,
+          })
+        >[
+          if (_splitCashAmt > 0.005)
+            (
+              mode: PaymentMode.cash,
+              amount: _splitCashAmt,
+              bankName: null,
+              referenceNumber: null,
+              chequeNumber: null,
+              chequeDate: null,
+              chequePhotoBase64: null,
+              cashDenominations: cashCountsMap.isEmpty ? null : cashCountsMap,
+              cashReturnedDenominations:
+                  cashReturnMap.isEmpty ? null : cashReturnMap,
+            ),
+          if (_splitUpiAmt > 0.005)
+            (
+              mode: PaymentMode.upi,
+              amount: _splitUpiAmt,
+              bankName: bank,
+              referenceNumber: _reference.text,
+              chequeNumber: null,
+              chequeDate: null,
+              chequePhotoBase64: null,
+              cashDenominations: null,
+              cashReturnedDenominations: null,
+            ),
+          if (_splitBankAmt > 0.005)
+            (
+              mode: PaymentMode.netBanking,
+              amount: _splitBankAmt,
+              bankName: bank,
+              referenceNumber: _reference.text,
+              chequeNumber: null,
+              chequeDate: null,
+              chequePhotoBase64: null,
+              cashDenominations: null,
+              cashReturnedDenominations: null,
+            ),
+          if (_splitChequeAmt > 0.005)
+            (
+              mode: PaymentMode.cheque,
+              amount: _splitChequeAmt,
+              bankName: bank,
+              referenceNumber: null,
+              chequeNumber: _cheque.text,
+              chequeDate: _chequeDate,
+              chequePhotoBase64: _chequePhoto,
+              cashDenominations: null,
+              cashReturnedDenominations: null,
+            ),
+        ];
+        final receipts = await provider.recordMultiModePaymentForBills(
+          allocations: {
+            for (final e in _allocations.entries) e.key: _value(e.value),
+          },
+          legs: legs,
+          collectionDate: _date,
+          baseReceiptId: _receiptId,
+          receivingFirm: _receivingFirm(provider),
+          advanceCredited: advanceCredited,
+          billDiscounts: discountsByBill,
+          remarks: remarksText,
+        );
+        primaryReceipt = receipts.first;
+        receiptCount = receipts.length;
+      } else {
+        primaryReceipt = await provider.recordPaymentForBills(
+          receivingFirm: _receivingFirm(provider),
+          allocations: {
+            for (final e in _allocations.entries) e.key: _value(e.value),
+          },
+          amount: _value(_amount),
+          advanceCredited: advanceCredited,
+          billDiscounts: discountsByBill,
+          paymentMode: _mode,
+          collectionDate: _date,
+          receiptId: _receiptId,
+          chequeNumber: _cheque.text,
+          bankName: bank,
+          chequePhotoBase64: _mode == PaymentMode.cheque ? _chequePhoto : null,
+          referenceNumber: _reference.text,
+          chequeDate: _chequeDate,
+          remarks: remarksText,
+          cashDenominations: _mode == PaymentMode.cash ? cashCountsMap : null,
+          cashReturnedDenominations:
+              _mode == PaymentMode.cash ? cashReturnMap : null,
+        );
+        receiptCount = 1;
+      }
       if (!mounted) return;
       setState(() {
         _saving = false;
         _saved = true;
       });
+      if (receiptCount > 1) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Recorded $receiptCount split payment receipts.')),
+        );
+      }
       await showDialog<void>(
         context: context,
-        builder: (_) => CollectionDetailsDialog(collection: receipt),
+        builder: (_) => CollectionDetailsDialog(collection: primaryReceipt),
       );
-      if (mounted) Navigator.pop(context, receipt);
+      if (mounted) Navigator.pop(context, primaryReceipt);
     } catch (e) {
       if (mounted)
         setState(() {
@@ -471,7 +630,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final openBills = provider.allPendingBills
+    final openBills = provider.collectibleOpenBillsForUser()
         .where((b) => !b.isPaid && b.status != 'cancelled')
         .toList();
     final firms = {
@@ -664,20 +823,25 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                     TextFormField(
                       key: const ValueKey('multi_payment_total'),
                       controller: _amount,
+                      readOnly: _useSplitModes,
                       style: AppTheme.tabularAmount(fontSize: 23),
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Total received',
+                      decoration: InputDecoration(
+                        labelText: _useSplitModes
+                            ? 'Total received (Cash + UPI + Bank + Cheque)'
+                            : 'Total received',
                         prefixText: '₹ ',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                       ),
                       validator: _moneyError,
-                      onChanged: (_) {
-                        _clearCashCounts();
-                        _autoAllocate(bills);
-                      },
+                      onChanged: _useSplitModes
+                          ? null
+                          : (_) {
+                              _clearCashCounts();
+                              _autoAllocate(bills);
+                            },
                     ),
                     const SizedBox(height: 8),
                     const Text(
@@ -1016,49 +1180,179 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                   ],
                   const SizedBox(height: 16),
                   _section('Payment details', Icons.account_balance_wallet_outlined, [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: PaymentMode.values
-                          .map(
-                            (m) => ChoiceChip(
-                              key: ValueKey('multi_mode_${m.name}'),
-                              label: Text(m.label),
-                              labelStyle: const TextStyle(fontSize: 13),
-                              visualDensity: VisualDensity.compact,
-                              selected: _mode == m,
-                              onSelected: (_) => setState(() {
-                                _mode = m;
-                                _error = null;
-                              }),
-                            ),
-                          )
-                          .toList(),
+                    FilterChip(
+                      key: const ValueKey('multi_split_mode_toggle'),
+                      selected: _useSplitModes,
+                      label: const Text(
+                        'Multi-mode split (Cash + UPI / Bank / Cheque)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      avatar: Icon(
+                        _useSplitModes ? Icons.call_split : Icons.payments,
+                        size: 16,
+                      ),
+                      onSelected: (enabled) => setState(() {
+                        _useSplitModes = enabled;
+                        _error = null;
+                        if (enabled &&
+                            _value(_splitCashCtrl) == 0 &&
+                            _value(_splitUpiCtrl) == 0 &&
+                            _value(_splitBankCtrl) == 0 &&
+                            _value(_splitChequeCtrl) == 0 &&
+                            _value(_amount) > 0) {
+                          final seed = _value(_amount).toStringAsFixed(2);
+                          switch (_mode) {
+                            case PaymentMode.cash:
+                              _splitCashCtrl.text = seed;
+                            case PaymentMode.upi:
+                              _splitUpiCtrl.text = seed;
+                            case PaymentMode.netBanking:
+                              _splitBankCtrl.text = seed;
+                            case PaymentMode.cheque:
+                              _splitChequeCtrl.text = seed;
+                          }
+                        } else if (!enabled) {
+                          _amount.text = _allocated > 0
+                              ? _allocated.toStringAsFixed(2)
+                              : _amount.text;
+                        }
+                      }),
                     ),
+                    const SizedBox(height: 10),
+                    if (!_useSplitModes)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: PaymentMode.values
+                            .map(
+                              (m) => ChoiceChip(
+                                key: ValueKey('multi_mode_${m.name}'),
+                                label: Text(m.label),
+                                labelStyle: const TextStyle(fontSize: 13),
+                                visualDensity: VisualDensity.compact,
+                                selected: _mode == m,
+                                onSelected: (_) => setState(() {
+                                  _mode = m;
+                                  _error = null;
+                                }),
+                              ),
+                            )
+                            .toList(),
+                      )
+                    else ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          SizedBox(
+                            width: 150,
+                            child: TextFormField(
+                              key: const ValueKey('multi_split_cash_input'),
+                              controller: _splitCashCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Cash ₹',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (_) =>
+                                  setState(() => _syncSplitAmount(bills)),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: TextFormField(
+                              key: const ValueKey('multi_split_upi_input'),
+                              controller: _splitUpiCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'UPI / Online ₹',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (_) =>
+                                  setState(() => _syncSplitAmount(bills)),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: TextFormField(
+                              key: const ValueKey('multi_split_bank_input'),
+                              controller: _splitBankCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Bank / NEFT ₹',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (_) =>
+                                  setState(() => _syncSplitAmount(bills)),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: TextFormField(
+                              key: const ValueKey('multi_split_cheque_input'),
+                              controller: _splitChequeCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Cheque ₹',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (_) =>
+                                  setState(() => _syncSplitAmount(bills)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 12),
-                    if (_mode == PaymentMode.cash && !widget.erpMode)
+                    if (_hasCashPart && !widget.erpMode)
                       ExpansionTile(
                         title: const Text('Cash counter (optional)'),
                         children: [
                           CashCounterCard(
                             controllers: _cashCounts,
                             returnedControllers: _cashReturnCounts,
-                            cashAmount: _value(_amount),
-                            targetBillAmount: _allocated > 0 ? _allocated : null,
+                            cashAmount: _splitCashAmt,
+                            targetBillAmount:
+                                !_useSplitModes && _allocated > 0
+                                    ? _allocated
+                                    : null,
                             onChanged: () {
                               final net = netCashDenominationsTotal(
                                 extractCashDenominationCounts(_cashCounts),
                                 extractCashDenominationCounts(_cashReturnCounts),
                               );
-                              _amount.text = (net > 0 ? net : 0).toStringAsFixed(
-                                2,
-                              );
-                              _autoAllocate(bills);
+                              final positive = net > 0 ? net : 0.0;
+                              if (_useSplitModes) {
+                                _splitCashCtrl.text = positive.toStringAsFixed(2);
+                                _syncSplitAmount(bills);
+                              } else {
+                                _amount.text = positive.toStringAsFixed(2);
+                                _autoAllocate(bills);
+                              }
                             },
                           ),
                         ],
                       ),
-                    if (_mode != PaymentMode.cash) ...[
+                    if (_hasNonCashPart) ...[
                       DropdownButtonFormField<String>(
                         key: ValueKey(
                           'multi_bank_options_${_mode.name}_${banks.join('_')}_$bank',
@@ -1148,7 +1442,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                         ),
                       ],
                     ],
-                    if (_mode == PaymentMode.cheque) ...[
+                    if (_hasChequePart) ...[
                       if (!widget.erpMode) ...[
                         const SizedBox(height: 12),
                         ChequePhotoButton(
@@ -1165,8 +1459,15 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                             if (result.chequeDate != null)
                               _chequeDate = result.chequeDate;
                             if (result.amount != null && result.amount! > 0) {
-                              _amount.text = result.amount!.toStringAsFixed(2);
-                              _autoAllocate(bills);
+                              if (_useSplitModes) {
+                                _splitChequeCtrl.text =
+                                    result.amount!.toStringAsFixed(2);
+                                _syncSplitAmount(bills);
+                              } else {
+                                _amount.text =
+                                    result.amount!.toStringAsFixed(2);
+                                _autoAllocate(bills);
+                              }
                             }
                           }),
                         ),
@@ -1218,8 +1519,7 @@ class _MultiBillPaymentScreenState extends State<MultiBillPaymentScreen> {
                         'One cheque for the full payment. The receipt stays awaiting clearance; a bounced cheque restores every bill balance.',
                       ),
                     ],
-                    if (_mode == PaymentMode.upi ||
-                        _mode == PaymentMode.netBanking) ...[
+                    if (_hasOnlineOrBankPart) ...[
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _reference,

@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -240,8 +241,12 @@ class AppTheme {
           TargetPlatform.linux: SmoothSlideFadePageTransitionsBuilder(),
           TargetPlatform.windows: SmoothSlideFadePageTransitionsBuilder(),
           TargetPlatform.fuchsia: SmoothSlideFadePageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: kIsWeb
+              ? SmoothSlideFadePageTransitionsBuilder()
+              : CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: kIsWeb
+              ? SmoothSlideFadePageTransitionsBuilder()
+              : CupertinoPageTransitionsBuilder(),
         },
       ),
     );

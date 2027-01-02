@@ -4579,7 +4579,7 @@ const Map<String, String> tallyExactStockItemNames = {
   'purva_wipro_hand_wash_santoor_hand_wash|₹99 • STR FRESH 700 ml':
       'H.WASH STR FRESH 700ml Rs.99 CL12',
   'purva_wipro_hand_wash_santoor_hand_wash|₹99 • STR FRESH 700 ml (CL16)':
-      'H.WASH STR FRESH 650ml Rs.99 CL16',
+      'H.WASH STR FRESH 700ml Rs.99 CL16',
   'purva_wipro_hand_wash_santoor_hand_wash|₹99 • STR MILD 700 ml':
       'H.WASH STR MILD 700ml Rs.99 CL12',
   'purva_wipro_hand_wash_santoor_hand_wash|₹99 • TURMERIC 200 ml BOGO':

@@ -22,7 +22,12 @@ if errorlevel 1 goto vs_missing
 echo.
 echo [3/3] Packing the app folder into one zip...
 set "APP_DIR="
-for /f "delims=" %%D in ('dir /s /b "build\windows\daily_collection_app.exe" 2^>nul') do set "APP_DIR=%%~dpD"
+set "EXE_NAME=PurvaEnterprises.exe"
+for /f "delims=" %%D in ('dir /s /b "build\windows\PurvaEnterprises.exe" 2^>nul') do set "APP_DIR=%%~dpD"
+if not defined APP_DIR (
+  set "EXE_NAME=daily_collection_app.exe"
+  for /f "delims=" %%D in ('dir /s /b "build\windows\daily_collection_app.exe" 2^>nul') do set "APP_DIR=%%~dpD"
+)
 if not defined APP_DIR goto no_exe
 
 set "ZIP=%~dp0PurvaERP-Windows.zip"
@@ -34,13 +39,13 @@ echo.
 echo ==========================================================
 echo  Done.
 echo  App folder    : %APP_DIR%
-echo  Double-click  : %APP_DIR%daily_collection_app.exe
+echo  Double-click  : %APP_DIR%%EXE_NAME%
 echo  Copyable zip  : %ZIP%
 echo ==========================================================
 echo.
 echo The .exe only runs with the rest of its folder next to it:
 echo copy the zip, unzip it on any Windows laptop, then
-echo double-click daily_collection_app.exe.
+echo double-click %EXE_NAME%.
 pause
 exit /b 0
 

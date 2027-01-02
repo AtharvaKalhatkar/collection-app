@@ -497,6 +497,13 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey('cash_counter_submit_btn')));
         await tester.pumpAndSettle();
+        // Driver submission requires 2 explicit confirmations.
+        expect(find.byKey(const ValueKey('cash_handover_confirm_1')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('cash_handover_confirm_1_next')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('cash_handover_confirm_2')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('cash_handover_confirm_2_submit')));
+        await tester.pumpAndSettle();
 
         final savedReport = provider.getLatestReportForStaff(
           DateTime.now(),
@@ -508,7 +515,7 @@ void main() {
         expect(savedReport.totalCounted, equals(1200));
         expect(savedReport.isMatched, isTrue);
 
-        // 2. Super Admin opens Staff Reports -> no All Staff, no Save Report, no Sign-off; taps Umesh & Cash bills!
+        // 2. Super Admin opens Staff Reports -> sees All Staff option (total cash & combined notes), no Save Report/Sign-off; taps Umesh & Cash bills!
         final adminLoggedIn = await auth.login(
           superAdmin.phone,
           superAdmin.actualPassword,
@@ -531,9 +538,32 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Staff Reports'), findsOneWidget);
-        expect(find.text('All Staff'), findsNothing);
+        final allChip = find.byKey(const ValueKey('cash_counter_chip_All'));
+        expect(allChip, findsOneWidget);
         expect(find.text('Sign-off'), findsNothing);
         expect(find.byKey(const ValueKey('cash_counter_submit_btn')), findsNothing);
+
+        // Selecting All Staff shows combined total collected cash & combined notes breakdown
+        await tester.tap(allChip);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('report_total_collected_value')),
+          ).data,
+          equals('₹1,700'),
+        );
+        expect(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('cash_note_input_500')),
+          ).data,
+          equals('2'),
+        );
+        expect(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('cash_note_input_200')),
+          ).data,
+          equals('1'),
+        );
 
         final umeshChip = find.byKey(const ValueKey('cash_counter_chip_Umesh'));
         expect(umeshChip, findsOneWidget);

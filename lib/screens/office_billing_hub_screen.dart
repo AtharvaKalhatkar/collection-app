@@ -996,18 +996,24 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         salesCount,
                       ),
                     ),
-                    ErpPurchaseBillPanel(
-                      firmNotifier: _activeFirmNotifier,
-                      editBillNotifier: _purchaseEditNotifier,
-                      focusTriggerNotifier: _purchaseFocusNotifier,
-                      modeTriggerNotifier: _purchaseModeNotifier,
-                      isExpandedBilling: _focusBillingMode,
-                      onToggleExpandBilling: () => setState(
-                        () => _focusBillingMode = !_focusBillingMode,
+                    _KeepAliveTabSlot(
+                      tabController: _tabController,
+                      tabIndex: 1,
+                      builder: (_) => ErpPurchaseBillPanel(
+                        firmNotifier: _activeFirmNotifier,
+                        editBillNotifier: _purchaseEditNotifier,
+                        focusTriggerNotifier: _purchaseFocusNotifier,
+                        modeTriggerNotifier: _purchaseModeNotifier,
+                        isExpandedBilling: _focusBillingMode,
+                        onToggleExpandBilling: () => setState(
+                          () => _focusBillingMode = !_focusBillingMode,
+                        ),
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDeliveryStatusPanel(
+                      tabController: _tabController,
+                      tabIndex: 2,
+                      builder: (_) => ErpDeliveryStatusPanel(
                         firmNotifier: _activeFirmNotifier,
                         onEdit: _openSalesBillEditDialog,
                         onCancel: (bill) => _confirmCancelSingleSalesBill(provider, bill),
@@ -1016,22 +1022,30 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDeliveryDispatchPanel(firmNotifier: _activeFirmNotifier),
+                      tabController: _tabController,
+                      tabIndex: 3,
+                      builder: (_) => ErpDeliveryDispatchPanel(firmNotifier: _activeFirmNotifier),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDeliveryProcessPanel(
+                      tabController: _tabController,
+                      tabIndex: 4,
+                      builder: (_) => ErpDeliveryProcessPanel(
                         firmNotifier: _activeFirmNotifier,
                         onSwitchToAssign: () => _tabController.animateTo(3),
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpReceiptCollectionPanel(
+                      tabController: _tabController,
+                      tabIndex: 5,
+                      builder: (_) => ErpReceiptCollectionPanel(
                         firmNotifier: _activeFirmNotifier,
                         modeTriggerNotifier: _receiptModeNotifier,
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: TallyDayBookPanel(
+                      tabController: _tabController,
+                      tabIndex: 6,
+                      builder: (_) => TallyDayBookPanel(
                         firmNotifier: _activeFirmNotifier,
                         dateFilterNotifier: _dayBookDateNotifier,
                         onSwitchToSales: () {
@@ -1051,7 +1065,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       builder: (_) => _buildStockMasterTab(provider),
                     ),
                     _KeepAliveTabSlot(
-                      child: Padding(
+                      tabController: _tabController,
+                      tabIndex: 8,
+                      builder: (_) => Padding(
                         padding: const EdgeInsets.all(14),
                         child: ErpAccountingPanel(
                           firmNotifier: _activeFirmNotifier,
@@ -1059,13 +1075,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpDebitCreditNotePanel(
+                      tabController: _tabController,
+                      tabIndex: 9,
+                      builder: (_) => ErpDebitCreditNotePanel(
                         firmNotifier: _activeFirmNotifier,
                         typeTriggerNotifier: _noteTypeNotifier,
                       ),
                     ),
                     _KeepAliveTabSlot(
-                      child: ErpPurchaseOrderPanel(
+                      tabController: _tabController,
+                      tabIndex: 10,
+                      builder: (_) => ErpPurchaseOrderPanel(
                         firmNotifier: _activeFirmNotifier,
                       ),
                     ),
@@ -3539,9 +3559,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterXml(List<SalesBillModel> bills) async {
-    bills = bills.where((b) => b.status.toLowerCase() != 'reserved').toList();
+    bills = bills
+        .where((b) {
+          final st = b.status.trim().toLowerCase();
+          return st != 'reserved' && st != 'cancelled';
+        })
+        .toList();
     if (bills.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Blank invoices only reserve a number. Fill the invoice before sending to Tally.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select at least one active, filled invoice before exporting to Tally.')));
       return;
     }
     final provider = context.read<CollectionProvider>();
@@ -3556,9 +3581,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _sendSalesRegisterToTally(List<SalesBillModel> bills) async {
-    bills = bills.where((b) => b.status.toLowerCase() != 'reserved').toList();
+    bills = bills
+        .where((b) {
+          final st = b.status.trim().toLowerCase();
+          return st != 'reserved' && st != 'cancelled';
+        })
+        .toList();
     if (bills.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Blank invoices only reserve a number. Fill the invoice before sending to Tally.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select at least one active, filled invoice before sending to Tally.')));
       return;
     }
     final provider = context.read<CollectionProvider>();
@@ -3567,6 +3597,16 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterExcel(List<SalesBillModel> bills) async {
+    bills = bills
+        .where((b) {
+          final st = b.status.trim().toLowerCase();
+          return st != 'reserved' && st != 'cancelled';
+        })
+        .toList();
+    if (bills.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No active filled invoices to export.')));
+      return;
+    }
     final provider = context.read<CollectionProvider>();
     await TallyIntegrationService.exportSalesBillsToTallyExcel(
       bills: bills,
@@ -4695,9 +4735,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                                     ),
                                                   ),
                                                   Expanded(
-                                                    child: GestureDetector(
-                                                      behavior: HitTestBehavior
-                                                          .opaque,
+                                                    child: InkWell(
                                                       onTap: () {
                                                         setState(
                                                           () =>
@@ -4707,10 +4745,6 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                                         _salesRegFocusNode
                                                             .requestFocus();
                                                       },
-                                                      onDoubleTap: () =>
-                                                          _openSalesBillEditDialog(
-                                                            sb,
-                                                          ),
                                                       child: Row(
                                                         children: [
                                                           if (isTabular)
@@ -6612,10 +6646,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   SizedBox(
                     width: 160,
                     child: DropdownButtonFormField<String>(
-                      key: ValueKey(
-                        'stk_comp_${_stockCompanyFilter}_${companies.length}',
-                      ),
-                      initialValue: _stockCompanyFilter,
+                      key: const ValueKey('stk_comp_dropdown'),
+                      initialValue: companies.contains(_stockCompanyFilter)
+                          ? _stockCompanyFilter
+                          : 'All Companies',
                       isExpanded: true,
                       isDense: true,
                       decoration: const InputDecoration(
@@ -6640,10 +6674,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   SizedBox(
                     width: 160,
                     child: DropdownButtonFormField<String>(
-                      key: ValueKey(
-                        'stk_cat_${_stockCategoryFilter}_${categories.length}',
-                      ),
-                      initialValue: _stockCategoryFilter,
+                      key: const ValueKey('stk_cat_dropdown'),
+                      initialValue: categories.contains(_stockCategoryFilter)
+                          ? _stockCategoryFilter
+                          : 'All Category',
                       isExpanded: true,
                       isDense: true,
                       decoration: const InputDecoration(
@@ -6667,10 +6701,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   SizedBox(
                     width: 160,
                     child: DropdownButtonFormField<String>(
-                      key: ValueKey(
-                        'stk_sub_${_stockSubcategoryFilter}_${subcategories.length}',
-                      ),
-                      initialValue: _stockSubcategoryFilter,
+                      key: const ValueKey('stk_sub_dropdown'),
+                      initialValue:
+                          subcategories.contains(_stockSubcategoryFilter)
+                          ? _stockSubcategoryFilter
+                          : 'All Subcategory',
                       isExpanded: true,
                       isDense: true,
                       decoration: const InputDecoration(
@@ -8051,14 +8086,20 @@ class _KeepAliveTabSlot extends StatefulWidget {
 class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
     with AutomaticKeepAliveClientMixin {
   Widget? _lastBuiltChild;
+  bool _hasActivated = false;
 
   @override
-  bool get wantKeepAlive => true;
+  bool get wantKeepAlive => _hasActivated || widget.builder == null;
 
   @override
   void initState() {
     super.initState();
     widget.tabController?.addListener(_onTabChanged);
+    if (widget.tabController == null ||
+        widget.tabIndex == null ||
+        widget.tabController!.index == widget.tabIndex) {
+      _hasActivated = true;
+    }
   }
 
   @override
@@ -8074,6 +8115,10 @@ class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
     if (!mounted) return;
     if (widget.tabIndex != null &&
         widget.tabController?.index == widget.tabIndex) {
+      if (!_hasActivated) {
+        _hasActivated = true;
+        updateKeepAlive();
+      }
       setState(() {});
     }
   }
@@ -8092,6 +8137,11 @@ class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
           widget.tabController == null ||
           widget.tabIndex == null ||
           widget.tabController!.index == widget.tabIndex;
+      if (!_hasActivated) {
+        if (!isActive) return const SizedBox.shrink();
+        _hasActivated = true;
+        updateKeepAlive();
+      }
       if (isActive || _lastBuiltChild == null) {
         _lastBuiltChild = widget.builder!(context);
       }

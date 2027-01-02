@@ -32,6 +32,7 @@ import '../widgets/smooth_map_controls.dart';
 import '../widgets/split_payment_sheet.dart';
 import '../widgets/pending_bill_photo_attach_sheet.dart';
 import 'cash_handover_screen.dart';
+import 'multi_bill_payment_screen.dart';
 
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
@@ -573,7 +574,25 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               }
             },
           ),
-          if (MediaQuery.sizeOf(context).width >= 430) ...[
+          if (MediaQuery.sizeOf(context).width >= 540) ...[
+            IconButton(
+              key: const ValueKey('driver_appbar_multi_pay_btn'),
+              tooltip: 'Multi-Bill / Split Pay',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.call_split_rounded,
+                size: 20,
+                color: Color(0xFF0369A1),
+              ),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const MultiBillPaymentScreen(),
+                ),
+              ),
+            ),
             IconButton(
               key: const ValueKey('driver_appbar_submit_report_btn'),
               tooltip: 'Submit Report',
@@ -657,7 +676,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               tooltip: 'More Options',
               icon: const Icon(Icons.more_vert, color: AppTheme.primary),
               onSelected: (val) async {
-                if (val == 'fuel') {
+                if (val == 'multi_pay') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const MultiBillPaymentScreen(),
+                    ),
+                  );
+                } else if (val == 'fuel') {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => const FuelUploadScreen()));
                 } else if (val == 'submit_report') {
                   _openSubmitReportScreen(context, user);
@@ -695,6 +721,20 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 }
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'multi_pay',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.call_split_rounded,
+                        size: 18,
+                        color: Color(0xFF0369A1),
+                      ),
+                      SizedBox(width: 8),
+                      Text('Multi-Bill / Split Pay'),
+                    ],
+                  ),
+                ),
                 PopupMenuItem(value: 'fuel', child: Row(children: [
                   Icon(Icons.local_gas_station_outlined, size: 18, color: AppTheme.primary),
                   SizedBox(width: 8), Text('Fuel entry'),
@@ -1720,6 +1760,39 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       ],
                     ),
                   ),
+                  if (shopBills.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('driver_outlet_multi_bill_pay_btn'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                        ),
+                        icon: const Icon(Icons.call_split_rounded, size: 16),
+                        label: const Text(
+                          'Multi-Bill Pay',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.of(sheetCtx).pop();
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MultiBillPaymentScreen(
+                                initialShopId: shop.id,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   IconButton(
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.of(sheetCtx).pop(),
@@ -2045,6 +2118,40 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             completedTodayBills: completedTodayBills,
                           ),
                         ),
+                      if (shopBills.length > 1)
+                        OutlinedButton.icon(
+                          key: ValueKey('driver_outlet_multi_pay_${shop.id}'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 9,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.call_split_rounded,
+                            size: 16,
+                            color: Color(0xFF0369A1),
+                          ),
+                          label: const Text(
+                            'Multi-Pay',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                              color: Color(0xFF0369A1),
+                            ),
+                          ),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MultiBillPaymentScreen(
+                                initialShopId: shop.id,
+                              ),
+                            ),
+                          ),
+                        ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0284C7),
@@ -2255,6 +2362,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     final upi = allToday
         .where((c) => c.paymentMode == PaymentMode.upi)
         .fold(0.0, (s, c) => s + c.collectedAmount);
+    final bank = allToday
+        .where((c) => c.paymentMode == PaymentMode.netBanking)
+        .fold(0.0, (s, c) => s + c.collectedAmount);
+    final cheque = allToday
+        .where((c) => c.paymentMode == PaymentMode.cheque)
+        .fold(0.0, (s, c) => s + c.collectedAmount);
 
     return Column(
       children: [
@@ -2315,10 +2428,43 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             color: Color(0xFF0284C7),
                           ),
                         ),
+                        if (bank > 0.005)
+                          Text(
+                            'Bank: ${CurrencyFormatter.format(bank)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF4338CA),
+                            ),
+                          ),
+                        if (cheque > 0.005)
+                          Text(
+                            'Cheque: ${CurrencyFormatter.format(cheque)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
                       ],
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const ValueKey('driver_collections_multi_pay_btn'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const MultiBillPaymentScreen(),
+                  ),
+                ),
+                icon: const Icon(Icons.call_split_rounded, size: 17),
+                label: const Text(
+                  'Multi-Bill / Split Pay (Cash + UPI / Bank / Cheque)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
               ),
               const SizedBox(height: 10),
               _buildSubmitReportCard(context, provider, user, total),

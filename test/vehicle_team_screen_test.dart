@@ -164,6 +164,7 @@ void main() {
       expect(find.text('Pending delivery: 2'), findsOneWidget);
       expect(find.text('Report submitted. Pending deliveries are with office for reassignment.'), findsOneWidget);
       expect(find.textContaining('Your system cash:'), findsOneWidget);
+      expect(find.byKey(const ValueKey('vehicle_cash_counter_card')), findsOneWidget);
       final input = find.byKey(const ValueKey('vehicle_actual_cash'));
       await tester.enterText(input, 'Infinity');
       await tester.pump();
@@ -176,8 +177,27 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('save_vehicle_report')));
       await tester.pump();
       expect(find.text('Enter the cash amount, zero or more.'), findsOneWidget);
-      await tester.enterText(input, '475');
+      await tester.enterText(
+        find.byKey(const ValueKey('vehicle_note_input_100')),
+        '4',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('vehicle_note_input_50')),
+        '1',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('vehicle_coins_input')),
+        '25',
+      );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('vehicle_actual_cash'), skipOffstage: false),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(input).controller!.text,
+        '475',
+      );
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('save_vehicle_report')), 120,
         scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first,
@@ -185,14 +205,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('save_vehicle_report')));
       await tester.pumpAndSettle();
+      // Driver vehicle submission asks 2 times.
+      expect(find.byKey(const ValueKey('driver_report_confirm_1')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('driver_report_confirm_1_next')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('driver_report_confirm_2')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('driver_report_confirm_2_submit')));
+      await tester.pumpAndSettle();
       expect(p.vehicleReports(fixtures.day, 'MH141000').length, 2);
-      expect(
-        p
-            .vehicleReports(fixtures.day, 'MH141000')
-            .singleWhere((h) => h.collectorId == 'B')
-            .totalCounted,
-        475,
-      );
+      final saved = p
+          .vehicleReports(fixtures.day, 'MH141000')
+          .singleWhere((h) => h.collectorId == 'B');
+      expect(saved.totalCounted, 475);
+      expect(saved.count100, 4);
+      expect(saved.count50, 1);
+      expect(saved.coinsAmount, 25);
       expect(tester.takeException(), isNull);
     },
   );

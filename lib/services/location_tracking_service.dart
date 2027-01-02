@@ -257,14 +257,16 @@ class LocationTrackingService {
     });
 
     _periodicTimer?.cancel();
-    final periodicInterval = _shouldRecordFieldTimeline(user)
-        ? const Duration(seconds: 120)
-        : const Duration(seconds: 45);
-    _periodicTimer = Timer.periodic(periodicInterval, (_) {
-      if (_activeAuth != null && _activeCollectionProvider != null) {
-        _captureAndSync(_activeAuth!, _activeCollectionProvider!);
-      }
-    });
+    if (!kIsWeb || _shouldRecordFieldTimeline(user)) {
+      final periodicInterval = _shouldRecordFieldTimeline(user)
+          ? const Duration(seconds: 120)
+          : const Duration(seconds: 45);
+      _periodicTimer = Timer.periodic(periodicInterval, (_) {
+        if (_activeAuth != null && _activeCollectionProvider != null) {
+          _captureAndSync(_activeAuth!, _activeCollectionProvider!);
+        }
+      });
+    }
   }
 
   Future<void> _ensurePermissionOnceAndStartStream() async {

@@ -15,6 +15,7 @@ const whiteId = 'purva_wipro_soaps_santoor_white_almond_soft_soap';
 const flatId = 'test_white_40';
 const pack = '₹130 • 100 g B4G1';
 const whiteName = 'Santoor White Almond Soft Soap';
+const whiteDisplayName = 'T SOAP WHITE 100G B4G1 RS130 CL30';
 const flatName = 'T SOAP WHITE 42gx4 Rs40 CL90 New';
 
 void main() {
@@ -108,10 +109,10 @@ void main() {
         units: 6,
         unitsPerCase: 30,
       );
-      expect(line.displayName, whiteName);
+      expect(line.displayName, whiteDisplayName);
       expect(
         OrderItem.fromJson(jsonDecode(jsonEncode(line.toJson()))).displayName,
-        whiteName,
+        whiteDisplayName,
       );
       expect(line.total, closeTo(735.84, 0.01));
     },
@@ -147,17 +148,19 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> select(String currentId, String name) async {
-        final dropdown = find.byKey(const ValueKey('modal_pack_dropdown'));
-        await tester.ensureVisible(dropdown);
-        await tester.tap(dropdown);
-        await tester.pumpAndSettle();
-        expect(find.text(whiteName), findsWidgets);
+        final backBtn = find.byKey(const ValueKey('modal_back_to_pack_list'));
+        if (backBtn.evaluate().isNotEmpty) {
+          await tester.ensureVisible(backBtn);
+          await tester.tap(backBtn);
+          await tester.pumpAndSettle();
+        }
+        expect(find.text(whiteDisplayName), findsWidgets);
         expect(find.text(flatName), findsWidgets);
         await tester.tap(find.text(name).last);
         await tester.pumpAndSettle();
       }
 
-      await select(flatId, whiteName);
+      await select(flatId, whiteDisplayName);
       final whiteKey = OrderItem.cartKeyFor(whiteId, pack);
       final whiteInput = find.byKey(ValueKey('modal_ut_input_$whiteKey'));
       await tester.ensureVisible(whiteInput);
@@ -170,7 +173,7 @@ void main() {
       await tester.enterText(flatInput, '2');
       await tester.pumpAndSettle();
       expect(find.text('Sale Rate 35.73'), findsOneWidget);
-      await select(flatId, whiteName);
+      await select(flatId, whiteDisplayName);
       expect(tester.widget<TextField>(whiteInput).controller!.text, '6');
       await select(whiteId, flatName);
       expect(tester.widget<TextField>(flatInput).controller!.text, '2');
@@ -179,10 +182,14 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('order_detail_done')));
       await tester.pumpAndSettle();
+      if (find.byKey(const ValueKey('order_detail_done')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('order_detail_done')));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.byTooltip('Review & Submit Order'));
       await tester.pumpAndSettle();
-      expect(find.text(whiteName), findsOneWidget);
-      expect(find.text(flatName), findsOneWidget);
+      expect(find.text(whiteDisplayName), findsOneWidget);
+      expect(find.text('T SOAP WHITE 42GX4 RS40 CL90 New'), findsOneWidget);
       expect(find.text('Sale Rate'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     },

@@ -1000,6 +1000,10 @@ Include every product line from the bill table (skip column headers, subtotals, 
         ? 'per_case'
         : (rateIsPerDozen ? 'per_dozen' : 'per_unit');
     var baseRate = rawRate;
+    final rateWarnings = <String>[];
+    final mrpVal = mrp > 0
+        ? mrp
+        : (matchRes.bestMatch?.resolvedProduct.mrp ?? 0.0);
     if (rateIsPerCase) {
       baseRate /= refUpc;
     } else if (rateIsPerDozen || cleanUnitType == 'doz') {
@@ -1012,6 +1016,22 @@ Include every product line from the bill table (skip column headers, subtotals, 
         (rawRate * paidUnits - lineTotal).abs() > lineTotal * .45) {
       baseRate /= paidUnits / paidCasesBeforeFree;
       detectedRateBasis = 'per_case';
+    } else if (mrpVal > 0 &&
+        baseRate > mrpVal * 1.5 &&
+        refUpc > 1 &&
+        (baseRate / refUpc) <= mrpVal * 1.25 &&
+        (lineTotal <= 0 ||
+            (rawRate * (paidUnits / refUpc) - lineTotal).abs() <=
+                lineTotal * 0.30)) {
+      baseRate /= refUpc;
+      detectedRateBasis = 'per_case';
+      rateWarnings.add(
+        'Parsed rate ₹${rawRate.toStringAsFixed(2)} exceeded MRP ₹${mrpVal.toStringAsFixed(2)}; divided by $refUpc pcs/case.',
+      );
+    } else if (mrpVal > 0 && baseRate > mrpVal * 1.25) {
+      rateWarnings.add(
+        'Rate ₹${baseRate.toStringAsFixed(2)} exceeds MRP ₹${mrpVal.toStringAsFixed(2)} — verify Case vs Piece rate.',
+      );
     }
     final taxFactor = 1 + gst / 100;
     if (rateIncludesGst) baseRate /= taxFactor;

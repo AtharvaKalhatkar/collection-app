@@ -153,19 +153,37 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
     return _resolveDefaultBackupRootDirectory();
   }
 
-  File? _legacyWindowsPrefsFile() {
+  List<File> _legacyWindowsPrefsCandidates() {
     final overridePath = testLegacyPrefsFilePathOverride;
     if (overridePath != null && overridePath.trim().isNotEmpty) {
-      return File(overridePath);
+      return [File(overridePath)];
     }
-    if (!isSupported || !Platform.isWindows) return null;
+    if (!isSupported || !Platform.isWindows) return const [];
     final appData = Platform.environment['APPDATA'];
-    if (appData == null || appData.trim().isEmpty) return null;
-    return File(
-      '${appData.trim()}${Platform.pathSeparator}com.distributor'
-      '${Platform.pathSeparator}Purva & Manas ERP'
-      '${Platform.pathSeparator}shared_preferences.json',
-    );
+    if (appData == null || appData.trim().isEmpty) return const [];
+    final base = appData.trim();
+    return [
+      File(
+        '$base${Platform.pathSeparator}Purva Enterprises'
+        '${Platform.pathSeparator}PurvaEnterprises'
+        '${Platform.pathSeparator}shared_preferences.json',
+      ),
+      File(
+        '$base${Platform.pathSeparator}com.distributor'
+        '${Platform.pathSeparator}Purva & Manas ERP'
+        '${Platform.pathSeparator}shared_preferences.json',
+      ),
+      File(
+        '$base${Platform.pathSeparator}com.distributor'
+        '${Platform.pathSeparator}daily_collection_app'
+        '${Platform.pathSeparator}shared_preferences.json',
+      ),
+      File(
+        '$base${Platform.pathSeparator}com.example'
+        '${Platform.pathSeparator}daily_collection_app'
+        '${Platform.pathSeparator}shared_preferences.json',
+      ),
+    ];
   }
 
   @override
@@ -254,12 +272,60 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
     _customBackupDirPath = (raw != null && raw.isNotEmpty) ? raw : null;
   }
 
+  Future<void> _backfillMissingKeyFromVault(
+    File file,
+    SharedPreferences prefs,
+    String key,
+  ) async {
+    try {
+      if (prefs.containsKey(key) || !await file.exists()) return;
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final entries = decoded['entries'];
+      if (entries is Map && entries[key] is Map) {
+        final payload = entries[key] as Map;
+        if (payload['t'] == 's' && payload['v'] is String) {
+          await prefs.setString(key, payload['v'] as String);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> _performRestoreIfNeeded() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       _syncCustomBackupDirFromPrefs(prefs);
       if (_prefsHasExistingData(prefs)) {
         final vaultFile = vaultFilePath != null ? File(vaultFilePath!) : null;
+        // Backfill erp_settings_v1 if an EXE/build update created partial prefs
+        // before flushing the offline vault so GSTIN/series never vanish.
+        if (!prefs.containsKey('erp_settings_v1')) {
+          if (vaultFile != null) {
+            await _backfillMissingKeyFromVault(
+              vaultFile,
+              prefs,
+              'erp_settings_v1',
+            );
+          }
+          if (!prefs.containsKey('erp_settings_v1')) {
+            for (final legacy in _legacyWindowsPrefsCandidates()) {
+              if (!await legacy.exists()) continue;
+              try {
+                final decoded = jsonDecode(await legacy.readAsString());
+                if (decoded is Map &&
+                    decoded['flutter.erp_settings_v1'] is String) {
+                  await prefs.setString(
+                    'erp_settings_v1',
+                    decoded['flutter.erp_settings_v1'] as String,
+                  );
+                  break;
+                }
+              } catch (_) {}
+            }
+          }
+        }
         if (vaultFile != null && !vaultFile.existsSync()) {
           await flushNow();
         } else {
@@ -291,12 +357,14 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
         }
       }
 
-      final legacy = _legacyWindowsPrefsFile();
-      if (legacy != null && await legacy.exists()) {
-        if (await _tryRestoreLegacySharedPrefsFile(legacy, prefs)) {
-          _syncCustomBackupDirFromPrefs(prefs);
-          await flushNow();
-          unawaited(archiveBillsNow());
+      for (final legacy in _legacyWindowsPrefsCandidates()) {
+        if (await legacy.exists()) {
+          if (await _tryRestoreLegacySharedPrefsFile(legacy, prefs)) {
+            _syncCustomBackupDirFromPrefs(prefs);
+            await flushNow();
+            unawaited(archiveBillsNow());
+            break;
+          }
         }
       }
     } catch (e) {

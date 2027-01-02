@@ -258,6 +258,7 @@ class _SkuGroup {
       freeVariantLabel: res?.freeVariantLabel,
     );
     if (!sameItem || scheme.isEmpty) return 0;
+    if (lines.any((l) => l.sourceItem.isFreeGift)) return 0;
     return lines.fold<int>(
       0,
       (s, l) =>

@@ -140,17 +140,33 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       }
       for (final it in existing.items) {
         if (it.isSchemeFree) {
+          final isCombo = it.schemeOffer.startsWith('COMBO FREE');
           final k = '${it.itemKey}::${it.totalUnits}::${it.schemeOffer}';
-          if ((remainingAuto[k] ?? 0) > 0 && it.schemeOffer != 'COMBO FREE') {
+          if ((remainingAuto[k] ?? 0) > 0 && !isCombo) {
             remainingAuto[k] = remainingAuto[k]! - 1;
             continue;
+          }
+          String? parentKey;
+          if (isCombo) {
+            for (final prev in _rows.reversed) {
+              if (!prev.isAutoChild &&
+                  OrderCatalogService.findComboRulesFor(
+                    firm: _firm,
+                    parentProductId: prev.productId,
+                    parentVariantLabel: prev.variantLabel,
+                  ).any((r) => r.children.any((c) => c.childProductId == it.productId))) {
+                parentKey = prev.itemKey;
+                break;
+              }
+            }
           }
           _rows.add(
             _SalesDraftRow.fromLineItem(
               it,
               applyCatalogSchemeWhenMissing: false,
-              isAutoChild: it.schemeOffer == 'COMBO FREE',
-              isComboFree: true,
+              isAutoChild: isCombo,
+              comboParentRowKey: parentKey,
+              isComboFree: isCombo,
             ),
           );
           continue;
@@ -208,14 +224,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   }
 
   DateTime? _effectiveMinBillDate(CollectionProvider provider) {
-    final firmMin = provider.minWorkingDateForFirm(_firm);
-    if (firmMin == null) return null;
     final existing = widget.existingBill;
     if (existing != null) {
+      final firmMin = provider.minWorkingDateForFirm(_firm);
+      if (firmMin == null) return null;
       final orig = ErpSettings.dateOnly(existing.billDate);
       return orig.isBefore(firmMin) ? orig : firmMin;
     }
-    return firmMin;
+    return provider.effectiveMinSalesBillDateForFirm(_firm);
   }
 
   void _switchFirmState(CollectionProvider provider, String nextFirm) {
@@ -1435,6 +1451,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         _focusAndSelect(_billDateFocus, _billDateCtrl);
         return;
       }
+      final minAllowed = _effectiveMinBillDate(provider);
+      if (minAllowed != null &&
+          ErpSettings.dateOnly(parsedDate).isBefore(minAllowed)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.balanceDueColor,
+            content: Text(
+              'Date cannot be earlier than ${TallyIntegrationService.formatDisplayDate(minAllowed)} for $_firm (previous date billing is not allowed).',
+            ),
+          ),
+        );
+        _focusAndSelect(_billDateFocus, _billDateCtrl);
+        return;
+      }
       _billDate = parsedDate;
     }
     final minBillDate = _effectiveMinBillDate(provider);
@@ -2382,8 +2412,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                     final converted = nextIncl
                                         ? r.rate * factor
                                         : r.rate / factor;
-                                    r.rateCtrl.text = converted.toStringAsFixed(
-                                      2,
+                                    r.rateCtrl.text = RatePrecision.format(
+                                      converted,
                                     );
                                   }
                                 }
@@ -3273,10 +3303,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                                                 : baseSale;
                                                             r
                                                                 .rateCtrl
-                                                                .text = nextRate
-                                                                .toStringAsFixed(
-                                                                  2,
-                                                                );
+                                                                .text = RatePrecision.format(
+                                                              nextRate,
+                                                            );
                                                           }
                                                         });
                                                       },

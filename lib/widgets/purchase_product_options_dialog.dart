@@ -37,11 +37,15 @@ class _PurchaseProductOptionsDialogState
         .where((v) => v.label == widget.variantLabel)
         .firstOrNull;
     final r = p.resolveVariant(v);
-    _name = TextEditingController(text: p.name);
+    _name = TextEditingController(
+      text: v != null && p.hasVariants ? p.tallyDisplayName(v) : p.name,
+    );
     _mrp = TextEditingController(text: '${r.mrp}');
     _sale = TextEditingController(text: '${r.rate}');
     _cl = TextEditingController(text: '${r.unitsPerCase}');
-    _packing = TextEditingController(text: p.packing);
+    _packing = TextEditingController(
+      text: (v != null && v.label.trim().isNotEmpty) ? v.label : p.packing,
+    );
   }
 
   @override

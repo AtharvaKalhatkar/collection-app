@@ -118,7 +118,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('INV-PENDING'), findsOneWidget);
-    expect(find.text('INV-PAID'), findsNothing);
+    expect(find.text('INV-PAID'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('note_ref_type_field')));
     await tester.pumpAndSettle();

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -1869,6 +1870,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
   final LayerLink _layerLink = LayerLink();
   final OverlayPortalController _overlayCtrl = OverlayPortalController();
   bool _hasFocus = false;
+  bool _menuOpen = false;
 
   @override
   void initState() {
@@ -1902,6 +1904,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
       widget.onFocusGained?.call();
       if (widget.showPopupOnFocus &&
           widget.enabled &&
+          !_menuOpen &&
           widget.items.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && widget.focusNode.hasFocus && !_overlayCtrl.isShowing) {
@@ -1952,7 +1955,9 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
       Offset.zero & overlay.size,
     );
 
-    final pickedIdx = await showMenu<int>(
+    _menuOpen = true;
+    try {
+      final pickedIdx = await showMenu<int>(
       context: context,
       position: position,
       color: Colors.white,
@@ -1993,10 +1998,12 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
           ),
       ],
     );
-
     if (!mounted || pickedIdx == null) return;
     widget.onChanged!(widget.items[pickedIdx]);
     widget.onAdvanceFocus?.call();
+    } finally {
+      _menuOpen = false;
+    }
   }
 
   @override
@@ -2164,9 +2171,11 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
             canRequestFocus: false,
             borderRadius: BorderRadius.circular(radius),
             onTap: () {
-              widget.focusNode.requestFocus();
               if (_overlayCtrl.isShowing) _overlayCtrl.hide();
               _openMenu();
+              if (!kIsWeb) {
+                widget.focusNode.requestFocus();
+              }
             },
             child: InputDecorator(
               isFocused: _hasFocus,
@@ -2729,7 +2738,9 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
     final parsed = TallyDateParser.parse(raw);
     if (parsed != null) {
       if (_isBeforeMin(parsed)) {
-        if (mounted) setState(() => _errorText = _lockedMessage());
+        if (mounted) {
+          setState(() => _errorText = _lockedMessage());
+        }
         return;
       }
       final formatted = TallyDateParser.formatDisplay(parsed);
