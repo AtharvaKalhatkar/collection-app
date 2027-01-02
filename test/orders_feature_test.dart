@@ -1617,7 +1617,7 @@ void main() {
         const defaults = ErpLoadSheetSettings();
         expect(defaults.landscape, isTrue);
         expect(defaults.columnsPerPage, equals(2));
-        expect(defaults.combineOutletsInSecondColumn, isFalse);
+        expect(defaults.combineOutletsInSecondColumn, isTrue);
         expect(defaults.fontSize, equals(10.5));
         expect(defaults.rowsPerColumn, equals(36));
 
@@ -1831,12 +1831,12 @@ void main() {
         expect(provider.erpSettings.loadSheet.rowsPerColumn, equals(37));
         expect(
           provider.erpSettings.loadSheet.combineOutletsInSecondColumn,
-          isTrue,
+          isFalse,
         );
         expect(LoadSheetPdfService.settings.fontSize, equals(11.5));
         expect(
           LoadSheetPdfService.settings.combineOutletsInSecondColumn,
-          isTrue,
+          isFalse,
         );
       },
     );

@@ -7,7 +7,7 @@ import 'package:daily_collection_app/services/load_sheet_pdf_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'old saved settings migrate only layout and readability; v3 choices roundtrip',
+    'old saved settings migrate only layout and readability; current choices roundtrip',
     () {
       final old = const ErpLoadSheetSettings(
         landscape: false,
@@ -30,6 +30,108 @@ void main() {
         ErpLoadSheetSettings.fromJson(updated.toJson()).toJson(),
         updated.toJson(),
       );
+    },
+  );
+  test(
+    'v3 settings enable spare-column billing without changing other choices',
+    () {
+      final previous = const ErpLoadSheetSettings(
+        combineOutletsInSecondColumn: false,
+        fontSize: 11.5,
+        rowsPerColumn: 30,
+        showCartoonFormula: false,
+      ).toJson()..['loadSheetVersion'] = 3;
+      final updated = ErpLoadSheetSettings.fromJson(previous);
+      expect(updated.combineOutletsInSecondColumn, isTrue);
+      expect(updated.fontSize, 11.5);
+      expect(updated.rowsPerColumn, 30);
+      expect(updated.showCartoonFormula, isFalse);
+    },
+  );
+  test(
+    'short load sheet pairs eight items with eight outlets on one page',
+    () async {
+      final output = Platform.environment['LOAD_SHEET_PDF_EVIDENCE'];
+      final dir = output == null
+          ? await Directory.systemTemp.createTemp('loadsheet-fit-')
+          : await Directory(output).create(recursive: true);
+      try {
+        for (final firm in ['Purva Enterprises', 'Manas Sales']) {
+          final bills = List.generate(
+            8,
+            (i) => SalesBillModel(
+              id: 'short-$i',
+              billNumber: 'P26270715$i',
+              firm: firm,
+              routeId: 'route',
+              routeName: 'Wada Road',
+              shopId: 'shop-$i',
+              shopName: [
+                'Natwarlal & Company',
+                'Siddheshwar Super Market',
+                'Manoj Trading Company',
+                'Momin Provision Stores',
+                'C. P. Oswal',
+                'Shreekrishna Provision',
+                'Pramod Provision Stores',
+                'Matoshri Mini Market',
+              ][i],
+              billDate: DateTime(2027, 1, 2),
+              subtotal: 2000 + i.toDouble(),
+              totalGst: 0,
+              grandTotal: 2000 + i.toDouble(),
+              pendingBillId: 'pending-$i',
+              items: [
+                ErpBillLineItem(
+                  productId: 'short-item-$i',
+                  productName: 'PRODUCT-$i FENA SOAP 210GM Rs.10 CL60',
+                  unitsPerCase: 60,
+                  cases: i + 1,
+                  units: 3,
+                  rate: 10,
+                ),
+              ],
+            ),
+          );
+          final settings = ErpLoadSheetSettings.fromJson({
+            ...const ErpLoadSheetSettings().toJson(),
+            'loadSheetVersion': 3,
+            'combineOutletsInSecondColumn': false,
+          });
+          final bytes = await LoadSheetPdfService.generateLoadSheetPdfBytes(
+            firmName: firm,
+            bills: bills,
+            routeLabel: 'Wada Road',
+            settingsOverride: settings,
+          );
+          final path =
+              '${dir.path}/${firm.startsWith('Purva') ? 'purva' : 'manas'}-short.pdf';
+          await File(path).writeAsBytes(bytes);
+          if (Platform.isLinux) {
+            final info = await Process.run('pdfinfo', [path]);
+            expect(info.exitCode, 0);
+            expect(info.stdout, matches(RegExp(r'Pages:\s+1\b')));
+            final extracted = await Process.run('pdftotext', [
+              '-layout',
+              path,
+              '-',
+            ]);
+            for (var i = 0; i < 8; i++) {
+              expect(extracted.stdout, contains('PRODUCT-$i'));
+              expect(extracted.stdout, contains('P26270715$i'));
+            }
+            expect(extracted.stdout, contains('16,028.00'));
+            final bbox = await Process.run('pdftotext', ['-bbox', path, '-']);
+            final x = RegExp(
+              r'<word xMin="([\d.]+)"[^>]*>P262707150</word>',
+            ).firstMatch(bbox.stdout as String);
+            expect(x, isNotNull);
+            expect(double.parse(x![1]!), greaterThan(420));
+          }
+        }
+      } finally {
+        if (output == null) await dir.delete(recursive: true);
+      }
     },
   );
   test(
