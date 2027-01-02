@@ -1159,7 +1159,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       itemCount: sortedActiveList.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (ctx, idx) {
-                        final provider = ctx.watch<CollectionProvider>();
+                        final provider = ctx.read<CollectionProvider>();
                         final bill = sortedActiveList[idx];
                         final distanceMeters =
                             ShopProximityHelper.distanceMeters(

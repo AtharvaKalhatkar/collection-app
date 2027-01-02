@@ -1094,6 +1094,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           ? _selectedRouteId
                           : availableRoutes.first.id,
                       isDense: true,
+                      itemHeight: kMinInteractiveDimension,
+                      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                       alignment: Alignment.center,
                       icon: const Icon(
                         Icons.keyboard_arrow_down_rounded,

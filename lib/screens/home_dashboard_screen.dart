@@ -496,60 +496,75 @@ class HomeDashboardScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            flex: 3,
-                            child: Text(
-                              context
-                                      .watch<AuthProvider>()
-                                      .currentUser
-                                      ?.plainName ??
-                                  provider.salesmanName,
+                      LayoutBuilder(
+                        builder: (context, titleConstraints) {
+                          final staffName =
+                              currentUser?.plainName ?? provider.salesmanName;
+                          if (titleConstraints.maxWidth < 72) {
+                            return Text(
+                              staffName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: isCompactPhone ? 13.5 : 15,
                                 fontWeight: FontWeight.w700,
                                 color: AppTheme.primary,
                               ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            flex: 2,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.manasLight,
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(
-                                    color: AppTheme.manasBorder,
-                                  ),
-                                ),
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Flexible(
+                                flex: 3,
                                 child: Text(
-                                  (currentUser?.isSuperAdmin == true)
-                                      ? 'SUPER ADMIN'
-                                      : (currentUser?.isOffice == true
-                                            ? 'OFFICE'
-                                            : (currentUser?.isCollection == true
-                                                  ? 'COLLECTION'
-                                                  : 'SALES & COLL')),
-                                  style: const TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.manasText,
-                                    letterSpacing: 0.3,
+                                  staffName,
+                                  style: TextStyle(
+                                    fontSize: isCompactPhone ? 13.5 : 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.primary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                flex: 2,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.manasLight,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color: AppTheme.manasBorder,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      (currentUser?.isSuperAdmin == true)
+                                          ? 'SUPER ADMIN'
+                                          : (currentUser?.isOffice == true
+                                                ? 'OFFICE'
+                                                : (currentUser?.isCollection ==
+                                                          true
+                                                      ? 'COLLECTION'
+                                                      : 'SALES & COLL')),
+                                      style: const TextStyle(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppTheme.manasText,
+                                        letterSpacing: 0.3,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        ],
+                            ],
+                          );
+                        },
                       ),
                       const Text(
                         'Purva • Manas',

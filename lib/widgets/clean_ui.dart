@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/collection_provider.dart';
@@ -313,6 +314,7 @@ class CatalogProductImage extends StatelessWidget {
         base64Bytes,
         fit: fit,
         cacheWidth: cacheWidth,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
       );
     }
@@ -326,6 +328,7 @@ class CatalogProductImage extends StatelessWidget {
         assetPath,
         fit: fit,
         cacheWidth: cacheWidth,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
       );
     }
@@ -334,6 +337,7 @@ class CatalogProductImage extends StatelessWidget {
         url,
         fit: fit,
         cacheWidth: cacheWidth,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
       );
     }
@@ -590,7 +594,7 @@ class _SmoothTabStackState extends State<SmoothTabStack>
     super.didUpdateWidget(oldWidget);
     final nextIdx = _clampedIndex;
     _visited.add(nextIdx);
-    if (oldWidget.index != widget.index) {
+    if (!kIsWeb && oldWidget.index != widget.index) {
       _direction = widget.index >= oldWidget.index ? 1 : -1;
       _controller.forward(from: 0.0);
     }
@@ -608,10 +612,17 @@ class _SmoothTabStackState extends State<SmoothTabStack>
     final activeIdx = _clampedIndex;
     final children = List<Widget>.generate(widget.builders.length, (i) {
       if (!widget.lazy || _visited.contains(i) || i == activeIdx) {
-        return widget.builders[i](context);
+        return TickerMode(
+          enabled: i == activeIdx,
+          child: RepaintBoundary(child: widget.builders[i](context)),
+        );
       }
       return const SizedBox.shrink();
     });
+
+    final stack = IndexedStack(index: activeIdx, children: children);
+    // Avoid full-screen WebGL FadeTransition saveLayer overhead on iPhone/Web tabs.
+    if (kIsWeb) return stack;
 
     final slide = Tween<Offset>(
       begin: Offset(_direction * 0.02, 0.0),
@@ -620,10 +631,7 @@ class _SmoothTabStackState extends State<SmoothTabStack>
 
     return FadeTransition(
       opacity: _fade,
-      child: SlideTransition(
-        position: slide,
-        child: IndexedStack(index: activeIdx, children: children),
-      ),
+      child: SlideTransition(position: slide, child: stack),
     );
   }
 }

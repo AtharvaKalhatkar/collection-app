@@ -928,6 +928,8 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<String>(
                               isExpanded: true,
+                              itemHeight: kMinInteractiveDimension,
+                              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                               value: _selectedBusiness,
                               style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                               items: const [
@@ -960,6 +962,8 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                         child: DropdownButton<String>(
                           key: const ValueKey('cash_counter_staff_dropdown'),
                           isExpanded: true,
+                          itemHeight: kMinInteractiveDimension,
+                          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                           value: dropdownStaffValue,
                           hint: const Text('Select Staff'),
                           style: const TextStyle(
@@ -1147,22 +1151,34 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: [
-                      Text(
-                        CurrencyFormatter.format(modeBreakdown.totalCollected),
-                        key: const ValueKey('report_total_collected_value'),
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFF0F172A),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            CurrencyFormatter.format(
+                              modeBreakdown.totalCollected,
+                            ),
+                            key: const ValueKey('report_total_collected_value'),
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        '${modeBreakdown.totalReceipts} receipts',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF64748B),
+                      Flexible(
+                        child: Text(
+                          '${modeBreakdown.totalReceipts} receipts',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
                       ),
                     ],

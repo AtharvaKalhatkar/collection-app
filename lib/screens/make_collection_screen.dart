@@ -1310,6 +1310,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isExpanded: true,
+                        itemHeight: kMinInteractiveDimension,
+                        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                         value: sortedRoutes.any((r) => r.id == _selectedRouteId)
                             ? _selectedRouteId
                             : null,

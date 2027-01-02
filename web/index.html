@@ -28,18 +28,52 @@
   <link rel="manifest" href="manifest.json">
 
   <style>
-    html, body, flt-glass-pane, flutter-view {
+    html, body {
+      position: fixed;
+      inset: 0;
       width: 100%;
-      height: 100dvh;
       height: 100%;
+      height: 100dvh;
       margin: 0;
       padding: 0;
       overflow: hidden;
       background: #0F172A;
       -webkit-text-size-adjust: 100%;
       -webkit-tap-highlight-color: transparent;
-      touch-action: manipulation;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
       overscroll-behavior: none;
+    }
+
+    flt-glass-pane, flutter-view {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+
+    /* Prevent iOS Safari from auto-zooming or panning visualViewport on input focus */
+    flutter-view input,
+    flutter-view textarea,
+    flutter-view select,
+    .flt-text-editing {
+      font-size: 16px !important;
+    }
+
+    #pwa-install-banner,
+    #pwa-install-banner *,
+    #app-boot-retry {
+      touch-action: manipulation;
     }
 
     /* PWA Install Banner Styling */
@@ -247,10 +281,12 @@
       });
     })();
 
-    // Keep Safari touch scrolling & taps fluid without non-passive document blockers.
-    ['gesturestart', 'gesturechange', 'gestureend'].forEach(function(evt) {
-      document.addEventListener(evt, function() {}, { passive: true });
-    });
+    // Keep HTML document pinned at (0,0) if iOS Safari shifts scroll on keyboard open/close.
+    window.addEventListener('scroll', function() {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
+      }
+    }, { passive: true });
 
     // Register PWA Service Worker & handle updates WITHOUT wiping persistent CanvasKit cache
     // or aborting an active initial boot download.

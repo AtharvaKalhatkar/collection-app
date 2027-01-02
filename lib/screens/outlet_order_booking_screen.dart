@@ -728,7 +728,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final selectedValue = packData.selectedValue;
 
     return Container(
-      height: isModal ? 38 : 32,
+      height: isModal ? 42 : 36,
       padding: EdgeInsets.symmetric(horizontal: isModal ? 10 : 8),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
@@ -747,7 +747,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           value: selectedValue,
           isDense: !isModal,
           isExpanded: true,
-          itemHeight: isModal ? kMinInteractiveDimension : null,
+          itemHeight: kMinInteractiveDimension,
+          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
           menuWidth: isModal
               ? null
               : (MediaQuery.sizeOf(context).width - 24)
@@ -4295,9 +4296,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         child: TabBarView(
           controller: _tabController,
           children: [
-            _buildOrderTab(),
-            _buildOutletInfoTab(),
-            _buildSubmitOrderTab(),
+            RepaintBoundary(child: _buildOrderTab()),
+            RepaintBoundary(child: _buildOutletInfoTab()),
+            RepaintBoundary(child: _buildSubmitOrderTab()),
           ],
         ),
       ),
@@ -6036,6 +6037,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       initialValue: activeOpt.code,
                       isDense: true,
                       isExpanded: true,
+                      itemHeight: kMinInteractiveDimension,
+                      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                       decoration: InputDecoration(
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 9,

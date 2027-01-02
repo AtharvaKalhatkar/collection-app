@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -105,6 +106,7 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
         title: isWindowsErpHost ? 'Purva & Manas ERP' : 'Purva Enterprises',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
+        scrollBehavior: const _AppScrollBehavior(),
         builder: (context, child) {
           final windowMediaQuery = MediaQuery.of(context);
           // Clamp text scale factor between 0.85 and 1.15 so accessibility scaling
@@ -121,8 +123,7 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
                 final isTouchWeb =
                     kIsWeb &&
                     (defaultTargetPlatform == TargetPlatform.iOS ||
-                        defaultTargetPlatform == TargetPlatform.android) &&
-                    windowMediaQuery.size.width < 900;
+                        defaultTargetPlatform == TargetPlatform.android);
                 final screen = isTouchWeb
                     ? (child ?? const SizedBox.shrink())
                     : DesktopKeyboardWorkspace(
@@ -228,6 +229,40 @@ bool get _isDesktopErpHost =>
     (defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.macOS);
+
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+  };
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    if (kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return const BouncingScrollPhysics(
+        decelerationRate: ScrollDecelerationRate.fast,
+      );
+    }
+    return super.getScrollPhysics(context);
+  }
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    // Skip stretch/glow overscroll shaders on WebGL PWA for smoother iOS/mobile scrolling.
+    if (kIsWeb) return child;
+    return super.buildOverscrollIndicator(context, child, details);
+  }
+}
 
 class _WindowsErpAccessOnlyScreen extends StatelessWidget {
   final AuthProvider auth;

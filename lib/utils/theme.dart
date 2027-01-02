@@ -93,6 +93,7 @@ class AppTheme {
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
+      splashFactory: kIsWeb ? InkSplash.splashFactory : null,
       colorScheme: ColorScheme.fromSeed(
         seedColor: primary,
         primary: primary,
@@ -281,6 +282,16 @@ class SmoothSlideFadePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (kIsWeb) {
+      // Skip whole-screen FadeTransition saveLayer on Safari/Mobile WebGL to avoid frame drops.
+      return SlideTransition(
+        position: secondaryAnimation.drive(_outgoingParallaxTween),
+        child: SlideTransition(
+          position: animation.drive(_incomingSlideTween),
+          child: child,
+        ),
+      );
+    }
     return SlideTransition(
       position: secondaryAnimation.drive(_outgoingParallaxTween),
       child: SlideTransition(

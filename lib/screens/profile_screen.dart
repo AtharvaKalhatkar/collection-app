@@ -1598,12 +1598,15 @@ class ProfileScreen extends StatelessWidget {
           const Divider(height: 1),
 
           if (currentUser?.isSuperAdmin == true) ...[
-            ListTile(
-              leading: const Icon(Icons.cloud_done_outlined),
-              title: const Text('Automatic Backup & Restore'),
-              subtitle: const Text('Private cloud copies • Download or upload a backup'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => BackupRestoreScreen.open(context),
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                leading: const Icon(Icons.cloud_done_outlined),
+                title: const Text('Automatic Backup & Restore'),
+                subtitle: const Text('Private cloud copies • Download or upload a backup'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => BackupRestoreScreen.open(context),
+              ),
             ),
             const Divider(height: 1),
           ],

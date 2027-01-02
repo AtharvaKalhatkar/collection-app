@@ -2204,7 +2204,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                         (baseProduct.hasVariants && activeVariant != null)) ...[
                       const SizedBox(height: 5),
                       Container(
-                        height: 30,
+                        height: 36,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
@@ -2218,6 +2218,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                 : activeVariant!.label,
                             isDense: true,
                             isExpanded: true,
+                            itemHeight: kMinInteractiveDimension,
+                            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -2335,6 +2337,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                         ? currentUnit
                         : OrderCatalogService.availableUnits.first,
                     isDense: true,
+                    itemHeight: kMinInteractiveDimension,
+                    onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.bold,
