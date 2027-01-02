@@ -1609,14 +1609,14 @@ void main() {
     );
 
     test(
-      'LoadSheetPdfService uses previous portrait 1-column Tally format by default with larger text, and supports landscape 2-column override',
+      'LoadSheetPdfService defaults to readable landscape 2-column and retains explicit portrait override',
       () async {
         final prevSettings = LoadSheetPdfService.settings;
         addTearDown(() => LoadSheetPdfService.settings = prevSettings);
 
         const defaults = ErpLoadSheetSettings();
-        expect(defaults.landscape, isFalse);
-        expect(defaults.columnsPerPage, equals(1));
+        expect(defaults.landscape, isTrue);
+        expect(defaults.columnsPerPage, equals(2));
         expect(defaults.combineOutletsInSecondColumn, isFalse);
         expect(defaults.fontSize, equals(10.5));
         expect(defaults.rowsPerColumn, equals(36));
@@ -1641,9 +1641,9 @@ void main() {
           'columnsPerPage': 2,
           'rowsPerColumn': 20,
         });
-        expect(migrated.landscape, isFalse);
-        expect(migrated.columnsPerPage, equals(1));
-        expect(migrated.rowsPerColumn, equals(36));
+        expect(migrated.landscape, isTrue);
+        expect(migrated.columnsPerPage, equals(2));
+        expect(migrated.rowsPerColumn, equals(20));
 
         final fenaProd = OrderCatalogService.findProductById(
           'purva_fena_detergents_wash_fena_detergent_powder',
@@ -1678,7 +1678,7 @@ void main() {
           totalQuantity: 120,
         );
 
-        // Default: classic Portrait A4 separate Item Sheet + Billing Sheet pages (pH > pW)
+        // Explicit portrait override remains available without changing other settings.
         final portraitBytes =
             await LoadSheetPdfService.generateLoadSheetPdfBytes(
           firmName: OrderCatalogService.purva,
@@ -1686,7 +1686,7 @@ void main() {
           includeItemSheet: true,
           includeBillingSheet: true,
           routeLabel: 'Chakan',
-          settingsOverride: defaults,
+          settingsOverride: defaults.copyWith(landscape: false, columnsPerPage: 1),
         );
         final portraitPdfStr = latin1.decode(portraitBytes, allowInvalid: true);
         final portraitBoxes = RegExp(
@@ -1722,7 +1722,7 @@ void main() {
           includeItemSheet: true,
           includeBillingSheet: true,
           routeLabel: 'Chakan, Balajinagar',
-          settingsOverride: defaults,
+          settingsOverride: defaults.copyWith(landscape: false, columnsPerPage: 1),
         );
         final fullPageStr = latin1.decode(fullPageBytes, allowInvalid: true);
         final fullPageBoxes = RegExp(

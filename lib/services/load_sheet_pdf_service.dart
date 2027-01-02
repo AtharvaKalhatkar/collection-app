@@ -269,11 +269,11 @@ class LoadSheetPdfService {
     final colWidthPt =
         (pageFormat.width - (hMargin * 2) - (isTwoCol ? colGap : 0.0)) /
         (isTwoCol ? 2.0 : 1.0);
-    final itemNameMaxW = (colWidthPt - (isTwoCol ? 155.0 : 210.0)).clamp(
+    final itemNameMaxW = (colWidthPt - (isTwoCol ? 188.0 : 210.0)).clamp(
       140.0,
       540.0,
     );
-    final partyNameMaxW = (colWidthPt - (isTwoCol ? 178.0 : 240.0)).clamp(
+    final partyNameMaxW = (colWidthPt - (isTwoCol ? 244.0 : 240.0)).clamp(
       130.0,
       520.0,
     );
@@ -608,7 +608,7 @@ class LoadSheetPdfService {
     final slW = isTwoCol ? 24.0 : 30.0;
     final ctnW = isTwoCol ? 38.0 : 56.0;
     final looseW = isTwoCol ? 38.0 : 54.0;
-    final qtyW = isTwoCol ? 58.0 : 76.0;
+    final qtyW = isTwoCol ? 80.0 : 76.0;
 
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
@@ -782,8 +782,8 @@ class LoadSheetPdfService {
     bool showSectionHeading = false,
   }) {
     final slW = isTwoCol ? 22.0 : 30.0;
-    final invW = isTwoCol ? 68.0 : 96.0;
-    final amtW = isTwoCol ? 58.0 : 78.0;
+    final invW = isTwoCol ? 78.0 : 96.0;
+    final amtW = isTwoCol ? 88.0 : 78.0;
     final recW = isTwoCol ? 48.0 : 72.0;
 
     return pw.Column(
@@ -1082,7 +1082,9 @@ class LoadSheetPdfService {
         return;
       }
 
+      final printSettings = settingsOverride ?? settings;
       await Printing.layoutPdf(
+        format: printSettings.landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
         onLayout: (PdfPageFormat format) async => bytes,
         name: fileName,
       );

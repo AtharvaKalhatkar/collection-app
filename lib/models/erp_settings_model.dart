@@ -480,8 +480,8 @@ class ErpLoadSheetSettings {
   final bool includeBillingSheetByDefault;
 
   const ErpLoadSheetSettings({
-    this.landscape = false,
-    this.columnsPerPage = 1,
+    this.landscape = true,
+    this.columnsPerPage = 2,
     this.combineOutletsInSecondColumn = false,
     this.fontSize = 10.5,
     this.rowsPerColumn = 36,
@@ -516,7 +516,7 @@ class ErpLoadSheetSettings {
   }
 
   Map<String, dynamic> toJson() => {
-    'loadSheetVersion': 2,
+    'loadSheetVersion': 3,
     'landscape': landscape,
     'columnsPerPage': columnsPerPage,
     'combineOutletsInSecondColumn': combineOutletsInSecondColumn,
@@ -529,13 +529,12 @@ class ErpLoadSheetSettings {
 
   factory ErpLoadSheetSettings.fromJson(Map<String, dynamic> json) {
     const d = ErpLoadSheetSettings();
-    // Upgrade stale pre-v2 intermediate drafts (when landscape/18-row defaults existed)
-    if ((json['loadSheetVersion'] as num?)?.toInt() != 2) {
-      return d;
-    }
+    // Upgrade only the print layout; keep item/outlet inclusion and other
+    // saved preferences intact. Version 3 retains future explicit choices.
+    final upgradeLayout = ((json['loadSheetVersion'] as num?)?.toInt() ?? 0) < 3;
     return ErpLoadSheetSettings(
-      landscape: json['landscape'] as bool? ?? d.landscape,
-      columnsPerPage:
+      landscape: upgradeLayout ? true : json['landscape'] as bool? ?? d.landscape,
+      columnsPerPage: upgradeLayout ? 2 :
           ((json['columnsPerPage'] as num?)?.toInt() ?? d.columnsPerPage).clamp(
             1,
             2,
@@ -544,7 +543,7 @@ class ErpLoadSheetSettings {
           json['combineOutletsInSecondColumn'] as bool? ??
           d.combineOutletsInSecondColumn,
       fontSize: ((json['fontSize'] as num?)?.toDouble() ?? d.fontSize)
-          .clamp(7.5, 13.0)
+          .clamp(upgradeLayout ? 10.5 : 7.5, 13.0)
           .toDouble(),
       rowsPerColumn:
           ((json['rowsPerColumn'] as num?)?.toInt() ?? d.rowsPerColumn).clamp(
